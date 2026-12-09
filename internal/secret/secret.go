@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -48,7 +49,7 @@ func Load(envValue, path string) (*Box, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Schlüsseldatei %s nicht gefunden (zuerst 'hotelmail init' ausführen): %w", path, err)
 		}
-		if st.Mode().Perm()&0o077 != 0 {
+		if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 { // Windows kennt keine Unix-Rechte
 			return nil, fmt.Errorf("Schlüsseldatei %s ist für andere lesbar (Rechte %o) – bitte 'chmod 600' setzen", path, st.Mode().Perm())
 		}
 		b, err := os.ReadFile(path)
