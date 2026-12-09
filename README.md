@@ -1,0 +1,192 @@
+# HotelMail
+
+Schlanker, webbasierter E-Mail-Client (IMAP) für Hotellerie und Gastronomie –
+mit einer Volltextsuche, die auch bei sehr großen Postfächern (13 GB +) in
+Millisekunden antwortet.
+
+**Stand: Phase 1 (Kern-Mail-Client).** Interne Kommentare, Vorlagen und KI folgen
+(siehe [Fahrplan](#fahrplan)).
+
+## Was es heute kann
+
+- Klassische IMAP-Ordnerstruktur, 1:1 wie auf dem Server (auch Plesk-typisches `INBOX.Ordner`)
+- Lesen, Antworten, Allen antworten, Weiterleiten, Verschieben, Löschen (Papierkorb), Markieren
+- Mehrere **Absender mit eigener HTML-Signatur** (Platzhalter `{{name}}` = angemeldeter Mitarbeiter)
+- Gesendete Mails landen im Ordner „Gesendet“ – Outlook/Handy sehen alles weiterhin
+- **Schnelle Suche** über alle Ordner: Betreff, Absender, Empfänger, Text, Anhangsnamen
+- Mehrere Mitarbeiter-Logins, mehrere Postfächer
+- Tastenkürzel: `j`/`k` bzw. Pfeile = nächste/vorige, `r` = antworten, `/` = suchen, `Entf` = löschen
+
+## Warum es schnell und schlank ist
+
+| | |
+|---|---|
+| Programm | **eine einzige Datei** (~13 MB), keine Laufzeitumgebung (kein PHP, kein Node, kein Java) |
+| Datenbank | SQLite, eingebaut – kein separater Datenbankserver |
+| Arbeitsspeicher | ca. 30–60 MB |
+| Oberfläche | reines HTML/CSS/JavaScript, **keine externen Bibliotheken** |
+| Suche | 150.000 Mails: typische Suche **2–75 ms** (gemessen, `make perf`) |
+
+Der IMAP-Server bleibt die einzige Quelle der Wahrheit. HotelMail legt nur einen
+**Suchindex** an: Kopfdaten + Text der Mails, **ohne Anhänge**. Bei 13 GB Postfach
+sind das erfahrungsgemäß 1–3 GB Index.
+
+## Sicherheit
+
+Go statt PHP: Go ist speichersicher, das Programm ist statisch gebaut und hat
+nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `go.sum`).
+
+- **Passwörter** der Mitarbeiter: Argon2id (aktuelle OWASP-Empfehlung)
+- **Postfach-Passwörter** (IMAP/SMTP): AES-256-GCM verschlüsselt; der Schlüssel liegt
+  *nicht* in der Datenbank, sondern in `master.key` (Rechte 0600)
+- **Login-Bremse**: nach 8 Fehlversuchen pro Benutzer bzw. 20 pro IP 15 Minuten Sperre;
+  gleiche Antwortzeit für existierende/nicht existierende Benutzer
+- **Sitzungen**: zufälliges Token, in der DB nur als Hash; Cookie `__Host-`, `Secure`,
+  `HttpOnly`, `SameSite=Strict`; Abmeldung nach 10 h Inaktivität (einstellbar)
+- **CSRF-Schutz**: SameSite-Cookie + Pflicht-Header + Origin-Prüfung
+- **HTML-Mails** (größtes Risiko eines Webmailers) – drei Schutzschichten:
+  1. Bereinigung (bluemonday): Skripte, Event-Handler, Formulare, iframes werden entfernt
+  2. Anzeige in `<iframe sandbox>` ohne Skriptrechte
+  3. Eigene Content-Security-Policy: keine Skripte; **externe Bilder (Tracking-Pixel)
+     blockiert**, bis man „Bilder laden“ klickt
+- **Anhänge** werden immer als Download ausgeliefert, nie im Browser ausgeführt
+- Strenge Sicherheits-Header (CSP, HSTS, X-Frame-Options, …), keine Inline-Skripte
+- **Protokoll** (`audit_log`): Anmeldungen, Fehlversuche, Senden, Löschen, Verschieben
+- Unverschlüsselte IMAP/SMTP-Verbindungen sind standardmäßig verboten
+- systemd-Härtung in `deploy/hotelmail.service` (kein Schreibzugriff außer Datenverzeichnis usw.)
+
+Vor jedem Update empfohlen: `make vuln` (prüft alle Abhängigkeiten auf bekannte Lücken).
+
+## Ausprobieren (ohne echtes Postfach)
+
+```bash
+make demo
+```
+
+Dann <http://127.0.0.1:8080> öffnen, Anmeldung `demo` / `demo-passwort`.
+Die Demo bringt eigene Test-Mailserver mit Beispielmails mit; gesendete Mails
+gehen nirgendwohin.
+
+## Installation auf dem Server
+
+Voraussetzung zum Bauen: Go ≥ 1.26 (oder Docker).
+
+```bash
+make build                                   # erzeugt bin/hotelmail
+sudo cp bin/hotelmail /usr/local/bin/
+sudo useradd --system --home /var/lib/hotelmail --shell /usr/sbin/nologin hotelmail
+sudo install -d -o hotelmail -g hotelmail -m 0700 /var/lib/hotelmail
+```
+
+Einrichten (als Benutzer `hotelmail`, Datenverzeichnis per `HM_DATA_DIR`):
+
+```bash
+export HM_DATA_DIR=/var/lib/hotelmail
+hotelmail init                                # Schlüssel + Datenbank
+hotelmail user add -name anna -display "Anna Muster" -admin
+hotelmail account add -name "Hotel Seeblick" -email info@hotel.de \
+    -imap-host mail.hotel.de -imap-user info@hotel.de \
+    -smtp-host mail.hotel.de                  # fragt das Passwort ab und testet die Verbindung
+hotelmail sync                                # Erstabgleich (bei 13 GB: einige Stunden, darf unterbrochen werden)
+```
+
+Dienst starten und per HTTPS bereitstellen:
+
+```bash
+sudo cp deploy/hotelmail.service /etc/systemd/system/
+sudo systemctl enable --now hotelmail
+```
+
+HotelMail lauscht nur auf `127.0.0.1:8080`. Davor gehört ein Reverse-Proxy mit
+HTTPS – Beispiel in `deploy/nginx.conf`. **Bei Plesk**: Subdomain anlegen
+(z. B. `mail-intern.hotel.de`), Let's-Encrypt-Zertifikat aktivieren und unter
+„Apache & nginx“ den `location /`-Block aus `deploy/nginx.conf` eintragen.
+
+Danach unter „Absender & Signaturen“ (Benutzermenü oben rechts) die Absender anlegen.
+
+**Sicherung**: `master.key` und `hotelmail.db` sichern. Geht nur die Datenbank
+verloren, ist nichts Wichtiges weg – der Index wird einfach neu aufgebaut.
+Ohne `master.key` müssen die Postfach-Passwörter neu eingegeben werden.
+
+### Docker
+
+```bash
+docker build -t hotelmail .
+docker run --rm -it -v hotelmail-data:/data hotelmail init
+docker run --rm -it -v hotelmail-data:/data hotelmail user add -name anna -admin
+docker run -d --name hotelmail -p 127.0.0.1:8080:8080 -v hotelmail-data:/data -e HM_TRUST_PROXY=1 hotelmail
+```
+
+### Einstellungen (Umgebungsvariablen)
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `HM_DATA_DIR` | `./data` | Datenverzeichnis (DB + Schlüssel) |
+| `HM_LISTEN` | `127.0.0.1:8080` | Adresse des Webservers |
+| `HM_SYNC_INTERVAL` | `2m` | Abruf-Intervall |
+| `HM_SESSION_IDLE` | `10h` | Abmeldung nach Inaktivität |
+| `HM_TRUST_PROXY` | – | `1` = Client-IP vom Reverse-Proxy übernehmen |
+| `HM_MASTER_KEY` | – | Schlüssel statt Datei (z. B. aus einem Secret-Store) |
+| `HM_ALLOW_INSECURE_IMAP` | – | `1` = unverschlüsselte Verbindungen erlauben (nur localhost!) |
+| `HM_INSECURE_COOKIES` | – | `1` = Betrieb ohne HTTPS (nur lokale Tests!) |
+
+## Suche
+
+| Eingabe | Bedeutung |
+|---|---|
+| `rechnung mayer` | alle Wörter (Wortanfang genügt: `rech` findet „Rechnungen“) |
+| `"familie müller"` | genaue Wortfolge |
+| `-newsletter` | Wort ausschließen |
+| `von:booking.com` | Absender |
+| `an:max@hotel.de` | Empfänger (An/CC) |
+| `betreff:angebot` | nur im Betreff |
+| `anhang:pdf` | Dateiname eines Anhangs |
+| `hat:anhang`, `ist:ungelesen`, `ist:markiert` | Filter |
+| `nach:01.03.2024`, `vor:2024-12-31` | Zeitraum |
+
+Umlaute sind egal: `muller` findet „Müller“.
+
+## Tipp für Plesk/Outlook (sofort, unabhängig von HotelMail)
+
+Die langsame Suche in Plesk-Webmail und Outlook liegt meist daran, dass Dovecot
+ohne Volltextindex läuft. Mit dem Dovecot-Plugin **fts-flatcurve** (ab Dovecot 2.3.18)
+wird auch dort die Suche schnell. Das betrifft die Server-Konfiguration – vorher
+Backup und ggf. Rücksprache mit dem Hoster.
+
+## Aufbau
+
+```
+cmd/hotelmail/        Programm + Verwaltungsbefehle
+cmd/hotelmail-demo/   Demo mit eingebauten Test-Mailservern
+internal/imapx/       IMAP: Verbindung, Abgleich (Sync), Aktionen
+internal/store/       SQLite: Schema, Suche (FTS5), Benutzer, Sitzungen
+internal/mailparse/   MIME-Dekodierung, HTML→Text, HTML-Bereinigung
+internal/smtpx/       Nachricht bauen + per SMTP senden
+internal/web/         HTTP-Server, API, Sicherheits-Middleware, Oberfläche (static/)
+deploy/               systemd-Dienst, nginx-Beispiel
+```
+
+Abgleich pro Ordner: `SELECT` liefert UIDVALIDITY/UIDNEXT/Anzahl (+ HIGHESTMODSEQ bei
+CONDSTORE). Unverändert → übersprungen. Sonst: fehlende Mails in Paketen à 100 laden
+(neueste zuerst, Abbruch jederzeit möglich), nur Kopf + Textteil (max. 256 KB), gelöschte
+entfernen, Flags abgleichen.
+
+## Tests
+
+```bash
+make test   # Sync gegen IMAP-Testserver, Suche, Sicherheit (XSS, CSRF, Login-Sperre,
+            # Header-Injection), Senden gegen SMTP-Testserver
+make perf   # Leistungstest mit 150.000 Mails
+```
+
+## Fahrplan
+
+- **Phase 1 – Kern** ✅ (dieser Stand)
+- **Phase 1b**: Anhänge beim Verfassen/Weiterleiten, Entwürfe speichern, Ordner anlegen/umbenennen,
+  Mehrfachauswahl, Konversationsansicht, Push (IMAP IDLE), Benutzerverwaltung im Browser,
+  Rechte pro Postfach, Text aus PDF/Word-Anhängen durchsuchbar
+- **Phase 2 – Team**: interne Kommentare mit @Erwähnung, Zuweisung + Status, Kollisionswarnung
+  („Anna antwortet gerade“), Vorlagen mit Platzhaltern (`{{anreise}}`, `{{zimmer}}` …), Wiedervorlage
+- **Phase 3 – KI**: Antwortentwürfe, Übersetzung in die Sprache des Gastes, Erkennung der
+  Anfrageart, Auslesen von Anreise/Abreise/Personen (EU-Anbieter oder lokales Modell, DSGVO)
+- **Phase 4 – Hotel-Extras**: Optionsdaten, Gast-Historie, PMS-Anbindung, GoBD-Archivhinweise

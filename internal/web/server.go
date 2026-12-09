@@ -1,0 +1,246 @@
+// Package web: HTTP-Server, JSON-API und die eingebettete Oberfläche.
+package web
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"hotelmail/internal/auth"
+	"hotelmail/internal/imapx"
+	"hotelmail/internal/secret"
+	"hotelmail/internal/store"
+)
+
+//go:embed static
+var staticFS embed.FS
+
+type Config struct {
+	SecureCookies bool          // false nur für lokale Entwicklung ohne HTTPS
+	TrustProxy    bool          // X-Forwarded-For/X-Real-IP vom Reverse-Proxy übernehmen
+	SessionIdle   time.Duration // Abmeldung nach Inaktivität
+	SessionMax    time.Duration // maximale Sitzungsdauer
+	AllowInsecure bool          // unverschlüsselte IMAP/SMTP-Verbindungen erlauben
+}
+
+type Server struct {
+	cfg     Config
+	st      *store.Store
+	box     *secret.Box
+	pool    *imapx.Pool
+	syncer  *imapx.Syncer
+	log     *slog.Logger
+	ipLim   *auth.Limiter
+	userLim *auth.Limiter
+	cache   *msgCache
+}
+
+func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer *imapx.Syncer, log *slog.Logger) *Server {
+	if cfg.SessionIdle == 0 {
+		cfg.SessionIdle = 10 * time.Hour
+	}
+	if cfg.SessionMax == 0 {
+		cfg.SessionMax = 7 * 24 * time.Hour
+	}
+	return &Server{
+		cfg: cfg, st: st, box: box, pool: pool, syncer: syncer, log: log,
+		ipLim:   auth.NewLimiter(20, 15*time.Minute),
+		userLim: auth.NewLimiter(8, 15*time.Minute),
+		cache:   newMsgCache(64 << 20),
+	}
+}
+
+func (s *Server) cookieName() string {
+	if s.cfg.SecureCookies {
+		return "__Host-hm_session" // __Host-: nur HTTPS, nur diese Domain, Pfad "/"
+	}
+	return "hm_session"
+}
+
+type ctxKey int
+
+const userKey ctxKey = 1
+
+func userFrom(r *http.Request) *store.User { return r.Context().Value(userKey).(*store.User) }
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	sub, _ := fs.Sub(staticFS, "static")
+	files := http.FileServer(http.FS(sub))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", files))
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeFileFS(w, r, sub, "index.html")
+	})
+
+	mux.HandleFunc("POST /api/login", s.handleLogin)
+	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h)) }
+	admin := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(s.requireAdmin(h))) }
+
+	api("POST /api/logout", s.handleLogout)
+	api("GET /api/me", s.handleMe)
+	api("GET /api/accounts/{id}/folders", s.handleFolders)
+	api("GET /api/folders/{id}/messages", s.handleFolderMessages)
+	api("GET /api/search", s.handleSearch)
+	api("GET /api/messages/{id}", s.handleMessage)
+	api("GET /api/messages/{id}/body", s.handleMessageBody)
+	api("GET /api/messages/{id}/attachments/{idx}", s.handleAttachment)
+	api("POST /api/messages/{id}/flag", s.handleFlag)
+	api("POST /api/messages/{id}/move", s.handleMove)
+	api("POST /api/messages/{id}/delete", s.handleDelete)
+	api("POST /api/send", s.handleSend)
+	api("GET /api/identities", s.handleIdentities)
+	api("GET /api/identities/{id}/preview", s.handleIdentityPreview)
+	api("POST /api/sync", s.handleSyncNow)
+	admin("POST /api/identities", s.handleSaveIdentity)
+	admin("DELETE /api/identities/{id}", s.handleDeleteIdentity)
+
+	return s.recoverer(s.securityHeaders(s.csrf(mux)))
+}
+
+// --- Middleware ----------------------------------------------------------------
+
+const appCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self'; " +
+	"connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", appCSP)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		if s.cfg.SecureCookies {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// csrf: Ändernde Anfragen müssen den Header X-Requested-With tragen (kann eine
+// fremde Webseite ohne CORS-Freigabe nicht setzen) und – falls vorhanden – vom
+// eigenen Origin kommen. Zusätzlich ist das Cookie SameSite=Strict.
+func (s *Server) csrf(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if r.Header.Get("X-Requested-With") != "hotelmail" {
+				httpError(w, http.StatusForbidden, "CSRF-Prüfung fehlgeschlagen")
+				return
+			}
+			if o := r.Header.Get("Origin"); o != "" && !sameOrigin(o, r) {
+				httpError(w, http.StatusForbidden, "fremder Origin")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func sameOrigin(origin string, r *http.Request) bool {
+	o := strings.TrimPrefix(strings.TrimPrefix(origin, "https://"), "http://")
+	host := r.Host
+	if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
+		host = fh
+	}
+	return strings.EqualFold(o, host)
+}
+
+func (s *Server) recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if v := recover(); v != nil {
+				s.log.Error("panic", "err", v, "path", r.URL.Path, "stack", string(debug.Stack()))
+				httpError(w, http.StatusInternalServerError, "interner Fehler")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) requireUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(s.cookieName())
+		if err != nil {
+			httpError(w, http.StatusUnauthorized, "nicht angemeldet")
+			return
+		}
+		u, err := s.st.SessionUser(r.Context(), c.Value, s.cfg.SessionIdle, s.cfg.SessionMax)
+		if err != nil {
+			s.clearCookie(w)
+			httpError(w, http.StatusUnauthorized, "Sitzung abgelaufen")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, u)))
+	})
+}
+
+func (s *Server) requireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !userFrom(r).IsAdmin() {
+			httpError(w, http.StatusForbidden, "nur für Administratoren")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	if s.cfg.TrustProxy {
+		if ip := r.Header.Get("X-Real-IP"); ip != "" {
+			return ip
+		}
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			return strings.TrimSpace(parts[len(parts)-1])
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// --- Hilfsfunktionen -----------------------------------------------------------
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func httpError(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		return errors.New("Content-Type muss application/json sein")
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
+// internalError protokolliert den Fehler, gibt dem Browser aber keine Details.
+func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {
+	s.log.Error("Anfrage fehlgeschlagen", "path", r.URL.Path, "err", err)
+	httpError(w, http.StatusInternalServerError, "Aktion fehlgeschlagen – Details im Server-Protokoll")
+}

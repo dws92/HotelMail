@@ -1,0 +1,249 @@
+package imapx
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/emersion/go-imap/v2/imapserver"
+	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+
+	"hotelmail/internal/secret"
+	"hotelmail/internal/store"
+)
+
+const (
+	mailPlain  = "From: Booking.com <noreply@booking.com>\r\nTo: rezeption@hotel-test.de\r\nSubject: Neue Buchung 4711\r\nDate: Mon, 02 Dec 2024 10:00:00 +0100\r\nMessage-ID: <a1@booking.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nGast: Familie Müller, Anreise 24.12.2024, 3 Nächte, Doppelzimmer.\r\n"
+	mailHTML   = "From: =?utf-8?q?J=C3=BCrgen_Schr=C3=B6der?= <js@example.org>\r\nTo: info@hotel-test.de\r\nSubject: =?iso-8859-1?q?Anfrage_Hochzeit_im_M=E4rz?=\r\nDate: Tue, 03 Dec 2024 11:00:00 +0100\r\nMessage-ID: <b2@example.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<html><head><style>p{color:red}</style><script>alert(1)</script></head><body><p>Wir m=F6chten unsere Hochzeit mit 80 G=E4sten feiern.</p></body></html>\r\n"
+	mailAttach = "From: Lieferant <rechnung@getraenke-mayer.de>\r\nTo: buchhaltung@hotel-test.de\r\nSubject: Ihre Rechnung Dezember\r\nDate: Wed, 04 Dec 2024 09:00:00 +0100\r\nMessage-ID: <c3@getraenke-mayer.de>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=XX\r\n\r\n--XX\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\nU2VociBnZWVocnRlIERhbWVuIHVuZCBIZXJyZW4sIGFuYmVpIGRpZSBSZWNobnVuZy4=\r\n--XX\r\nContent-Type: application/pdf; name=\"Rechnung-2024-12.pdf\"\r\nContent-Disposition: attachment; filename=\"Rechnung-2024-12.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n--XX--\r\n"
+)
+
+func startServer(t *testing.T) (string, *imapmemserver.User) {
+	t.Helper()
+	mem := imapmemserver.New()
+	user := imapmemserver.NewUser("hotel", "geheim-passwort")
+	mem.AddUser(user)
+	for _, name := range []string{"INBOX", "Archiv", "Archiv/2024", "Gesendet"} {
+		if err := user.Create(name, nil); err != nil && name != "INBOX" {
+			t.Fatal(err)
+		}
+	}
+	srv := imapserver.New(&imapserver.Options{
+		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			return mem.NewSession(), nil, nil
+		},
+		Caps:         imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}, imap.CapUIDPlus: {}},
+		InsecureAuth: true,
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return ln.Addr().String(), user
+}
+
+func appendMsg(t *testing.T, c *imapclient.Client, folder, raw string, flags ...imap.Flag) {
+	t.Helper()
+	cmd := c.Append(folder, int64(len(raw)), &imap.AppendOptions{Flags: flags})
+	if _, err := io.WriteString(cmd, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type env struct {
+	st     *store.Store
+	box    *secret.Box
+	acc    *store.Account
+	syncer *Syncer
+	admin  *imapclient.Client
+}
+
+func setup(t *testing.T) *env {
+	addr, _ := startServer(t)
+	host, port, _ := net.SplitHostPort(addr)
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	box, _ := secret.New(make([]byte, 32))
+	var p int
+	for _, ch := range port {
+		p = p*10 + int(ch-'0')
+	}
+	acc := &store.Account{Name: "Test", IMAPHost: host, IMAPPort: p, IMAPSecurity: "none", IMAPUser: "hotel", IMAPPass: box.Seal("geheim-passwort"), SMTPSecurity: "none"}
+	acc.ID, err = st.CreateAccount(context.Background(), acc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sy := NewSyncer(st, box, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sy.AllowInsecure = true
+	admin, err := imapclient.DialInsecure(addr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Login("hotel", "geheim-passwort").Wait(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	return &env{st: st, box: box, acc: acc, syncer: sy, admin: admin}
+}
+
+func (e *env) sync(t *testing.T) {
+	t.Helper()
+	if err := e.syncer.SyncAccount(context.Background(), e.acc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) search(t *testing.T, q string) []*store.Message {
+	t.Helper()
+	res, err := e.st.Search(context.Background(), store.ParseQuery(q), 0, 0, 50)
+	if err != nil {
+		t.Fatalf("Suche %q: %v", q, err)
+	}
+	return res
+}
+
+func TestSyncAndSearch(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	appendMsg(t, e.admin, "INBOX", mailPlain)
+	appendMsg(t, e.admin, "INBOX", mailHTML, imap.FlagSeen)
+	appendMsg(t, e.admin, "Archiv/2024", mailAttach)
+	e.sync(t)
+
+	folders, _ := e.st.Folders(ctx, e.acc.ID)
+	byName := map[string]*store.Folder{}
+	for _, f := range folders {
+		byName[f.Name] = f
+	}
+	if len(folders) != 4 {
+		t.Fatalf("erwartet 4 Ordner, bekommen %d", len(folders))
+	}
+	if byName["INBOX"].Total != 2 || byName["INBOX"].Unread != 1 {
+		t.Fatalf("INBOX-Zähler falsch: %+v", byName["INBOX"])
+	}
+	if byName["Gesendet"].SpecialUse != `\Sent` {
+		t.Fatalf("Gesendet-Ordner nicht erkannt: %q", byName["Gesendet"].SpecialUse)
+	}
+
+	cases := []struct {
+		q    string
+		want int
+	}{
+		{"müller", 1},
+		{"muller", 1},                  // ohne Umlaut
+		{"hochz", 1},                   // Wortanfang, Text aus HTML in Latin-1
+		{"gästen", 1},                  // Umlaut aus quoted-printable
+		{"von:booking.com", 1},         // Absender
+		{"betreff:rechnung", 1},        // Betreff
+		{"anhang:pdf", 1},              // Anhangsname
+		{"hat:anhang", 1},              // Filter ohne Volltext
+		{"ist:ungelesen", 2},           // Mail 1 + 3
+		{"anreise -booking", 0},        // Ausschluss
+		{`"familie müller"`, 1},        // Phrase
+		{"nach:2024-12-03", 2},         // Datum
+		{"alert", 0},                   // Skriptinhalt wird nicht indexiert
+		{`" OR * NEAR( ^ :`, 0},        // Unsinn darf keinen Fehler auslösen
+		{"schröder", 1},                // RFC-2047-Absendername
+		{"dezember vor:2024-12-01", 0}, // Kombination
+	}
+	for _, c := range cases {
+		if got := len(e.search(t, c.q)); got != c.want {
+			t.Errorf("Suche %q: %d Treffer, erwartet %d", c.q, got, c.want)
+		}
+	}
+
+	m := e.search(t, "hochzeit")[0]
+	if m.Subject != "Anfrage Hochzeit im März" || m.FromName != "Jürgen Schröder" {
+		t.Errorf("Kopfzeilen falsch dekodiert: %q / %q", m.Subject, m.FromName)
+	}
+	if !strings.Contains(m.Snippet, "Hochzeit mit 80 Gästen") || strings.Contains(m.Snippet, "alert") || strings.Contains(m.Snippet, "color") {
+		t.Errorf("Vorschau falsch: %q", m.Snippet)
+	}
+	if r := e.search(t, "rechnung")[0]; r.AttachNames != "Rechnung-2024-12.pdf" || !r.HasAttach {
+		t.Errorf("Anhang nicht erkannt: %+v", r)
+	}
+}
+
+func TestSyncChanges(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	appendMsg(t, e.admin, "INBOX", mailPlain)
+	appendMsg(t, e.admin, "INBOX", mailHTML)
+	e.sync(t)
+
+	// Flag auf dem Server ändern + eine Mail löschen + eine neue dazu
+	if _, err := e.admin.Select("INBOX", nil).Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.admin.Store(imap.UIDSetNum(1), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagSeen, imap.FlagFlagged}}, nil).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.admin.Store(imap.UIDSetNum(2), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagDeleted}}, nil).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.admin.Expunge().Close(); err != nil {
+		t.Fatal(err)
+	}
+	appendMsg(t, e.admin, "INBOX", mailAttach)
+	e.sync(t)
+
+	f, _ := e.st.FolderByName(ctx, e.acc.ID, "INBOX")
+	if f.Total != 2 || f.Unread != 1 {
+		t.Fatalf("nach Änderung: total=%d unread=%d", f.Total, f.Unread)
+	}
+	if len(e.search(t, "hochzeit")) != 0 {
+		t.Error("gelöschte Mail noch im Suchindex")
+	}
+	if r := e.search(t, "ist:markiert"); len(r) != 1 || !r[0].Seen {
+		t.Errorf("Flags nicht übernommen: %+v", r)
+	}
+
+	// Aktionen über den Pool
+	pool := NewPool(e.st, e.box, true)
+	defer pool.Close()
+	m := e.search(t, "rechnung")[0]
+	raw, err := pool.FetchRaw(ctx, e.acc.ID, "INBOX", m.UID)
+	if err != nil || !strings.Contains(string(raw), "Rechnung-2024-12.pdf") {
+		t.Fatalf("FetchRaw: %v", err)
+	}
+	if err := pool.SetFlag(ctx, e.acc.ID, "INBOX", m.UID, "seen", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Move(ctx, e.acc.ID, "INBOX", m.UID, "Archiv"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Append(ctx, e.acc.ID, "Gesendet", []byte(mailPlain), []imap.Flag{imap.FlagSeen}); err != nil {
+		t.Fatal(err)
+	}
+	e.sync(t)
+	a, _ := e.st.FolderByName(ctx, e.acc.ID, "Archiv")
+	g, _ := e.st.FolderByName(ctx, e.acc.ID, "Gesendet")
+	if a.Total != 1 || a.Unread != 0 || g.Total != 1 {
+		t.Fatalf("nach Verschieben/Ablegen: Archiv=%d/%d Gesendet=%d", a.Total, a.Unread, g.Total)
+	}
+
+	// Ein zweiter Lauf ohne Änderungen darf nichts ändern
+	e.sync(t)
+	if n, _ := e.st.CountFolder(ctx, a.ID); n != 1 {
+		t.Fatal("zweiter Lauf hat Daten verändert")
+	}
+	_ = time.Now
+}

@@ -1,0 +1,186 @@
+// Package store kapselt die SQLite-Datenbank. Sie ist nur Index/Cache: die
+// E-Mails selbst bleiben auf dem IMAP-Server (einzige Quelle der Wahrheit).
+// Zusätzlich liegen hier Daten, die es nur in dieser Anwendung gibt
+// (Benutzer, Sitzungen, Identitäten/Signaturen, später Kommentare).
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	_ "modernc.org/sqlite" // reines Go, kein CGO
+)
+
+type Store struct {
+	DB *sql.DB
+}
+
+func Open(path string) (*Store, error) {
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate", path)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// SQLite erlaubt nur einen Schreiber; mehrere Leser laufen dank WAL parallel.
+	db.SetMaxOpenConns(8)
+	s := &Store{DB: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.DB.Close() }
+
+var migrations = []string{
+	// 1: Grundschema
+	`
+CREATE TABLE users (
+  id           INTEGER PRIMARY KEY,
+  username     TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  display_name TEXT NOT NULL,
+  pw_hash      TEXT NOT NULL,
+  role         TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin','user')),
+  disabled     INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL
+);
+CREATE TABLE sessions (
+  token_hash BLOB PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL,
+  ip         TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX sessions_user ON sessions(user_id);
+CREATE TABLE accounts (
+  id            INTEGER PRIMARY KEY,
+  name          TEXT NOT NULL,
+  email         TEXT NOT NULL DEFAULT '',
+  imap_host     TEXT NOT NULL,
+  imap_port     INTEGER NOT NULL DEFAULT 993,
+  imap_security TEXT NOT NULL DEFAULT 'tls' CHECK (imap_security IN ('tls','starttls','none')),
+  imap_user     TEXT NOT NULL,
+  imap_pass     BLOB NOT NULL,
+  smtp_host     TEXT NOT NULL DEFAULT '',
+  smtp_port     INTEGER NOT NULL DEFAULT 465,
+  smtp_security TEXT NOT NULL DEFAULT 'tls' CHECK (smtp_security IN ('tls','starttls','none')),
+  smtp_user     TEXT NOT NULL DEFAULT '',
+  smtp_pass     BLOB,
+  last_sync     INTEGER NOT NULL DEFAULT 0,
+  last_error    TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE folders (
+  id             INTEGER PRIMARY KEY,
+  account_id     INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  name           TEXT NOT NULL,
+  delim          TEXT NOT NULL DEFAULT '/',
+  special_use    TEXT NOT NULL DEFAULT '',
+  noselect       INTEGER NOT NULL DEFAULT 0,
+  uidvalidity    INTEGER NOT NULL DEFAULT 0,
+  uidnext        INTEGER NOT NULL DEFAULT 0,
+  highest_modseq INTEGER NOT NULL DEFAULT 0,
+  total          INTEGER NOT NULL DEFAULT 0,
+  unread         INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (account_id, name)
+);
+CREATE TABLE messages (
+  id           INTEGER PRIMARY KEY,
+  folder_id    INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+  uid          INTEGER NOT NULL,
+  message_id   TEXT NOT NULL DEFAULT '',
+  in_reply_to  TEXT NOT NULL DEFAULT '',
+  refs         TEXT NOT NULL DEFAULT '',
+  subject      TEXT NOT NULL DEFAULT '',
+  from_name    TEXT NOT NULL DEFAULT '',
+  from_addr    TEXT NOT NULL DEFAULT '',
+  to_list      TEXT NOT NULL DEFAULT '',
+  cc_list      TEXT NOT NULL DEFAULT '',
+  date         INTEGER NOT NULL DEFAULT 0,
+  size         INTEGER NOT NULL DEFAULT 0,
+  seen         INTEGER NOT NULL DEFAULT 0,
+  flagged      INTEGER NOT NULL DEFAULT 0,
+  answered     INTEGER NOT NULL DEFAULT 0,
+  has_attach   INTEGER NOT NULL DEFAULT 0,
+  attach_names TEXT NOT NULL DEFAULT '',
+  snippet      TEXT NOT NULL DEFAULT '',
+  UNIQUE (folder_id, uid)
+);
+CREATE INDEX messages_folder_date ON messages(folder_id, date DESC);
+CREATE INDEX messages_date ON messages(date DESC);
+CREATE INDEX messages_msgid ON messages(message_id);
+CREATE INDEX messages_from ON messages(from_addr);
+
+-- Volltextindex. "contentless": der Text wird nur indexiert, nicht doppelt
+-- gespeichert -> spart Platz. remove_diacritics: "Muller" findet "Müller".
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+  subject, sender, recipients, body, attachments,
+  content='', contentless_delete=1,
+  tokenize='unicode61 remove_diacritics 2',
+  prefix='2 3 4'
+);
+
+CREATE TABLE identities (
+  id             INTEGER PRIMARY KEY,
+  account_id     INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  user_id        INTEGER REFERENCES users(id) ON DELETE CASCADE, -- NULL = für alle
+  name           TEXT NOT NULL,
+  email          TEXT NOT NULL,
+  reply_to       TEXT NOT NULL DEFAULT '',
+  signature_html TEXT NOT NULL DEFAULT '',
+  is_default     INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE audit_log (
+  id      INTEGER PRIMARY KEY,
+  ts      INTEGER NOT NULL,
+  user_id INTEGER,
+  action  TEXT NOT NULL,
+  detail  TEXT NOT NULL DEFAULT '',
+  ip      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX audit_ts ON audit_log(ts);
+`,
+}
+
+func (s *Store) migrate() error {
+	var v int
+	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	for i := v; i < len(migrations); i++ {
+		tx, err := s.DB.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("Migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func now() int64 { return time.Now().Unix() }
+
+// Audit schreibt einen Eintrag ins Protokoll (wer hat was getan).
+func (s *Store) Audit(ctx context.Context, userID int64, action, detail, ip string) {
+	_, _ = s.DB.ExecContext(ctx, `INSERT INTO audit_log(ts,user_id,action,detail,ip) VALUES(?,?,?,?,?)`,
+		now(), nullID(userID), action, detail, ip)
+}
+
+func nullID(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}

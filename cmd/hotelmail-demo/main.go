@@ -1,0 +1,207 @@
+// hotelmail-demo startet HotelMail komplett im Arbeitsspeicher – mit einem
+// Test-IMAP-Server voller Beispielmails und einem Test-SMTP-Server.
+// Zum Ausprobieren, ohne ein echtes Postfach anzubinden:
+//
+//	go run ./cmd/hotelmail-demo      ->  http://127.0.0.1:8080  (demo / demo-passwort)
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/emersion/go-imap/v2/imapserver"
+	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+	"github.com/emersion/go-smtp"
+
+	"hotelmail/internal/auth"
+	"hotelmail/internal/imapx"
+	"hotelmail/internal/secret"
+	"hotelmail/internal/store"
+	"hotelmail/internal/web"
+)
+
+type sample struct {
+	folder, fromName, from, subject, body string
+	daysAgo                               int
+	seen, flagged                         bool
+	attach                                string
+	html                                  bool
+}
+
+var samples = []sample{
+	{"INBOX", "Booking.com", "noreply@booking.com", "Neue Buchung: 4711-2024 (Familie Müller)", "Neue Reservierung\n\nGast: Familie Müller\nAnreise: 24.12.2024\nAbreise: 27.12.2024\nZimmer: Doppelzimmer Seeblick + Zustellbett\nPreis: 642,00 EUR\n\nBemerkung: Wir reisen mit Hund an.", 0, false, false, "", false},
+	{"INBOX", "Jürgen Schröder", "j.schroeder@example.org", "Anfrage Hochzeitsfeier im Mai", "<p>Guten Tag,</p><p>wir möchten am <b>17. Mai 2025</b> unsere Hochzeit mit ca. <b>80 Gästen</b> bei Ihnen feiern. Haben Sie an diesem Tag den Festsaal frei? Wir benötigen außerdem 12 Doppelzimmer.</p><p>Bitte senden Sie uns ein Angebot inkl. Menüvorschlägen (davon 6 vegetarisch, 2 glutenfrei).</p><p>Viele Grüße<br>Jürgen Schröder</p><img src=\"https://tracker.example/pixel.gif\" width=1 height=1>", 0, false, true, "", true},
+	{"INBOX", "Getränke Mayer GmbH", "rechnung@getraenke-mayer.de", "Ihre Rechnung Nr. 2024-1188", "Sehr geehrte Damen und Herren,\n\nanbei erhalten Sie die Rechnung für die Lieferung vom 02.12.2024.\n\nMit freundlichen Grüßen\nBuchhaltung", 1, false, false, "Rechnung-2024-1188.pdf", false},
+	{"INBOX", "Sarah Klein", "sarah.klein@example.com", "Tischreservierung Samstag 19 Uhr", "Hallo,\n\nich würde gerne für Samstag um 19 Uhr einen Tisch für 6 Personen reservieren. Ein Gast hat eine Nussallergie.\n\nDanke!\nSarah Klein", 1, true, false, "", false},
+	{"INBOX", "Expedia Partner Central", "partner@expedia.example", "Stornierung Buchung 88213", "Die folgende Buchung wurde storniert:\n\nGast: Peter Weber\nAnreise: 10.01.2025\nStornogebühr: 0,00 EUR", 2, true, false, "", false},
+	{"INBOX", "Thomas Becker", "t.becker@firma-becker.de", "Tagung 3 Tage März – Angebot gewünscht", "Sehr geehrte Damen und Herren,\n\nfür unsere Vertriebstagung (25 Personen) vom 11.–13. März suchen wir einen Seminarraum mit Beamer sowie Vollpension. Bitte senden Sie uns ein Angebot.\n\nThomas Becker\nFirma Becker", 3, true, true, "", false},
+	{"INBOX", "Lisa Hoffmann", "lisa.hoffmann@example.net", "Bewerbung als Köchin", "Sehr geehrte Damen und Herren,\n\nhiermit bewerbe ich mich als Köchin ab der Wintersaison. Lebenslauf und Zeugnisse finden Sie im Anhang.\n\nMit freundlichen Grüßen\nLisa Hoffmann", 4, true, false, "Lebenslauf-Hoffmann.pdf", false},
+	{"INBOX", "Michael Schulz", "m.schulz@example.de", "Beschwerde: Lärm in Zimmer 214", "Guten Tag,\n\nleider war es in der Nacht vom Freitag auf Samstag sehr laut (Feier im Nebenzimmer). Wir haben kaum geschlafen. Ich bitte um eine Stellungnahme.\n\nMichael Schulz", 5, true, false, "", false},
+	{"INBOX", "Hotel-Newsletter", "news@hotelfach.example", "Branchen-News: Trends 2025 in der Hotellerie", "Die wichtigsten Trends: Digitalisierung, Nachhaltigkeit, Fachkräftemangel …", 6, true, false, "", false},
+	{"Archiv/2024", "Anna Fischer", "anna.fischer@example.com", "Gutschein Wellness-Wochenende", "Hallo,\n\nich möchte einen Gutschein für ein Wellness-Wochenende (2 Nächte, Halbpension, Massage) verschenken. Ist das möglich?\n\nAnna Fischer", 40, true, false, "", false},
+	{"Archiv/2024", "Stadtwerke", "service@stadtwerke.example", "Abschlagsrechnung Strom", "Ihre neue Abschlagsrechnung liegt im Kundenportal bereit.", 60, true, false, "Abschlag-Strom.pdf", false},
+	{"Archiv/2024", "Familie Wagner", "wagner.family@example.org", "Danke für den schönen Urlaub!", "Liebes Team,\n\nvielen Dank für die tolle Woche! Das Frühstück war super und die Kinder lieben den Pool. Wir kommen nächstes Jahr wieder.\n\nFamilie Wagner", 120, true, true, "", false},
+	{"Archiv/2023", "Booking.com", "noreply@booking.com", "Neue Buchung: 3398-2023 (Herr Richter)", "Neue Reservierung\n\nGast: Klaus Richter\nAnreise: 03.08.2023\nAbreise: 05.08.2023\nZimmer: Einzelzimmer Bergblick", 400, true, false, "", false},
+	{"Gesendet", "Hotel Seeblick", "info@seeblick-demo.de", "AW: Gutschein Wellness-Wochenende", "Liebe Frau Fischer,\n\ngerne stellen wir Ihnen den Gutschein aus. Der Preis beträgt 389,00 EUR.\n\nHerzliche Grüße\nIhr Team vom Hotel Seeblick", 39, true, false, "", false},
+}
+
+func build(s sample, date time.Time) string {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "From: %s <%s>\r\nTo: Hotel Seeblick <info@seeblick-demo.de>\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%d@demo>\r\nMIME-Version: 1.0\r\n",
+		mimeWord(s.fromName), s.from, mimeWord(s.subject), date.Format(time.RFC1123Z), rand.Int63())
+	ct := "text/plain"
+	if s.html {
+		ct = "text/html"
+	}
+	if s.attach == "" {
+		fmt.Fprintf(&b, "Content-Type: %s; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n", ct, s.body)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Content-Type: multipart/mixed; boundary=XYZ\r\n\r\n--XYZ\r\nContent-Type: %s; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s\r\n", ct, s.body)
+	fmt.Fprintf(&b, "--XYZ\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"%s\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQKJcOkw7zDtsOfCjEgMCBvYmoKPDwvVHlwZS9DYXRhbG9nPj4KZW5kb2JqCnRyYWlsZXIKPDwvUm9vdCAxIDAgUj4+CiUlRU9GCg==\r\n--XYZ--\r\n", s.attach)
+	return b.String()
+}
+
+func mimeWord(s string) string {
+	for _, r := range s {
+		if r > 127 {
+			return "=?utf-8?b?" + b64(s) + "?="
+		}
+	}
+	return s
+}
+
+func b64(s string) string {
+	const tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	src := []byte(s)
+	var out []byte
+	for i := 0; i < len(src); i += 3 {
+		var n uint32
+		k := min(3, len(src)-i)
+		for j := 0; j < 3; j++ {
+			n <<= 8
+			if j < k {
+				n |= uint32(src[i+j])
+			}
+		}
+		for j := 0; j < 4; j++ {
+			if j <= k {
+				out = append(out, tbl[(n>>(18-6*uint(j)))&63])
+			} else {
+				out = append(out, '=')
+			}
+		}
+	}
+	return string(out)
+}
+
+type sinkSession struct{ log *slog.Logger }
+
+func (s *sinkSession) Reset()                               {}
+func (s *sinkSession) Logout() error                        { return nil }
+func (s *sinkSession) Mail(string, *smtp.MailOptions) error { return nil }
+func (s *sinkSession) Rcpt(to string, _ *smtp.RcptOptions) error {
+	s.log.Info("Demo-SMTP: Mail an", "empfänger", to)
+	return nil
+}
+func (s *sinkSession) Data(r io.Reader) error { _, err := io.Copy(io.Discard, r); return err }
+
+func main() {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	listen := os.Getenv("HM_LISTEN")
+	if listen == "" {
+		listen = "127.0.0.1:8080"
+	}
+
+	// IMAP-Server mit Beispielmails
+	mem := imapmemserver.New()
+	user := imapmemserver.NewUser("hotel", "demo")
+	mem.AddUser(user)
+	for _, f := range []string{"INBOX", "Archiv", "Archiv/2023", "Archiv/2024", "Entwürfe", "Gesendet", "Papierkorb", "Spam", "Lieferanten", "Bewerbungen"} {
+		_ = user.Create(f, nil)
+	}
+	isrv := imapserver.New(&imapserver.Options{
+		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			return mem.NewSession(), nil, nil
+		},
+		Caps:         imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}, imap.CapUIDPlus: {}},
+		InsecureAuth: true,
+	})
+	iln, _ := net.Listen("tcp", "127.0.0.1:0")
+	go isrv.Serve(iln)
+	c, err := imapclient.DialInsecure(iln.Addr().String(), nil)
+	if err != nil {
+		panic(err)
+	}
+	_ = c.Login("hotel", "demo").Wait()
+	now := time.Now()
+	for i := len(samples) - 1; i >= 0; i-- {
+		s := samples[i]
+		date := now.Add(-time.Duration(s.daysAgo)*24*time.Hour - time.Duration(i)*47*time.Minute)
+		raw := build(s, date)
+		var flags []imap.Flag
+		if s.seen {
+			flags = append(flags, imap.FlagSeen)
+		}
+		if s.flagged {
+			flags = append(flags, imap.FlagFlagged)
+		}
+		cmd := c.Append(s.folder, int64(len(raw)), &imap.AppendOptions{Flags: flags, Time: date})
+		io.WriteString(cmd, raw)
+		cmd.Close()
+		cmd.Wait()
+	}
+	c.Close()
+
+	// SMTP-Server, der Mails nur protokolliert
+	ssrv := smtp.NewServer(smtp.BackendFunc(func(*smtp.Conn) (smtp.Session, error) { return &sinkSession{log: log}, nil }))
+	ssrv.Domain = "localhost"
+	sln, _ := net.Listen("tcp", "127.0.0.1:0")
+	go ssrv.Serve(sln)
+
+	// Datenbank, Benutzer, Postfach, Absender
+	dir, _ := os.MkdirTemp("", "hotelmail-demo")
+	defer os.RemoveAll(dir)
+	st, err := store.Open(filepath.Join(dir, "demo.db"))
+	if err != nil {
+		panic(err)
+	}
+	box, _ := secret.New(make([]byte, 32))
+	ctx := context.Background()
+	ih, ip, _ := net.SplitHostPort(iln.Addr().String())
+	sh, sp, _ := net.SplitHostPort(sln.Addr().String())
+	ipn, _ := strconv.Atoi(ip)
+	spn, _ := strconv.Atoi(sp)
+	acc := &store.Account{Name: "Hotel Seeblick", Email: "info@seeblick-demo.de", IMAPHost: ih, IMAPPort: ipn, IMAPSecurity: "none",
+		IMAPUser: "hotel", IMAPPass: box.Seal("demo"), SMTPHost: sh, SMTPPort: spn, SMTPSecurity: "none"}
+	acc.ID, _ = st.CreateAccount(ctx, acc)
+	hash, _ := auth.HashPassword("demo-passwort")
+	st.CreateUser(ctx, "demo", "Anna Rezeption", hash, "admin")
+	st.SaveIdentity(ctx, &store.Identity{AccountID: acc.ID, Name: "Hotel Seeblick", Email: "info@seeblick-demo.de", IsDefault: true,
+		SignatureHTML: `<p>Herzliche Grüße<br>{{name}}</p><p><b>Hotel Seeblick</b> · Seestraße 1 · 12345 Musterhausen<br>Tel. 01234 5678-0 · www.seeblick-demo.de</p>`})
+	st.SaveIdentity(ctx, &store.Identity{AccountID: acc.ID, Name: "Hotel Seeblick – Bankett", Email: "bankett@seeblick-demo.de",
+		SignatureHTML: `<p>Mit freundlichen Grüßen<br>{{name}}<br>Bankett &amp; Veranstaltungen</p>`})
+
+	syncer := imapx.NewSyncer(st, box, log)
+	syncer.AllowInsecure = true
+	syncer.Interval = 30 * time.Second
+	go syncer.Run(ctx)
+	pool := imapx.NewPool(st, box, true)
+	srv := web.New(web.Config{SecureCookies: false, AllowInsecure: true}, st, box, pool, syncer, log)
+	log.Info("Demo läuft – Anmeldung: demo / demo-passwort", "adresse", "http://"+listen)
+	if err := http.ListenAndServe(listen, srv.Handler()); err != nil {
+		log.Error("Server", "err", err)
+	}
+}

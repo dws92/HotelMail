@@ -1,0 +1,47 @@
+# /etc/systemd/system/hotelmail.service
+# Benutzer anlegen:  useradd --system --home /var/lib/hotelmail --shell /usr/sbin/nologin hotelmail
+[Unit]
+Description=HotelMail Webmail
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hotelmail
+Group=hotelmail
+ExecStart=/usr/local/bin/hotelmail serve
+Environment=HM_DATA_DIR=/var/lib/hotelmail
+Environment=HM_LISTEN=127.0.0.1:8080
+Environment=HM_TRUST_PROXY=1
+Restart=on-failure
+RestartSec=5
+
+# Härtung: Das Programm darf nur sein Datenverzeichnis beschreiben,
+# keine Rechte erlangen und nur Netzwerk/Unix-Sockets nutzen.
+StateDirectory=hotelmail
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

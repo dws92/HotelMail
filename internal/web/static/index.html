@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HotelMail</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+
+<!-- Anmeldung -->
+<section id="login-view" class="login" hidden>
+  <form id="login-form" class="login-box" autocomplete="on">
+    <h1>HotelMail</h1>
+    <label>Benutzername<input name="username" autocomplete="username" required autofocus></label>
+    <label>Passwort<input name="password" type="password" autocomplete="current-password" required></label>
+    <p id="login-error" class="error" hidden></p>
+    <button type="submit" class="primary">Anmelden</button>
+  </form>
+</section>
+
+<!-- Hauptansicht -->
+<section id="app-view" class="app" hidden>
+  <header class="topbar">
+    <div class="brand">HotelMail</div>
+    <select id="account-select" title="Postfach"></select>
+    <div class="search">
+      <input id="search" type="search" placeholder="Suchen … (z. B. von:booking.com anreise hat:anhang)" autocomplete="off">
+      <select id="search-scope" title="Suchbereich">
+        <option value="all">Alle Ordner</option>
+        <option value="folder">Dieser Ordner</option>
+      </select>
+      <button id="search-help-btn" class="icon" title="Suchhilfe">?</button>
+    </div>
+    <button id="compose-btn" class="primary">Neue E-Mail</button>
+    <button id="sync-btn" class="icon" title="Jetzt abrufen">⟳</button>
+    <div class="menu">
+      <button id="user-btn" class="ghost"></button>
+      <div id="user-menu" class="menu-pop" hidden>
+        <button id="identities-btn" hidden>Absender &amp; Signaturen</button>
+        <button id="logout-btn">Abmelden</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="panes">
+    <nav id="folders" class="folders" aria-label="Ordner"></nav>
+    <section class="list-pane">
+      <div id="list-head" class="list-head"></div>
+      <ul id="msg-list" class="msg-list" tabindex="0"></ul>
+      <button id="more-btn" class="ghost more" hidden>Weitere laden</button>
+    </section>
+    <article id="reader" class="reader">
+      <div class="empty">Keine Nachricht ausgewählt</div>
+    </article>
+  </div>
+  <footer id="status" class="status"></footer>
+</section>
+
+<!-- Suchhilfe -->
+<dialog id="search-help">
+  <h2>Suche</h2>
+  <table class="help">
+    <tr><td><code>rechnung mayer</code></td><td>alle Wörter (Wortanfang genügt)</td></tr>
+    <tr><td><code>"familie müller"</code></td><td>genaue Wortfolge</td></tr>
+    <tr><td><code>-newsletter</code></td><td>Wort ausschließen</td></tr>
+    <tr><td><code>von:booking.com</code></td><td>Absender</td></tr>
+    <tr><td><code>an:max@hotel.de</code></td><td>Empfänger (An/CC)</td></tr>
+    <tr><td><code>betreff:angebot</code></td><td>nur im Betreff</td></tr>
+    <tr><td><code>anhang:pdf</code></td><td>Dateiname eines Anhangs</td></tr>
+    <tr><td><code>hat:anhang</code></td><td>nur Mails mit Anhang</td></tr>
+    <tr><td><code>ist:ungelesen</code> / <code>ist:markiert</code></td><td>Status</td></tr>
+    <tr><td><code>nach:01.03.2024</code> / <code>vor:2024-12-31</code></td><td>Zeitraum</td></tr>
+  </table>
+  <p>Umlaute sind egal: <code>muller</code> findet auch „Müller“.</p>
+  <form method="dialog"><button class="primary">Schließen</button></form>
+</dialog>
+
+<!-- Verfassen -->
+<dialog id="compose" class="compose">
+  <form id="compose-form">
+    <h2 id="compose-title">Neue E-Mail</h2>
+    <label>Von<select name="identityId" required></select></label>
+    <label>An<input name="to" required placeholder="name@beispiel.de, …"></label>
+    <label>CC<input name="cc"></label>
+    <label>BCC<input name="bcc"></label>
+    <label>Betreff<input name="subject"></label>
+    <textarea name="body" rows="14"></textarea>
+    <div class="sig-label">Signatur</div>
+    <iframe id="sig-preview" class="sig-preview" sandbox title="Signatur"></iframe>
+    <p id="compose-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="compose-cancel" class="ghost">Verwerfen</button>
+      <button type="submit" class="primary">Senden</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Identitäten (Admin) -->
+<dialog id="identities" class="wide">
+  <h2>Absender &amp; Signaturen</h2>
+  <ul id="identity-list" class="identity-list"></ul>
+  <form id="identity-form">
+    <input type="hidden" name="id">
+    <div class="grid2">
+      <label>Postfach<select name="accountId"></select></label>
+      <label>Anzeigename<input name="name" required placeholder="Hotel Seeblick – Rezeption"></label>
+      <label>E-Mail<input name="email" type="email" required></label>
+      <label>Antwort an (optional)<input name="replyTo" type="email"></label>
+    </div>
+    <label>Signatur (HTML erlaubt, Platzhalter: <code>{{name}}</code>)<textarea name="signatureHtml" rows="6"></textarea></label>
+    <label class="check"><input type="checkbox" name="isDefault"> Standard-Absender</label>
+    <p id="identity-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="identity-new" class="ghost">Neu</button>
+      <button type="button" id="identity-close" class="ghost">Schließen</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+</body>
+</html>
