@@ -880,7 +880,7 @@ function autoPlaceholders() {
     gast, gast_email: replying ? m.fromAddr : "",
     gast_vorname: gast.split(/\s+/)[0] || "", gast_nachname: gast.split(/\s+/).slice(1).join(" "),
     name: state.me.displayName, position: state.me.position || "", telefon: state.me.phone || "",
-    datum: new Date().toLocaleDateString("de-DE"), betreff: replying ? m.subject : "",
+    datum: deDate(new Date()), betreff: replying ? m.subject : "",
   };
 }
 
@@ -888,6 +888,10 @@ const placeholderLabels = {
   anreise: "Anreise", abreise: "Abreise", personen: "Personen", zimmer: "Zimmer", zimmerkategorie: "Zimmerkategorie",
   preis: "Preis", naechte: "Nächte", anlass: "Anlass", uhrzeit: "Uhrzeit", option_bis: "Option bis",
 };
+
+function deDate(d) {
+  return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
 
 function fillTemplate(text, values) {
   return text.replace(/\{\{\s*([\p{L}0-9_]+)\s*\}\}/gu, (all, k) => (k in values ? values[k] : all));
@@ -907,7 +911,7 @@ function askPlaceholders(names) {
       const vals = {};
       for (const n of names) {
         let v = form.elements[n].value;
-        if (form.elements[n].type === "date" && v) v = new Date(v + "T00:00").toLocaleDateString("de-DE");
+        if (form.elements[n].type === "date" && v) v = deDate(new Date(v + "T00:00"));
         vals[n] = v;
       }
       done(vals);
