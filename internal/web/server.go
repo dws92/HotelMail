@@ -32,15 +32,16 @@ type Config struct {
 }
 
 type Server struct {
-	cfg     Config
-	st      *store.Store
-	box     *secret.Box
-	pool    *imapx.Pool
-	syncer  *imapx.Syncer
-	log     *slog.Logger
-	ipLim   *auth.Limiter
-	userLim *auth.Limiter
-	cache   *msgCache
+	cfg      Config
+	st       *store.Store
+	box      *secret.Box
+	pool     *imapx.Pool
+	syncer   *imapx.Syncer
+	log      *slog.Logger
+	ipLim    *auth.Limiter
+	userLim  *auth.Limiter
+	cache    *msgCache
+	presence presence
 }
 
 func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer *imapx.Syncer, log *slog.Logger) *Server {
@@ -100,6 +101,22 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/identities", s.handleIdentities)
 	api("GET /api/identities/{id}/preview", s.handleIdentityPreview)
 	api("POST /api/sync", s.handleSyncNow)
+	api("GET /api/users", s.handleUsers)
+	api("POST /api/profile", s.handleProfile)
+	api("GET /api/messages/{id}/team", s.handleTeam)
+	api("POST /api/messages/{id}/comments", s.handleAddComment)
+	api("DELETE /api/comments/{id}", s.handleDeleteComment)
+	api("POST /api/messages/{id}/assign", s.handleAssign)
+	api("POST /api/messages/{id}/presence", s.handlePresence)
+	api("GET /api/forme", s.handleForMe)
+	api("GET /api/counts", s.handleCounts)
+	api("GET /api/templates", s.handleTemplates)
+	api("POST /api/templates", s.handleSaveTemplate)
+	api("DELETE /api/templates/{id}", s.handleDeleteTemplate)
+	api("POST /api/templates/{id}/used", s.handleTemplateUsed)
+	api("GET /api/safesenders", s.handleSafeSenders)
+	api("POST /api/safesenders", s.handleAddSafeSender)
+	api("DELETE /api/safesenders/{id}", s.handleDeleteSafeSender)
 	admin("POST /api/identities", s.handleSaveIdentity)
 	admin("DELETE /api/identities/{id}", s.handleDeleteIdentity)
 
@@ -108,7 +125,10 @@ func (s *Server) Handler() http.Handler {
 
 // --- Middleware ----------------------------------------------------------------
 
-const appCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self'; " +
+// style-src-attr erlaubt nur style="…"-Attribute (für den Signatur-Editor), keine
+// <style>-Blöcke und keinerlei Skripte. Mail-Inhalte laufen ohnehin in einem
+// eigenen Dokument mit eigener, strengerer CSP.
+const appCSP = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; frame-src 'self'; " +
 	"connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {

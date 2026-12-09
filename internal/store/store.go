@@ -143,6 +143,65 @@ CREATE TABLE audit_log (
 );
 CREATE INDEX audit_ts ON audit_log(ts);
 `,
+	// 2: Vorlagen und interne Team-Kommunikation
+	`
+CREATE TABLE templates (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL,
+  category   TEXT NOT NULL DEFAULT '',
+  subject    TEXT NOT NULL DEFAULT '',
+  body       TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_at INTEGER NOT NULL,
+  use_count  INTEGER NOT NULL DEFAULT 0
+);
+
+-- Interne Kommentare hängen an der Message-ID der Mail (nicht an Ordner/UID),
+-- damit sie beim Verschieben der Mail erhalten bleiben.
+CREATE TABLE comments (
+  id          INTEGER PRIMARY KEY,
+  message_key TEXT NOT NULL,
+  user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  body        TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX comments_key ON comments(message_key, created_at);
+
+-- Benachrichtigungen: @Erwähnung oder Zuweisung
+CREATE TABLE notifications (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message_key TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  from_user   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  text        TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL,
+  read        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX notifications_user ON notifications(user_id, read, created_at);
+
+-- Zuständigkeit + Status einer Mail
+CREATE TABLE assignments (
+  message_key TEXT PRIMARY KEY,
+  user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  status      TEXT NOT NULL DEFAULT 'offen' CHECK (status IN ('offen','erledigt')),
+  assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_at  INTEGER NOT NULL
+);
+CREATE INDEX assignments_user ON assignments(user_id, status);
+`,
+	// 3: Sichere Absender (externe Bilder automatisch laden) + Mitarbeiterprofil für Signaturen
+	`
+CREATE TABLE safe_senders (
+  id         INTEGER PRIMARY KEY,
+  pattern    TEXT NOT NULL UNIQUE COLLATE NOCASE, -- "max@firma.de" oder "@firma.de"
+  added_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL
+);
+ALTER TABLE users ADD COLUMN position TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';
+`,
 }
 
 func (s *Store) migrate() error {

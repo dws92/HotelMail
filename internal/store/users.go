@@ -18,6 +18,9 @@ type User struct {
 	DisplayName string `json:"displayName"`
 	Role        string `json:"role"`
 	Disabled    bool   `json:"disabled"`
+	Position    string `json:"position"`
+	Phone       string `json:"phone"`
+	Email       string `json:"email"`
 	pwHash      string
 }
 
@@ -43,24 +46,32 @@ func (s *Store) SetPassword(ctx context.Context, userID int64, pwHash string) er
 }
 
 func (s *Store) UserByName(ctx context.Context, username string) (*User, error) {
-	return s.scanUser(s.DB.QueryRowContext(ctx, `SELECT id,username,display_name,role,disabled,pw_hash FROM users WHERE username=?`, username))
+	return s.scanUser(s.DB.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE username=?`, username))
 }
 
 func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
-	return s.scanUser(s.DB.QueryRowContext(ctx, `SELECT id,username,display_name,role,disabled,pw_hash FROM users WHERE id=?`, id))
+	return s.scanUser(s.DB.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id=?`, id))
 }
 
 func (s *Store) scanUser(row *sql.Row) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.pwHash)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.pwHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return u, err
 }
 
+const userCols = `id,username,display_name,role,disabled,position,phone,email,pw_hash`
+
+// UpdateProfile ändert die Angaben, die in Signaturen eingesetzt werden.
+func (s *Store) UpdateProfile(ctx context.Context, id int64, display, position, phone, email string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET display_name=?, position=?, phone=?, email=? WHERE id=?`, display, position, phone, email, id)
+	return err
+}
+
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,username,display_name,role,disabled FROM users ORDER BY display_name`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,username,display_name,role,disabled,position FROM users ORDER BY display_name`)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +79,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	var out []User
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position); err != nil {
 			return nil, err
 		}
 		out = append(out, u)

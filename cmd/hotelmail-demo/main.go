@@ -188,7 +188,26 @@ func main() {
 		IMAPUser: "hotel", IMAPPass: box.Seal("demo"), SMTPHost: sh, SMTPPort: spn, SMTPSecurity: "none"}
 	acc.ID, _ = st.CreateAccount(ctx, acc)
 	hash, _ := auth.HashPassword("demo-passwort")
-	st.CreateUser(ctx, "demo", "Anna Rezeption", hash, "admin")
+	demoID, _ := st.CreateUser(ctx, "demo", "Anna Rezeption", hash, "admin")
+	st.UpdateProfile(ctx, demoID, "Anna Rezeption", "Empfangsleitung", "01234 5678-10", "")
+	maxID, _ := st.CreateUser(ctx, "max", "Max Bankett", hash, "user")
+	st.UpdateProfile(ctx, maxID, "Max Bankett", "Bankett & Veranstaltungen", "01234 5678-20", "")
+	lenaID, _ := st.CreateUser(ctx, "lena", "Lena Küche", hash, "user")
+	st.UpdateProfile(ctx, lenaID, "Lena Küche", "Küchenchefin", "", "")
+	for _, t := range []store.Template{
+		{Name: "Zimmerangebot", Category: "Reservierung", Subject: "Ihr Angebot für {{anreise}} bis {{abreise}}",
+			Body: "Sehr geehrte/r {{gast}},\n\nvielen Dank für Ihre Anfrage. Gerne bieten wir Ihnen für den Zeitraum vom {{anreise}} bis {{abreise}} folgendes an:\n\n{{zimmerkategorie}} für {{personen}} Personen inkl. Frühstück\nGesamtpreis: {{preis}} EUR\n\nDas Angebot halten wir Ihnen bis zum {{option_bis}} unverbindlich frei.\n\n"},
+		{Name: "Tischreservierung bestätigen", Category: "Restaurant", Subject: "Ihre Tischreservierung",
+			Body: "Hallo {{gast}},\n\nwir bestätigen gerne Ihre Reservierung am {{datum_tisch}} um {{uhrzeit}} Uhr für {{personen}} Personen. Allergien und Unverträglichkeiten haben wir notiert.\n\nWir freuen uns auf Ihren Besuch!\n\n"},
+		{Name: "Hochzeit – Erstinformation", Category: "Bankett",
+			Body: "Sehr geehrte/r {{gast}},\n\nherzlichen Glückwunsch zu Ihrer bevorstehenden Hochzeit! Unser Festsaal bietet Platz für bis zu 120 Gäste. Anbei erhalten Sie unsere Bankettmappe mit Menü- und Getränkepauschalen.\n\nGerne laden wir Sie zu einem persönlichen Gespräch mit Besichtigung ein.\n\n"},
+		{Name: "Absage – ausgebucht", Category: "Reservierung",
+			Body: "Sehr geehrte/r {{gast}},\n\nvielen Dank für Ihre Anfrage. Leider sind wir im gewünschten Zeitraum bereits vollständig ausgebucht. Gerne prüfen wir alternative Termine für Sie.\n\n"},
+	} {
+		t.CreatedBy = demoID
+		st.SaveTemplate(ctx, &t)
+	}
+	st.AddSafeSender(ctx, "@booking.com", demoID)
 	st.SaveIdentity(ctx, &store.Identity{AccountID: acc.ID, Name: "Hotel Seeblick", Email: "info@seeblick-demo.de", IsDefault: true,
 		SignatureHTML: `<p>Herzliche Grüße<br>{{name}}</p><p><b>Hotel Seeblick</b> · Seestraße 1 · 12345 Musterhausen<br>Tel. 01234 5678-0 · www.seeblick-demo.de</p>`})
 	st.SaveIdentity(ctx, &store.Identity{AccountID: acc.ID, Name: "Hotel Seeblick – Bankett", Email: "bankett@seeblick-demo.de",
@@ -197,10 +216,19 @@ func main() {
 	syncer := imapx.NewSyncer(st, box, log)
 	syncer.AllowInsecure = true
 	syncer.Interval = 30 * time.Second
+	_ = syncer.SyncAccount(ctx, acc)
+	if hits, err := st.Search(ctx, store.ParseQuery("hochzeit"), 0, 0, 1); err == nil && len(hits) > 0 {
+		key := hits[0].Key()
+		max, _ := st.UserByID(ctx, maxID)
+		lena, _ := st.UserByID(ctx, lenaID)
+		st.Assign(ctx, key, maxID, "offen", max)
+		st.AddComment(ctx, key, max, "Der Festsaal ist am 17.05. noch frei. @lena kannst du 6 vegetarische und 2 glutenfreie Menüvorschläge machen?")
+		st.AddComment(ctx, key, lena, "Klar, schicke ich dir bis morgen. @demo bitte die 12 Doppelzimmer als Option blocken.")
+	}
 	go syncer.Run(ctx)
 	pool := imapx.NewPool(st, box, true)
 	srv := web.New(web.Config{SecureCookies: false, AllowInsecure: true}, st, box, pool, syncer, log)
-	log.Info("Demo läuft – Anmeldung: demo / demo-passwort", "adresse", "http://"+listen)
+	log.Info("Demo läuft – Anmeldung: demo / demo-passwort (Kollegen: max, lena – gleiches Passwort)", "adresse", "http://"+listen)
 	if err := http.ListenAndServe(listen, srv.Handler()); err != nil {
 		log.Error("Server", "err", err)
 	}

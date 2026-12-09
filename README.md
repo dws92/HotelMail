@@ -4,14 +4,28 @@ Schlanker, webbasierter E-Mail-Client (IMAP) für Hotellerie und Gastronomie –
 mit einer Volltextsuche, die auch bei sehr großen Postfächern (13 GB +) in
 Millisekunden antwortet.
 
-**Stand: Phase 1 (Kern-Mail-Client).** Interne Kommentare, Vorlagen und KI folgen
-(siehe [Fahrplan](#fahrplan)).
+**Stand: Phase 1 + Team-Funktionen.** KI-Antworten folgen (siehe [Fahrplan](#fahrplan)).
 
 ## Was es heute kann
 
 - Klassische IMAP-Ordnerstruktur, 1:1 wie auf dem Server (auch Plesk-typisches `INBOX.Ordner`)
 - Lesen, Antworten, Allen antworten, Weiterleiten, Verschieben, Löschen (Papierkorb), Markieren
-- Mehrere **Absender mit eigener HTML-Signatur** (Platzhalter `{{name}}` = angemeldeter Mitarbeiter)
+- Mehrere **Absender mit HTML-Signatur** und **Signatur-Editor** (fett, Schrift, Farbe, Links, Logo,
+  Trennlinie, HTML-Quelltext). Platzhalter `{{name}}`, `{{position}}`, `{{telefon}}`, `{{email}}`
+  werden mit dem Profil des sendenden Mitarbeiters gefüllt („Mein Profil“). Bilder in der Signatur
+  werden als echte Inline-Anhänge verschickt – so erscheinen sie auch in Outlook und Gmail.
+- **HTML-Anzeige wie in Outlook**: externe Bilder blockiert, „Bilder laden“, „Absender immer
+  vertrauen“ bzw. „@firma.de immer vertrauen“ (Liste **sicherer Absender**), Umschalten auf Nur-Text
+- **Vorlagen** (jeder Mitarbeiter kann anlegen; ändern/löschen nur eigene, Admins alle), nach
+  Kategorien sortiert. Automatisch gefüllt: `{{gast}}`, `{{gast_vorname}}`, `{{gast_email}}`,
+  `{{name}}`, `{{position}}`, `{{telefon}}`, `{{datum}}`, `{{betreff}}`. Alle anderen Platzhalter
+  (z. B. `{{anreise}}`, `{{preis}}`) werden beim Einfügen in einem kleinen Formular abgefragt.
+  „Als Vorlage speichern“ direkt aus dem Antwortfenster.
+- **Interne Team-Kommunikation** pro Mail („🔒 Intern“, nie für den Gast sichtbar):
+  Chat mit `@name`-Erwähnung (mit Vorschlagsliste), **Zuständigkeit** setzen, **Erledigt**-Status,
+  Ansicht **„Für mich“** (mir zugewiesen + Erwähnungen), Zähler in der Liste (💬, 👤),
+  **Kollisionswarnung** „Max antwortet gerade auf diese Mail“. Notizen hängen an der Message-ID
+  und bleiben beim Verschieben der Mail erhalten.
 - Gesendete Mails landen im Ordner „Gesendet“ – Outlook/Handy sehen alles weiterhin
 - **Schnelle Suche** über alle Ordner: Betreff, Absender, Empfänger, Text, Anhangsnamen
 - Mehrere Mitarbeiter-Logins, mehrere Postfächer
@@ -63,7 +77,9 @@ Vor jedem Update empfohlen: `make vuln` (prüft alle Abhängigkeiten auf bekannt
 make demo
 ```
 
-Dann <http://127.0.0.1:8080> öffnen, Anmeldung `demo` / `demo-passwort`.
+Dann <http://127.0.0.1:8080> öffnen, Anmeldung `demo` / `demo-passwort`
+(Kollegen zum Ausprobieren der Team-Funktionen: `max` und `lena`, gleiches Passwort –
+am besten in einem zweiten Browser bzw. privaten Fenster).
 Die Demo bringt eigene Test-Mailserver mit Beispielmails mit; gesendete Mails
 gehen nirgendwohin.
 
@@ -185,8 +201,8 @@ make perf   # Leistungstest mit 150.000 Mails
 - **Phase 1b**: Anhänge beim Verfassen/Weiterleiten, Entwürfe speichern, Ordner anlegen/umbenennen,
   Mehrfachauswahl, Konversationsansicht, Push (IMAP IDLE), Benutzerverwaltung im Browser,
   Rechte pro Postfach, Text aus PDF/Word-Anhängen durchsuchbar
-- **Phase 2 – Team**: interne Kommentare mit @Erwähnung, Zuweisung + Status, Kollisionswarnung
-  („Anna antwortet gerade“), Vorlagen mit Platzhaltern (`{{anreise}}`, `{{zimmer}}` …), Wiedervorlage
+- **Phase 2 – Team** ✅ interne Notizen mit @Erwähnung, Zuweisung + Status, Kollisionswarnung,
+  Vorlagen mit Platzhaltern. Offen: Wiedervorlage/Erinnerung, Browser-Benachrichtigungen
 - **Phase 3 – KI**: Antwortentwürfe, Übersetzung in die Sprache des Gastes, Erkennung der
   Anfrageart, Auslesen von Anreise/Abreise/Personen (EU-Anbieter oder lokales Modell, DSGVO)
 - **Phase 4 – Hotel-Extras**: Optionsdaten, Gast-Historie, PMS-Anbindung, GoBD-Archivhinweise

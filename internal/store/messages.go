@@ -27,6 +27,12 @@ type Message struct {
 	HasAttach   bool   `json:"hasAttach"`
 	AttachNames string `json:"attachNames"`
 	Snippet     string `json:"snippet"`
+
+	// aus der Team-Funktion (nicht im IMAP)
+	Comments   int    `json:"comments"`
+	AssigneeID int64  `json:"assigneeId"`
+	Assignee   string `json:"assignee"`
+	Status     string `json:"status"`
 }
 
 // IndexDoc ist der zu indexierende Text einer Nachricht.
@@ -210,7 +216,11 @@ func (s *Store) queryMessages(ctx context.Context, q string, args ...any) ([]*Me
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, s.enrich(ctx, out)
 }
 
 // --- Identitäten (Absender + Signatur) --------------------------------------

@@ -230,6 +230,7 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"message": m, "folder": f, "attachments": atts, "text": text,
 		"references": p.References, "hasHtml": p.HTML != "",
+		"trusted": s.st.IsSafeSender(r.Context(), m.FromAddr),
 	})
 }
 
@@ -237,14 +238,16 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 // <iframe sandbox>. Eigene, sehr strenge CSP: keine Skripte; externe Bilder
 // (Tracking-Pixel!) nur, wenn der Benutzer sie ausdrücklich lädt.
 func (s *Server) handleMessageBody(w http.ResponseWriter, r *http.Request) {
-	_, _, p, ok := s.msgOr404(w, r)
+	m, _, p, ok := s.msgOr404(w, r)
 	if !ok {
 		return
 	}
 	img := "data:"
-	if r.URL.Query().Get("images") == "1" {
+	// Externe Bilder: auf ausdrücklichen Klick oder bei sicheren Absendern (wie Outlook)
+	if r.URL.Query().Get("images") == "1" || s.st.IsSafeSender(r.Context(), m.FromAddr) {
 		img = "data: https: http:"
 	}
+	textOnly := r.URL.Query().Get("mode") == "text"
 	h := w.Header()
 	h.Set("Content-Security-Policy", "sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; img-src "+img+
 		"; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'")
@@ -254,7 +257,15 @@ func (s *Server) handleMessageBody(w http.ResponseWriter, r *http.Request) {
 		`<style>body{font-family:system-ui,Arial,sans-serif;font-size:14px;margin:12px;color:#222;word-wrap:break-word}`+
 		`pre.hm-plain{white-space:pre-wrap;font-family:inherit}img{max-width:100%;height:auto}blockquote{border-left:3px solid #ccc;margin-left:0;padding-left:10px;color:#555}</style>`+
 		`</head><body>`)
-	fmt.Fprint(w, p.SafeHTML())
+	if textOnly {
+		t := p.Text
+		if t == "" {
+			t = mailparse.HTMLToText(p.HTML)
+		}
+		fmt.Fprint(w, (&mailparse.Parsed{Text: t}).SafeHTML())
+	} else {
+		fmt.Fprint(w, p.SafeHTML())
+	}
 	fmt.Fprint(w, `</body></html>`)
 }
 
@@ -479,8 +490,15 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 }
 
 // expandSignature ersetzt Platzhalter wie {{name}} durch Benutzerdaten.
+// Platzhalter: {{name}}, {{position}}, {{telefon}}, {{email}}, {{benutzer}}
 func expandSignature(sig string, u *store.User) string {
-	return strings.NewReplacer("{{name}}", htmlEsc(u.DisplayName), "{{benutzer}}", htmlEsc(u.Username)).Replace(sig)
+	return strings.NewReplacer(
+		"{{name}}", htmlEsc(u.DisplayName),
+		"{{position}}", htmlEsc(u.Position),
+		"{{telefon}}", htmlEsc(u.Phone),
+		"{{email}}", htmlEsc(u.Email),
+		"{{benutzer}}", htmlEsc(u.Username),
+	).Replace(sig)
 }
 
 func htmlEsc(s string) string {
@@ -519,7 +537,7 @@ func (s *Server) handleIdentityPreview(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSaveIdentity(w http.ResponseWriter, r *http.Request) {
 	var in store.Identity
-	if err := readJSON(w, r, &in, 256<<10); err != nil {
+	if err := readJSON(w, r, &in, 3<<20); err != nil { // Signatur darf Bilder (Logo) enthalten
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}

@@ -147,12 +147,22 @@ func linkify(escaped string) string {
 }
 
 // SanitizeSignature bereinigt vom Benutzer eingegebenes Signatur-HTML.
-func SanitizeSignature(s string) string {
+// Erlaubt typische Signatur-Gestaltung (Tabellen-Layout, Schriften, Farben,
+// Logos), aber keine Skripte, Formulare oder eingebetteten Seiten.
+func SanitizeSignature(s string) string { return sigPolicy.Sanitize(s) }
+
+var sigPolicy = func() *bluemonday.Policy {
 	p := bluemonday.UGCPolicy()
-	p.AllowAttrs("style").Globally()
+	p.AllowAttrs("style", "align", "valign", "width", "height", "bgcolor", "color", "border",
+		"cellpadding", "cellspacing").Globally()
+	p.AllowElements("font", "center", "span", "div", "table", "tbody", "tr", "td", "th")
+	p.AllowAttrs("face", "size", "color").OnElements("font")
+	p.AllowAttrs("colspan", "rowspan").OnElements("td", "th")
+	p.AllowURLSchemes("http", "https", "mailto", "tel")
 	p.AllowDataURIImages()
-	return p.Sanitize(s)
-}
+	p.AddTargetBlankToFullyQualifiedLinks(true)
+	return p
+}()
 
 // DecodeHeader dekodiert RFC-2047-kodierte Kopfzeilen (=?utf-8?q?...?=).
 func DecodeHeader(s string) string {

@@ -38,6 +38,9 @@
     <div class="menu">
       <button id="user-btn" class="ghost"></button>
       <div id="user-menu" class="menu-pop" hidden>
+        <button id="profile-btn">Mein Profil</button>
+        <button id="templates-btn">Vorlagen verwalten</button>
+        <button id="safesenders-btn">Sichere Absender</button>
         <button id="identities-btn" hidden>Absender &amp; Signaturen</button>
         <button id="logout-btn">Abmelden</button>
       </div>
@@ -86,6 +89,11 @@
     <label>CC<input name="cc"></label>
     <label>BCC<input name="bcc"></label>
     <label>Betreff<input name="subject"></label>
+    <div class="tpl-bar">
+      <select id="tpl-select" title="Vorlage einfügen"><option value="">📋 Vorlage einfügen …</option></select>
+      <button type="button" id="tpl-save-from-compose" class="ghost">Als Vorlage speichern</button>
+      <span id="compose-warning" class="warn" hidden></span>
+    </div>
     <textarea name="body" rows="14"></textarea>
     <div class="sig-label">Signatur</div>
     <iframe id="sig-preview" class="sig-preview" sandbox title="Signatur"></iframe>
@@ -93,6 +101,77 @@
     <div class="actions">
       <button type="button" id="compose-cancel" class="ghost">Verwerfen</button>
       <button type="submit" class="primary">Senden</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Vorlagen -->
+<dialog id="templates-dlg" class="wide">
+  <h2>Vorlagen</h2>
+  <div class="split">
+    <ul id="template-list" class="tpl-list"></ul>
+    <form id="template-form">
+      <input type="hidden" name="id">
+      <div class="grid2">
+        <label>Name<input name="name" required placeholder="z. B. Zimmerangebot Sommer"></label>
+        <label>Kategorie<input name="category" list="tpl-categories" placeholder="Reservierung, Bankett …"></label>
+      </div>
+      <datalist id="tpl-categories"></datalist>
+      <label>Betreff (optional)<input name="subject" placeholder="Ihr Angebot für {{anreise}}"></label>
+      <label>Text<textarea name="body" rows="12" required></textarea></label>
+      <p class="hint">Automatisch gefüllt: <code>{{gast}}</code> <code>{{gast_email}}</code> <code>{{name}}</code>
+        <code>{{position}}</code> <code>{{telefon}}</code> <code>{{datum}}</code> <code>{{betreff}}</code>.
+        Alle anderen, z. B. <code>{{anreise}}</code> oder <code>{{preis}}</code>, werden beim Einfügen abgefragt.</p>
+      <p id="template-error" class="error" hidden></p>
+      <div class="actions">
+        <button type="button" id="template-delete" class="ghost danger" hidden>Löschen</button>
+        <button type="button" id="template-new" class="ghost">Neu</button>
+        <button type="button" id="template-close" class="ghost">Schließen</button>
+        <button type="submit" class="primary">Speichern</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<!-- Platzhalter beim Einfügen einer Vorlage ausfüllen -->
+<dialog id="placeholders-dlg">
+  <form id="placeholders-form">
+    <h2>Vorlage ausfüllen</h2>
+    <div id="placeholder-fields" class="grid2"></div>
+    <div class="actions">
+      <button type="button" id="placeholders-cancel" class="ghost">Abbrechen</button>
+      <button type="submit" class="primary">Einfügen</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Sichere Absender -->
+<dialog id="safesenders-dlg">
+  <h2>Sichere Absender</h2>
+  <p class="hint">Bei diesen Absendern werden Bilder in HTML-Mails sofort angezeigt (wie in Outlook).
+    Eine ganze Firma mit <code>@firma.de</code> eintragen.</p>
+  <form id="safesender-form" class="row">
+    <input name="pattern" placeholder="name@firma.de oder @firma.de" required>
+    <button class="primary">Hinzufügen</button>
+  </form>
+  <p id="safesender-error" class="error" hidden></p>
+  <ul id="safesender-list" class="identity-list"></ul>
+  <div class="actions"><button type="button" id="safesenders-close" class="ghost">Schließen</button></div>
+</dialog>
+
+<!-- Mein Profil -->
+<dialog id="profile-dlg">
+  <form id="profile-form">
+    <h2>Mein Profil</h2>
+    <p class="hint">Diese Angaben werden in die Signatur eingesetzt.</p>
+    <label>Name<input name="displayName" required></label>
+    <label>Position<input name="position" placeholder="z. B. Rezeption, Bankettleitung"></label>
+    <label>Telefon / Durchwahl<input name="phone"></label>
+    <label>Direkte E-Mail (optional)<input name="email" type="email"></label>
+    <p id="profile-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="profile-cancel" class="ghost">Abbrechen</button>
+      <button type="submit" class="primary">Speichern</button>
     </div>
   </form>
 </dialog>
@@ -109,7 +188,38 @@
       <label>E-Mail<input name="email" type="email" required></label>
       <label>Antwort an (optional)<input name="replyTo" type="email"></label>
     </div>
-    <label>Signatur (HTML erlaubt, Platzhalter: <code>{{name}}</code>)<textarea name="signatureHtml" rows="6"></textarea></label>
+    <div class="sig-editor">
+      <div class="sig-label">Signatur – Platzhalter werden beim Senden mit den Angaben des Mitarbeiters gefüllt (Mein Profil)</div>
+      <div class="toolbar" id="sig-toolbar">
+        <button type="button" data-cmd="bold" title="Fett"><b>F</b></button>
+        <button type="button" data-cmd="italic" title="Kursiv"><i>K</i></button>
+        <button type="button" data-cmd="underline" title="Unterstrichen"><u>U</u></button>
+        <select data-cmd="fontName" title="Schriftart">
+          <option value="">Schrift</option><option>Arial</option><option>Calibri</option><option>Georgia</option>
+          <option>Tahoma</option><option>Times New Roman</option><option>Verdana</option>
+        </select>
+        <select data-cmd="fontSize" title="Schriftgröße">
+          <option value="">Größe</option><option value="1">sehr klein</option><option value="2">klein</option>
+          <option value="3">normal</option><option value="4">groß</option><option value="5">sehr groß</option>
+        </select>
+        <label class="color" title="Schriftfarbe">A<input type="color" data-cmd="foreColor" value="#1f6f6b"></label>
+        <button type="button" data-cmd="justifyLeft" title="Linksbündig">⯇</button>
+        <button type="button" data-cmd="justifyCenter" title="Zentriert">≡</button>
+        <button type="button" data-cmd="createLink" title="Link einfügen">🔗</button>
+        <button type="button" data-cmd="insertImage" title="Bild/Logo einfügen">🖼</button>
+        <button type="button" data-cmd="insertHorizontalRule" title="Trennlinie">―</button>
+        <button type="button" data-cmd="removeFormat" title="Formatierung entfernen">⌫</button>
+        <select id="sig-placeholder" title="Platzhalter einfügen">
+          <option value="">{{ }} Platzhalter</option>
+          <option value="{{name}}">Name</option><option value="{{position}}">Position</option>
+          <option value="{{telefon}}">Telefon</option><option value="{{email}}">E-Mail</option>
+        </select>
+        <button type="button" id="sig-source-btn" title="HTML-Quelltext bearbeiten">&lt;/&gt; HTML</button>
+        <input type="file" id="sig-image-file" accept="image/png,image/jpeg,image/gif" hidden>
+      </div>
+      <div id="sig-editor" class="sig-area" contenteditable="true" spellcheck="true"></div>
+      <textarea id="sig-source" class="sig-area mono" rows="8" hidden></textarea>
+    </div>
     <label class="check"><input type="checkbox" name="isDefault"> Standard-Absender</label>
     <p id="identity-error" class="error" hidden></p>
     <div class="actions">

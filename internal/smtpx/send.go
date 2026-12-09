@@ -5,16 +5,19 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
 	"net"
 	"net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/emersion/go-message"
 	gomail "github.com/emersion/go-message/mail"
 	"github.com/emersion/go-sasl"
 	"github.com/emersion/go-smtp"
@@ -86,38 +89,117 @@ func Build(d *Draft) ([]byte, string, error) {
 	}
 	h.Set("User-Agent", "HotelMail")
 
-	var buf bytes.Buffer
-	w, err := gomail.CreateInlineWriter(&buf, h)
-	if err != nil {
-		return nil, "", err
-	}
 	text := strings.ReplaceAll(d.Body, "\r\n", "\n")
 	plain := text
 	if d.SignatureHTML != "" {
 		plain += "\n\n-- \n" + mailparse.HTMLToText(d.SignatureHTML)
 	}
+	sig, images := extractImages(d.SignatureHTML, domain)
 	htmlBody := `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px">` +
 		strings.ReplaceAll(html.EscapeString(text), "\n", "<br>\n") + `</div>`
-	if d.SignatureHTML != "" {
-		htmlBody += "<br>\n<div class=\"signature\">" + d.SignatureHTML + "</div>"
+	if sig != "" {
+		htmlBody += "<br>\n<div class=\"signature\">" + sig + "</div>"
 	}
-	for _, p := range []struct{ ct, body string }{{"text/plain", plain}, {"text/html", htmlBody}} {
-		var ph gomail.InlineHeader
-		ph.SetContentType(p.ct, map[string]string{"charset": "utf-8"})
-		ph.Set("Content-Transfer-Encoding", "quoted-printable")
-		pw, err := w.CreatePart(ph)
+
+	// Aufbau:  multipart/alternative
+	//            ├─ text/plain
+	//            └─ multipart/related   (nur wenn Bilder in der Signatur)
+	//                 ├─ text/html
+	//                 └─ image/* (Content-ID, inline)
+	var buf bytes.Buffer
+	h.SetContentType("multipart/alternative", nil)
+	root, err := message.CreateWriter(&buf, h.Header)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := writeText(root, "text/plain", plain); err != nil {
+		return nil, "", err
+	}
+	htmlParent := root
+	if len(images) > 0 {
+		var rh message.Header
+		rh.SetContentType("multipart/related", map[string]string{"type": "text/html"})
+		if htmlParent, err = root.CreatePart(rh); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := writeText(htmlParent, "text/html", htmlBody); err != nil {
+		return nil, "", err
+	}
+	for i, img := range images {
+		var ih message.Header
+		ih.SetContentType(img.contentType, nil)
+		ih.Set("Content-Transfer-Encoding", "base64")
+		ih.Set("Content-ID", "<"+img.cid+">")
+		ih.SetContentDisposition("inline", map[string]string{"filename": fmt.Sprintf("signatur-%d.%s", i+1, img.ext)})
+		pw, err := htmlParent.CreatePart(ih)
 		if err != nil {
 			return nil, "", err
 		}
-		if _, err := pw.Write([]byte(p.body)); err != nil {
+		if _, err := pw.Write(img.data); err != nil {
 			return nil, "", err
 		}
 		pw.Close()
 	}
-	if err := w.Close(); err != nil {
+	if htmlParent != root {
+		if err := htmlParent.Close(); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := root.Close(); err != nil {
 		return nil, "", err
 	}
 	return buf.Bytes(), msgID, nil
+}
+
+func writeText(w *message.Writer, ct, body string) error {
+	var ph message.Header
+	ph.SetContentType(ct, map[string]string{"charset": "utf-8"})
+	ph.Set("Content-Transfer-Encoding", "quoted-printable")
+	pw, err := w.CreatePart(ph)
+	if err != nil {
+		return err
+	}
+	if _, err := pw.Write([]byte(body)); err != nil {
+		return err
+	}
+	return pw.Close()
+}
+
+type inlineImage struct {
+	cid, contentType, ext string
+	data                  []byte
+}
+
+var dataImgRe = regexp.MustCompile(`data:image/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]+)`)
+
+// extractImages ersetzt eingebettete data:-Bilder durch cid:-Verweise. Viele
+// Mailprogramme (Outlook, Gmail) zeigen data:-Bilder nicht an – als echte
+// Inline-Anhänge erscheinen sie überall.
+func extractImages(sigHTML, domain string) (string, []inlineImage) {
+	var imgs []inlineImage
+	seen := map[string]string{}
+	out := dataImgRe.ReplaceAllStringFunc(sigHTML, func(m string) string {
+		sub := dataImgRe.FindStringSubmatch(m)
+		if cid, ok := seen[sub[2]]; ok {
+			return "cid:" + cid
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(sub[2]), ""))
+		if err != nil || len(imgs) >= 10 {
+			return m
+		}
+		ext := sub[1]
+		if ext == "jpg" {
+			ext = "jpeg"
+		}
+		rnd := make([]byte, 8)
+		_, _ = rand.Read(rnd)
+		cid := "sig" + hex.EncodeToString(rnd) + "@" + domain
+		seen[sub[2]] = cid
+		imgs = append(imgs, inlineImage{cid: cid, contentType: "image/" + ext, ext: ext, data: data})
+		return "cid:" + cid
+	})
+	return out, imgs
 }
 
 func toGo(in []*mail.Address) []*gomail.Address {
