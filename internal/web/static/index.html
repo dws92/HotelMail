@@ -12,7 +12,7 @@
 <!-- Anmeldung -->
 <section id="login-view" class="login" hidden>
   <form id="login-form" class="login-box" autocomplete="on" hidden>
-    <h1>HotelMail</h1>
+    <h1 id="login-brand" class="login-brand">HotelMail</h1>
     <label>Benutzername<input name="username" autocomplete="username" required autofocus></label>
     <label>Passwort<input name="password" type="password" autocomplete="current-password" required></label>
     <p id="login-error" class="error" hidden></p>
@@ -35,7 +35,7 @@
 <!-- Hauptansicht -->
 <section id="app-view" class="app" hidden>
   <header class="topbar">
-    <div class="brand">HotelMail</div>
+    <div class="brand" id="brand">HotelMail</div>
     <select id="account-select" title="Postfach"></select>
     <div class="search">
       <input id="search" type="search" placeholder="Suchen … (z. B. von:booking.com anreise hat:anhang)" autocomplete="off">
@@ -141,6 +141,25 @@
           <button type="submit" class="primary">Speichern</button>
         </div>
       </form>
+
+      <div class="admin-only">
+        <h2>Name &amp; Logo</h2>
+        <p class="hint">Ersetzt „HotelMail“ in der Kopfzeile, auf der Anmeldeseite und im Browser-Tab – für alle Mitarbeiter.</p>
+        <form id="brand-form" class="set-form">
+          <label>Name<input name="name" maxlength="40" placeholder="HotelMail"></label>
+          <div class="theme-row"><span>Logo</span>
+            <div class="brand-logo-row">
+              <div id="brand-preview" class="brand-preview"></div>
+              <label class="filebtn">Bild wählen …<input type="file" id="brand-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden></label>
+              <button type="button" id="brand-remove" class="ghost">Logo entfernen</button>
+            </div>
+          </div>
+          <p class="hint">PNG, JPG, WebP, GIF oder SVG bis 512 KB. Am besten im Querformat mit transparentem Hintergrund – angezeigt wird es etwa 28 Pixel hoch. Das Logo wird sofort nach der Auswahl übernommen.</p>
+          <label class="check"><input type="checkbox" name="showName"> Name zusätzlich neben dem Logo anzeigen</label>
+          <p id="brand-error" class="error" hidden></p>
+          <div class="actions"><button type="submit" class="primary">Name speichern</button></div>
+        </form>
+      </div>
     </div>
 
     <div class="set-panel" data-panel="vorlagen" hidden>

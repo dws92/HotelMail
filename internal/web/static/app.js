@@ -90,6 +90,7 @@ async function showLogin() {
   try { stored = localStorage.getItem("hm-theme"); } catch (_) { /* egal */ }
   const houseTheme = parseTheme(info.theme);
   if (houseTheme && !stored) applyTheme(houseTheme);
+  applyBrand(info.brand);
   $("#setup-form").hidden = !info.setup;
   $("#login-form").hidden = !!info.setup;
   // Secure-Cookies funktionieren nur über HTTPS (oder localhost)
@@ -148,11 +149,74 @@ async function start() {
   document.documentElement.classList.toggle("is-admin", state.me.role === "admin");
   state.defaultTheme = me.defaultTheme || "";
   applyTheme(effectiveTheme());
+  applyBrand(me.brand);
   await initAccounts();
   const tab = location.hash.match(/^#einstellungen(?:\/(\w+))?/);
   if (tab) openSettings(tab[1] || "");
   else if (!state.accounts.length && state.me.role === "admin") openSettings("postfaecher");
 }
+
+// --- Name & Logo des Hauses -------------------------------------------------------
+let brand = { name: "HotelMail", logo: "", showName: false };
+
+function applyBrand(b) {
+  if (b && b.name) brand = b;
+  document.title = brand.name;
+  const parts = () => [
+    brand.logo ? h("img", { class: "brand-logo", src: brand.logo, alt: brand.name }) : null,
+    !brand.logo || brand.showName ? h("span", { class: "brand-name" }, brand.name) : null,
+  ].filter(Boolean);
+  $("#brand").replaceChildren(...parts());
+  $("#login-brand").replaceChildren(...parts());
+}
+
+function fillBrandForm() {
+  const f = $("#brand-form");
+  f.name.value = brand.name === "HotelMail" ? "" : brand.name;
+  f.showName.checked = brand.showName;
+  $("#brand-preview").replaceChildren(brand.logo
+    ? h("img", { src: brand.logo, alt: "Logo" })
+    : h("span", { class: "hint" }, "kein Logo"));
+  $("#brand-remove").hidden = !brand.logo;
+  showErr("#brand-error", null);
+}
+
+$("#brand-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    applyBrand(await api("POST", "/api/admin/brand", { name: f.name.value, showName: f.showName.checked }));
+    fillBrandForm();
+    status("Name gespeichert");
+  } catch (err) { showErr("#brand-error", err); }
+});
+
+$("#brand-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (file.size > 512 * 1024) { showErr("#brand-error", "Das Logo darf höchstens 512 KB groß sein."); return; }
+  try {
+    const res = await fetch("/api/admin/brand/logo", {
+      method: "POST", credentials: "same-origin", body: file,
+      headers: { "X-Requested-With": "hotelmail", "Content-Type": file.type || "application/octet-stream" },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
+    applyBrand(data);
+    fillBrandForm();
+    status("Logo übernommen");
+  } catch (err) { showErr("#brand-error", err); }
+});
+
+$("#brand-remove").addEventListener("click", async () => {
+  if (!confirm("Logo entfernen? Danach wird wieder der Name angezeigt.")) return;
+  try {
+    applyBrand(await api("DELETE", "/api/admin/brand/logo"));
+    fillBrandForm();
+    status("Logo entfernt");
+  } catch (err) { showErr("#brand-error", err); }
+});
 
 function setUserBtn() {
   $("#user-btn").replaceChildren(state.me.displayName, icon("chev"));
@@ -1566,6 +1630,7 @@ function openDarstellung() {
   $("#theme-source").textContent = parseTheme(state.me.theme) ? "Sie verwenden eigene Farben."
     : parseTheme(state.defaultTheme) ? "Sie verwenden den Standard Ihres Hauses." : "Sie verwenden die Grundeinstellung.";
   showErr("#theme-error", null);
+  if (state.me.role === "admin") fillBrandForm();
 }
 
 function previewTheme() {

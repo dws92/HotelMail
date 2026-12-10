@@ -91,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("GET /api/info", s.handleInfo)
 	mux.HandleFunc("POST /api/setup", s.handleSetup)
+	mux.HandleFunc("GET /api/brand/logo", s.handleLogo)
 	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h)) }
 	admin := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(s.requireAdmin(h))) }
 
@@ -140,6 +141,9 @@ func (s *Server) Handler() http.Handler {
 	admin("DELETE /api/admin/accounts/{id}", s.handleDeleteAccount)
 	admin("GET /api/admin/system", s.handleSystem)
 	admin("POST /api/admin/system", s.handleSaveSystem)
+	admin("POST /api/admin/brand", s.handleSaveBrand)
+	admin("POST /api/admin/brand/logo", s.handleUploadLogo)
+	admin("DELETE /api/admin/brand/logo", s.handleDeleteLogo)
 	admin("POST /api/identities", s.handleSaveIdentity)
 	admin("DELETE /api/identities/{id}", s.handleDeleteIdentity)
 

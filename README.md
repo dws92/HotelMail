@@ -56,6 +56,10 @@ Millisekunden antwortet.
 - **Farben & Darstellung** pro Mitarbeiter: Akzentfarbe (Vorschläge oder frei wählbar), hell/dunkel,
   Kopfzeile neutral oder in Akzentfarbe, Schriftgröße. Administratoren können einen Hausstandard
   für alle festlegen (gilt auch für die Anmeldeseite).
+- **Eigener Name und eigenes Logo** (Einstellungen → Farben & Darstellung, nur Administratoren):
+  ersetzt „HotelMail“ in der Kopfzeile, auf der Anmeldeseite und im Browser-Tab. Logo als PNG, JPG,
+  WebP, GIF oder SVG bis 512 KB; wahlweise mit dem Namen daneben. Das Bildformat wird am Inhalt
+  geprüft, SVG-Logos werden ohne Skripte ausgeliefert.
 - **Interne Notizen** sind eingeklappt und öffnen sich nur, wenn es zur Mail Notizen gibt
   (oder ein Kollege eine neue schreibt).
 - **Ersteinrichtung im Browser**: Beim allerersten Start zeigt das Konsolenfenster einen
