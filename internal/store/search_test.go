@@ -111,13 +111,13 @@ func TestSearchPerformance(t *testing.T) {
 	} {
 		pq := ParseQuery(q)
 		t0 := time.Now()
-		res, err := st.Search(ctx, pq, 0, 0, 60)
+		res, _, err := st.Search(ctx, pq, Sort{}, "", 60)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("%-38s %3d Treffer (1. Seite)  %6.1f ms", q, len(res), float64(time.Since(t0).Microseconds())/1000)
 	}
 	t0 := time.Now()
-	st.ListFolder(ctx, folders[0], 0, 0, 60)
+	st.ListFolder(ctx, folders[0], Sort{}, "", 60)
 	t.Logf("%-38s              %6.1f ms", "Ordnerliste (erste Seite)", float64(time.Since(t0).Microseconds())/1000)
 }

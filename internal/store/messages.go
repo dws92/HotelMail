@@ -19,7 +19,8 @@ type Message struct {
 	FromAddr    string `json:"fromAddr"`
 	To          string `json:"to"`
 	Cc          string `json:"cc"`
-	Date        int64  `json:"date"`
+	Date        int64  `json:"date"`     // Datum laut Mail (Absender)
+	Received    int64  `json:"received"` // Eingang beim Mailserver
 	Size        int64  `json:"size"`
 	Seen        bool   `json:"seen"`
 	Flagged     bool   `json:"flagged"`
@@ -44,12 +45,12 @@ type IndexDoc struct {
 	Body string
 }
 
-const msgCols = `m.id,m.folder_id,m.uid,m.message_id,m.in_reply_to,m.refs,m.subject,m.from_name,m.from_addr,m.to_list,m.cc_list,m.date,m.size,m.seen,m.flagged,m.answered,m.has_attach,m.attach_names,m.snippet,m.thread_id,m.importance`
+const msgCols = `m.id,m.folder_id,m.uid,m.message_id,m.in_reply_to,m.refs,m.subject,m.from_name,m.from_addr,m.to_list,m.cc_list,m.date,m.size,m.seen,m.flagged,m.answered,m.has_attach,m.attach_names,m.snippet,m.thread_id,m.importance,m.received`
 
 func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	m := &Message{}
 	err := sc.Scan(&m.ID, &m.FolderID, &m.UID, &m.MessageID, &m.InReplyTo, &m.References, &m.Subject, &m.FromName, &m.FromAddr,
-		&m.To, &m.Cc, &m.Date, &m.Size, &m.Seen, &m.Flagged, &m.Answered, &m.HasAttach, &m.AttachNames, &m.Snippet, &m.ThreadID, &m.Importance)
+		&m.To, &m.Cc, &m.Date, &m.Size, &m.Seen, &m.Flagged, &m.Answered, &m.HasAttach, &m.AttachNames, &m.Snippet, &m.ThreadID, &m.Importance, &m.Received)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -67,8 +68,8 @@ func (s *Store) InsertMessages(ctx context.Context, msgs []*Message, docs []Inde
 		return err
 	}
 	defer tx.Rollback()
-	ins, err := tx.PrepareContext(ctx, `INSERT INTO messages(folder_id,uid,message_id,in_reply_to,refs,subject,from_name,from_addr,to_list,cc_list,date,size,seen,flagged,answered,has_attach,attach_names,snippet,thread_id,importance)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(folder_id,uid) DO NOTHING`)
+	ins, err := tx.PrepareContext(ctx, `INSERT INTO messages(folder_id,uid,message_id,in_reply_to,refs,subject,from_name,from_addr,to_list,cc_list,date,size,seen,flagged,answered,has_attach,attach_names,snippet,thread_id,importance,received,sort_from,sort_to)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(folder_id,uid) DO NOTHING`)
 	if err != nil {
 		return err
 	}
@@ -80,8 +81,12 @@ func (s *Store) InsertMessages(ctx context.Context, msgs []*Message, docs []Inde
 	defer fts.Close()
 	for i, m := range msgs {
 		m.ThreadID = threadRoot(ctx, tx, m)
+		if m.Received == 0 {
+			m.Received = m.Date
+		}
 		res, err := ins.ExecContext(ctx, m.FolderID, m.UID, m.MessageID, m.InReplyTo, m.References, m.Subject, m.FromName, m.FromAddr,
-			m.To, m.Cc, m.Date, m.Size, m.Seen, m.Flagged, m.Answered, m.HasAttach, m.AttachNames, m.Snippet, m.ThreadID, m.Importance)
+			m.To, m.Cc, m.Date, m.Size, m.Seen, m.Flagged, m.Answered, m.HasAttach, m.AttachNames, m.Snippet, m.ThreadID, m.Importance,
+			m.Received, senderKey(m.FromName, m.FromAddr), SortKey(m.To))
 		if err != nil {
 			return err
 		}
@@ -193,39 +198,49 @@ func (s *Store) SetMessageFlag(ctx context.Context, id int64, flag string, value
 	return err
 }
 
-// ListFolder liefert eine Seite der Nachrichtenliste, neueste zuerst.
-// Blättern per "before" (Datum,ID) statt OFFSET – bleibt auch bei 100.000 Mails schnell.
-func (s *Store) ListFolder(ctx context.Context, folderID int64, beforeDate, beforeID int64, limit int) ([]*Message, error) {
-	q := `SELECT ` + msgCols + ` FROM messages m WHERE m.folder_id=?`
+// ListFolder liefert eine Seite der Nachrichtenliste in der gewünschten
+// Sortierung und den Cursor für die nächste Seite.
+func (s *Store) ListFolder(ctx context.Context, folderID int64, so Sort, cursor string, limit int) ([]*Message, string, error) {
+	q := `SELECT ` + msgCols + so.selectCols() + ` FROM messages m WHERE m.folder_id=?`
 	args := []any{folderID}
-	if beforeID > 0 {
-		q += ` AND (m.date < ? OR (m.date = ? AND m.id < ?))`
-		args = append(args, beforeDate, beforeDate, beforeID)
-	}
-	q += ` ORDER BY m.date DESC, m.id DESC LIMIT ?`
-	args = append(args, limit)
-	return s.queryMessages(ctx, q, args...)
+	cond, cargs := so.after(cursor)
+	q += cond + so.orderBy() + ` LIMIT ?`
+	args = append(append(args, cargs...), limit)
+	return s.queryPage(ctx, so, q, limit, args...)
 }
 
-func (s *Store) queryMessages(ctx context.Context, q string, args ...any) ([]*Message, error) {
-	rows, err := s.DB.QueryContext(ctx, q, args...)
+// NeedsReceived: Ordner, deren Eingangsdaten nach dem Update noch vom
+// Server geholt werden müssen.
+func (s *Store) NeedsReceived(ctx context.Context, folderID int64) bool {
+	var n int
+	s.DB.QueryRowContext(ctx, `SELECT need_received FROM folders WHERE id=?`, folderID).Scan(&n)
+	return n == 1
+}
+
+// SetReceived trägt die Eingangsdaten vom Server nach.
+func (s *Store) SetReceived(ctx context.Context, folderID int64, dates map[uint32]int64) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer rows.Close()
-	out := []*Message{}
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, err
+	defer tx.Rollback()
+	st, err := tx.PrepareContext(ctx, `UPDATE messages SET received=? WHERE folder_id=? AND uid=? AND received<>?`)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for uid, d := range dates {
+		if d <= 0 {
+			continue
 		}
-		out = append(out, m)
+		if _, err := st.ExecContext(ctx, d, folderID, uid, d); err != nil {
+			return err
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if _, err := tx.ExecContext(ctx, `UPDATE folders SET need_received=0 WHERE id=?`, folderID); err != nil {
+		return err
 	}
-	rows.Close()
-	return out, s.enrich(ctx, out)
+	return tx.Commit()
 }
 
 // --- Identitäten (Absender + Signatur) --------------------------------------

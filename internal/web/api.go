@@ -121,17 +121,6 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, fs)
 }
 
-// parseCursor liest "datum:id" für das Blättern.
-func parseCursor(v string) (int64, int64) {
-	d, id, ok := strings.Cut(v, ":")
-	if !ok {
-		return 0, 0
-	}
-	dd, _ := strconv.ParseInt(d, 10, 64)
-	ii, _ := strconv.ParseInt(id, 10, 64)
-	return dd, ii
-}
-
 const pageSize = 60
 
 func (s *Server) handleFolderMessages(w http.ResponseWriter, r *http.Request) {
@@ -140,13 +129,13 @@ func (s *Server) handleFolderMessages(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "ungültige ID")
 		return
 	}
-	bd, bid := parseCursor(r.URL.Query().Get("before"))
-	msgs, err := s.st.ListFolder(r.Context(), id, bd, bid, pageSize)
+	qs := r.URL.Query()
+	msgs, next, err := s.st.ListFolder(r.Context(), id, store.ParseSort(qs.Get("sort"), qs.Get("dir")), qs.Get("after"), pageSize)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"messages": msgs, "more": len(msgs) == pageSize})
+	writeJSON(w, map[string]any{"messages": msgs, "more": next != "", "next": next})
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
@@ -165,14 +154,13 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if acc, _ := strconv.ParseInt(qs.Get("account"), 10, 64); acc > 0 {
 		q.AccountIDs = []int64{acc}
 	}
-	bd, bid := parseCursor(qs.Get("before"))
 	start := time.Now()
-	msgs, err := s.st.Search(r.Context(), q, bd, bid, pageSize)
+	msgs, next, err := s.st.Search(r.Context(), q, store.ParseSort(qs.Get("sort"), qs.Get("dir")), qs.Get("after"), pageSize)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"messages": msgs, "more": len(msgs) == pageSize, "ms": time.Since(start).Milliseconds()})
+	writeJSON(w, map[string]any{"messages": msgs, "more": next != "", "next": next, "ms": time.Since(start).Milliseconds()})
 }
 
 // --- Einzelne Nachricht -------------------------------------------------------------

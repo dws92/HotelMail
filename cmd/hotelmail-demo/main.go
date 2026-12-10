@@ -61,12 +61,12 @@ var samples = []sample{
 
 // Gesprächsverläufe der Demo: feste Message-IDs und References, damit
 // zusammengehörige Mails in verschiedenen Ordnern verbunden werden.
-var threads = map[string]struct{ id, refs, extra string }{
+var threads = map[string]struct{ id, refs, extra, to string }{
 	"Tagung 3 Tage März – Angebot gewünscht":         {id: "tagung1@demo"},
-	"AW: Tagung 3 Tage März – Angebot gewünscht":     {id: "tagung2@demo", refs: "<tagung1@demo>"},
+	"AW: Tagung 3 Tage März – Angebot gewünscht":     {id: "tagung2@demo", refs: "<tagung1@demo>", to: "Thomas Becker <t.becker@firma-becker.de>"},
 	"AW: AW: Tagung 3 Tage März – Angebot gewünscht": {id: "tagung3@demo", refs: "<tagung1@demo> <tagung2@demo>", extra: "X-Priority: 1 (Highest)\r\nImportance: high\r\n"},
 	"Gutschein Wellness-Wochenende":                  {id: "gutschein1@demo"},
-	"AW: Gutschein Wellness-Wochenende":              {id: "gutschein2@demo", refs: "<gutschein1@demo>"},
+	"AW: Gutschein Wellness-Wochenende":              {id: "gutschein2@demo", refs: "<gutschein1@demo>", to: "Anna Fischer <anna.fischer@example.com>"},
 }
 
 func build(s sample, date time.Time) string {
@@ -76,8 +76,12 @@ func build(s sample, date time.Time) string {
 	if ok {
 		id = th.id
 	}
-	fmt.Fprintf(&b, "From: %s <%s>\r\nTo: Hotel Seeblick <info@seeblick-demo.de>\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s>\r\nMIME-Version: 1.0\r\n",
-		mimeWord(s.fromName), s.from, mimeWord(s.subject), date.Format(time.RFC1123Z), id)
+	to := "Hotel Seeblick <info@seeblick-demo.de>"
+	if ok && th.to != "" {
+		to = th.to // von uns gesendet: an den Gast
+	}
+	fmt.Fprintf(&b, "From: %s <%s>\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s>\r\nMIME-Version: 1.0\r\n",
+		mimeWord(s.fromName), s.from, to, mimeWord(s.subject), date.Format(time.RFC1123Z), id)
 	if ok && th.refs != "" {
 		f := strings.Fields(th.refs)
 		fmt.Fprintf(&b, "In-Reply-To: %s\r\nReferences: %s\r\n", f[len(f)-1], th.refs)
@@ -241,7 +245,7 @@ func main() {
 	syncer.AllowInsecure = true
 	syncer.Interval = 30 * time.Second
 	_ = syncer.SyncAccount(ctx, acc)
-	if hits, err := st.Search(ctx, store.ParseQuery("hochzeit"), 0, 0, 1); err == nil && len(hits) > 0 {
+	if hits, _, err := st.Search(ctx, store.ParseQuery("hochzeit"), store.Sort{}, "", 1); err == nil && len(hits) > 0 {
 		key := hits[0].Key()
 		max, _ := st.UserByID(ctx, maxID)
 		lena, _ := st.UserByID(ctx, lenaID)

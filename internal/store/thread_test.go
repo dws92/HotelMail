@@ -77,10 +77,10 @@ func TestThreadAcrossFolders(t *testing.T) {
 	if len(imp) != 1 || imp[0].MessageID != "c@gast" || imp[0].Priority != PrioUrgent {
 		t.Fatalf("Wichtig: %+v", imp)
 	}
-	if res, _ := st.Search(ctx, ParseQuery("prio:hoch"), 0, 0, 50); len(res) != 1 {
+	if res, _, _ := st.Search(ctx, ParseQuery("prio:hoch"), Sort{}, "", 50); len(res) != 1 {
 		t.Fatalf("prio:hoch: %d", len(res))
 	}
-	if res, _ := st.Search(ctx, ParseQuery("prio:niedrig"), 0, 0, 50); len(res) != 1 || res[0].MessageID != "z@other" {
+	if res, _, _ := st.Search(ctx, ParseQuery("prio:niedrig"), Sort{}, "", 50); len(res) != 1 || res[0].MessageID != "z@other" {
 		t.Fatalf("prio:niedrig: %+v", res)
 	}
 	// erledigt -> nicht mehr unter „Wichtig“
@@ -106,6 +106,7 @@ func TestThreadMigrationBackfill(t *testing.T) {
 	f, _ := st.UpsertFolder(ctx, acc, "INBOX", "/", "", false)
 	st.DB.Exec(`INSERT INTO messages(folder_id,uid,message_id,in_reply_to,refs) VALUES(?,1,'r2@x','r1@x','<r0@x> <r1@x>')`, f)
 	st.DB.Exec(`UPDATE messages SET thread_id=''`)
+	rewind7(st)
 	st.DB.Exec(`PRAGMA user_version=5`)
 	st.DB.Exec(`DROP TABLE priorities`)
 	st.DB.Exec(`DROP INDEX messages_thread`)

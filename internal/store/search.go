@@ -183,11 +183,11 @@ func ParseQuery(in string) Query {
 	return q
 }
 
-// Search führt die Suche aus. Sortiert nach Datum (neueste zuerst).
-func (s *Store) Search(ctx context.Context, q Query, beforeDate, beforeID int64, limit int) ([]*Message, error) {
+// Search führt die Suche aus, in der gewünschten Sortierung.
+func (s *Store) Search(ctx context.Context, q Query, so Sort, cursor string, limit int) ([]*Message, string, error) {
 	var sb strings.Builder
 	var args []any
-	sb.WriteString(`SELECT ` + msgCols + ` FROM messages m JOIN folders f ON f.id=m.folder_id`)
+	sb.WriteString(`SELECT ` + msgCols + so.selectCols() + ` FROM messages m JOIN folders f ON f.id=m.folder_id`)
 	if q.FTS != "" {
 		sb.WriteString(` JOIN messages_fts ON messages_fts.rowid=m.id WHERE messages_fts MATCH ?`)
 		args = append(args, q.FTS)
@@ -228,13 +228,10 @@ func (s *Store) Search(ctx context.Context, q Query, beforeDate, beforeID int64,
 	if q.PrioLow {
 		sb.WriteString(` AND m.message_id IN (SELECT message_key FROM priorities WHERE level = 4)`)
 	}
-	if beforeID > 0 {
-		sb.WriteString(` AND (m.date < ? OR (m.date = ? AND m.id < ?))`)
-		args = append(args, beforeDate, beforeDate, beforeID)
-	}
-	sb.WriteString(` ORDER BY m.date DESC, m.id DESC LIMIT ?`)
-	args = append(args, limit)
-	return s.queryMessages(ctx, sb.String(), args...)
+	cond, cargs := so.after(cursor)
+	sb.WriteString(cond + so.orderBy() + ` LIMIT ?`)
+	args = append(append(args, cargs...), limit)
+	return s.queryPage(ctx, so, sb.String(), limit, args...)
 }
 
 // IsEmpty: Anfrage ohne jeden Filter.

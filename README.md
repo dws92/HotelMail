@@ -35,6 +35,16 @@ Millisekunden antwortet.
   längst in „Archiv/2024“, „Gesendet“ oder einem anderen Postfach liegen – mit Ordner, Datum und
   Vorschau; ein Klick öffnet die jeweilige Mail. Die **internen Notizen** zu früheren Mails des
   Verlaufs werden bei den Notizen mit angezeigt („zu ‚Betreff‘ vom …“).
+- **Sortieren** jeder Liste (oben über der Liste) nach **Eingangsdatum**, **Priorität** (mit Zwischen-
+  überschriften Dringend/Hoch/Normal/Niedrig), **Absender** oder **Empfänger** – jeweils umkehrbar
+  (neueste/älteste zuerst, A–Z/Z–A). Die Wahl wird pro Ordner gemerkt (z. B. „Gesendet“ nach Empfänger),
+  die Suche hat eine eigene. Eingangsdatum = Zeitpunkt, zu dem die Mail beim Server ankam (nicht das
+  vom Absender eingetragene Datum); weicht beides stark ab, zeigt die Mail zusätzlich „Eingang“.
+  Auch bei 100.000 Mails in einem Ordner dauert eine Seite nur Millisekunden.
+- **Schnellaktionen beim Überfahren** einer Mail in der Liste: roter Knopf = in den Papierkorb,
+  oranger Knopf = in den Spam-Ordner. Im Spam-Ordner holt der orange Knopf die Mail zurück in den
+  Posteingang, im Papierkorb löscht der rote endgültig (mit Rückfrage). Auf Touch-Geräten erscheinen
+  die Knöpfe bei der ausgewählten Mail.
 - Gesendete Mails landen im Ordner „Gesendet“ – Outlook/Handy sehen alles weiterhin
 - **Schnelle Suche** über alle Ordner: Betreff, Absender, Empfänger, Text, Anhangsnamen
 - Mehrere Mitarbeiter-Logins, mehrere Postfächer

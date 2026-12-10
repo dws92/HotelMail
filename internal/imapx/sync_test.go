@@ -113,7 +113,7 @@ func (e *env) sync(t *testing.T) {
 
 func (e *env) search(t *testing.T, q string) []*store.Message {
 	t.Helper()
-	res, err := e.st.Search(context.Background(), store.ParseQuery(q), 0, 0, 50)
+	res, _, err := e.st.Search(context.Background(), store.ParseQuery(q), store.Sort{}, "", 50)
 	if err != nil {
 		t.Fatalf("Suche %q: %v", q, err)
 	}
@@ -265,5 +265,33 @@ func TestHeaderInfo(t *testing.T) {
 		if refs != c.refs || imp != c.imp {
 			t.Errorf("%q: %q %d", c.raw, refs, imp)
 		}
+	}
+}
+
+// Eingangsdatum kommt vom Server (INTERNALDATE), nicht aus dem Date-Header –
+// auch für Mails, die schon vor dem Update im Index waren.
+func TestReceivedDate(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	got := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
+	cmd := e.admin.Append("INBOX", int64(len(mailPlain)), &imap.AppendOptions{Time: got})
+	io.WriteString(cmd, mailPlain)
+	cmd.Close()
+	if _, err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	e.sync(t)
+	f, _ := e.st.FolderByName(ctx, e.acc.ID, "INBOX")
+	list, _, _ := e.st.ListFolder(ctx, f.ID, store.Sort{}, "", 10)
+	if len(list) != 1 || list[0].Received != got.Unix() || list[0].Date == got.Unix() {
+		t.Fatalf("Eingang: %+v", list)
+	}
+	// Stand direkt nach Migration 7 nachstellen
+	e.st.DB.Exec(`UPDATE messages SET received = date`)
+	e.st.DB.Exec(`UPDATE folders SET need_received = 1`)
+	e.sync(t)
+	list, _, _ = e.st.ListFolder(ctx, f.ID, store.Sort{}, "", 10)
+	if list[0].Received != got.Unix() || e.st.NeedsReceived(ctx, f.ID) {
+		t.Fatalf("nachgeholt: %d", list[0].Received)
 	}
 }

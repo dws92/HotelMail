@@ -284,6 +284,25 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 		}
 	}
 
+	// Nach dem Update einmalig: echtes Eingangsdatum für bereits bekannte Mails holen.
+	if sel.NumMessages > 0 && s.st.NeedsReceived(ctx, f.ID) {
+		var all imap.UIDSet
+		all.AddRange(1, 0)
+		msgs, err := c.Fetch(all, &imap.FetchOptions{UID: true, InternalDate: true}).Collect()
+		if err != nil {
+			return err
+		}
+		dates := make(map[uint32]int64, len(msgs))
+		for _, m := range msgs {
+			if !m.InternalDate.IsZero() {
+				dates[uint32(m.UID)] = m.InternalDate.Unix()
+			}
+		}
+		if err := s.st.SetReceived(ctx, f.ID, dates); err != nil {
+			return err
+		}
+	}
+
 	// Flags (gelesen, markiert, beantwortet) abgleichen.
 	if sel.NumMessages > 0 {
 		opts := &imap.FetchOptions{UID: true, Flags: true}
@@ -395,6 +414,9 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		}
 		if sm.Date == 0 || sm.Date > time.Now().Add(48*time.Hour).Unix() {
 			sm.Date = m.InternalDate.Unix() // fehlendes oder unplausibles Datum
+		}
+		if !m.InternalDate.IsZero() {
+			sm.Received = m.InternalDate.Unix()
 		}
 		if raw := m.FindBodySection(refsSection); raw != nil {
 			sm.References, sm.Importance = headerInfo(raw)

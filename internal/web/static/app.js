@@ -30,6 +30,11 @@ const iconPaths = {
   user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   note: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
   check: "M20 6L9 17l-5-5",
+  arrowDown: "M12 5v14 M6 13l6 6 6-6",
+  arrowUp: "M12 19V5 M6 11l6-6 6 6",
+  trash: "M3 6h18 M8 6V4h8v2 M19 6l-1 14H6L5 6 M10 11v6 M14 11v6",
+  spam: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M4.9 4.9l14.2 14.2",
+  inbox: "M22 12h-6l-2 3h-4l-2-3H2 M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z",
 };
 function icon(name, cls) {
   const ns = "http://www.w3.org/2000/svg";
@@ -323,17 +328,49 @@ function fmtStamp(ts) {
   return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) + " " + time;
 }
 
-function cursorOf(list) {
-  const last = list[list.length - 1];
-  return last ? `${last.date}:${last.id}` : "";
+// --- Sortierung ------------------------------------------------------------------
+// Pro Ordner gemerkt (z. B. „Gesendet“ nach Empfänger), die Suche hat eine eigene.
+const sortKeys = { eingang: "Eingang", prio: "Priorität", absender: "Absender", empfaenger: "Empfänger" };
+const sortDefaults = { eingang: "ab", prio: "auf", absender: "auf", empfaenger: "auf" };
+const sortDirNames = {
+  eingang: { ab: "neueste zuerst", auf: "älteste zuerst" },
+  prio: { auf: "wichtigste zuerst", ab: "unwichtigste zuerst" },
+  absender: { auf: "A–Z", ab: "Z–A" },
+  empfaenger: { auf: "A–Z", ab: "Z–A" },
+};
+let sortPrefs = {};
+try { sortPrefs = JSON.parse(localStorage.getItem("hm-sort") || "{}") || {}; } catch (_) { sortPrefs = {}; }
+
+function sortSlot() { return state.query ? "suche" : "f" + state.folderId; }
+function currentSort() {
+  const p = sortPrefs[sortSlot()];
+  if (p && sortKeys[p.key] && (p.dir === "auf" || p.dir === "ab")) return p;
+  return { key: "eingang", dir: "ab" };
+}
+function setSort(key, dir) {
+  sortPrefs[sortSlot()] = { key, dir: dir || sortDefaults[key] };
+  try { localStorage.setItem("hm-sort", JSON.stringify(sortPrefs)); } catch (_) { /* privat */ }
+  $("#msg-list").scrollTop = 0;
+  loadList();
+}
+
+function sortControls() {
+  const so = currentSort();
+  const sel = h("select", { class: "sort-select", title: "Sortieren nach", "aria-label": "Sortieren nach", onchange: (e) => setSort(e.target.value) },
+    ...Object.entries(sortKeys).map(([k, label]) => h("option", { value: k, selected: k === so.key }, label)));
+  const dirBtn = h("button", { class: "sort-dir", type: "button", title: "Reihenfolge umkehren",
+    onclick: () => setSort(so.key, so.dir === "auf" ? "ab" : "auf") },
+  icon(so.dir === "auf" ? "arrowUp" : "arrowDown"), sortDirNames[so.key][so.dir]);
+  return h("span", { class: "sort" }, sel, dirBtn);
 }
 
 async function loadList(append) {
-  const before = append ? cursorOf(state.messages) : "";
+  const after = append ? state.next || "" : "";
+  const so = currentSort();
   let data;
   try {
     if (state.query) {
-      const params = new URLSearchParams({ q: state.query, account: state.accountId, before });
+      const params = new URLSearchParams({ q: state.query, account: state.accountId, after, sort: so.key, dir: so.dir });
       if ($("#search-scope").value === "folder") params.set("folder", state.folderId);
       data = await api("GET", "/api/search?" + params);
     } else if (state.view === "forme") {
@@ -342,7 +379,8 @@ async function loadList(append) {
     } else if (state.view === "important") {
       data = await api("GET", "/api/important");
     } else {
-      data = await api("GET", `/api/folders/${state.folderId}/messages?before=${encodeURIComponent(before)}`);
+      const params = new URLSearchParams({ after, sort: so.key, dir: so.dir });
+      data = await api("GET", `/api/folders/${state.folderId}/messages?` + params);
     }
   } catch (err) {
     status(err.message, true);
@@ -350,6 +388,7 @@ async function loadList(append) {
   }
   state.messages = append ? state.messages.concat(data.messages) : data.messages;
   state.more = data.more;
+  state.next = data.next || "";
   renderList();
   if (state.view === "forme" && !state.query) {
     status(`${state.counts.open} offen zugewiesen, ${state.counts.unread} ungelesene Hinweise`);
@@ -378,42 +417,82 @@ function folderPath(id) {
 }
 
 function renderList() {
-  const head = $("#list-head");
-  if (state.query) head.textContent = `Suche: ${state.query}`;
-  else if (state.view === "forme") head.textContent = "Für mich – zugewiesen & erwähnt";
-  else if (state.view === "important") head.textContent = "Wichtig – dringend und hoch, nicht erledigt";
-  else head.textContent = folderName(state.folderId);
   const forMe = (state.view === "forme" || state.view === "important") && !state.query;
-  const items = state.messages.map((m) => {
-    const sent = state.folders.find((f) => f.id === m.folderId && f.specialUse === "\\Sent");
-    const who = sent ? "An: " + (m.to || "") : (m.fromName || m.fromAddr);
-    return h("li", {
-      class: "msg" + (m.seen ? "" : " unread") + (m.id === state.selectedId ? " selected" : ""),
-      "data-id": m.id, onclick: () => openMessage(m.id),
-    },
-    h("div", { class: "row1" }, h("span", { class: "from" }, who), h("span", { class: "date" }, fmtDate(m.date))),
-    h("div", { class: "subject" },
-      h("span", { class: "badges" },
-        m.flagged ? h("span", { class: "flag", title: "Markiert" }, icon("flag")) : null,
-        m.answered ? h("span", { title: "Beantwortet" }, icon("reply")) : null,
-        m.hasAttach ? h("span", { title: "Anhang" }, icon("clip")) : null),
-      prioTag(m.priority),
-      state.query || forMe ? h("span", { class: "folderchip" }, folderPath(m.folderId)) : null,
-      m.subject || "(kein Betreff)"),
-    forMe && state.notes[m.id]?.text
-      ? h("div", { class: "snippet note" + (state.notes[m.id].read ? "" : " fresh") },
-        `${noteLabel(state.notes[m.id].kind)}${state.notes[m.id].from ? state.notes[m.id].from + ": " : ""}${state.notes[m.id].text}`)
-      : h("div", { class: "snippet" }, m.snippet),
-    m.comments || m.assignee || m.threadSize > 1 ? h("div", { class: "teamline" },
-      m.assignee ? h("span", { class: "chip" + (m.status === "erledigt" ? " done" : "") },
-        m.status === "erledigt" ? "Erledigt: " : "Zuständig: ", h("b", {}, m.assignee)) : null,
-      m.comments ? h("span", { class: "chip" }, m.comments === 1 ? "1 interne Notiz" : `${m.comments} interne Notizen`) : null,
-      m.threadSize > 1 ? h("span", { class: "chip" }, `${m.threadSize} Mails im Verlauf`) : null) : null);
-  });
+  const title = state.query ? `Suche: ${state.query}`
+    : state.view === "forme" ? "Für mich – zugewiesen & erwähnt"
+      : state.view === "important" ? "Wichtig – dringend und hoch, nicht erledigt"
+        : folderName(state.folderId);
+  $("#list-head").replaceChildren(h("span", { class: "list-title" }, title), forMe ? null : sortControls());
+  const so = currentSort();
+  const items = [];
+  let lastGroup = null;
+  for (const m of state.messages) {
+    // Bei Sortierung nach Priorität: Zwischenüberschriften wie in Outlook
+    if (so.key === "prio" && !forMe) {
+      const g = m.priority || 3;
+      if (g !== lastGroup) {
+        items.push(h("li", { class: "group-head" }, { 1: "Dringend", 2: "Hoch", 3: "Normal", 4: "Niedrig" }[g]));
+        lastGroup = g;
+      }
+    }
+    items.push(msgItem(m, forMe));
+  }
   if (!items.length) items.push(h("li", { class: "msg" }, h("div", { class: "snippet" },
     state.query ? "Keine Treffer" : forMe ? "Nichts zu tun – keine Zuweisungen oder Erwähnungen." : "Keine Nachrichten")));
   $("#msg-list").replaceChildren(...items);
   $("#more-btn").hidden = !state.more;
+}
+
+function specialFolder(use, ...names) {
+  return state.folders.find((f) => f.specialUse === use)
+    || state.folders.find((f) => names.includes(f.name.replace(/^INBOX[./]/i, "").toLowerCase()));
+}
+
+// Schnellaktionen beim Überfahren: rot = Papierkorb, orange = Spam
+function quickActions(m) {
+  const here = state.folders.find((f) => f.id === m.folderId);
+  const inTrash = here?.specialUse === "\\Trash";
+  const spam = specialFolder("\\Junk", "spam", "junk", "junk-e-mail");
+  const inSpam = spam && spam.id === m.folderId;
+  const inbox = state.folders.find((f) => f.name.toUpperCase() === "INBOX");
+  const btn = (cls, ic, label, fn) => h("button", {
+    type: "button", class: "qa " + cls, title: label, "aria-label": label,
+    onclick: (e) => { e.stopPropagation(); fn(); },
+  }, icon(ic));
+  return h("div", { class: "quick-actions" },
+    btn("qa-trash", "trash", inTrash ? "Endgültig löschen" : "In den Papierkorb", () => deleteMessage(m.id)),
+    inSpam
+      ? (inbox ? btn("qa-spam", "inbox", "Kein Spam – zurück in den Posteingang", () => moveMessage(m.id, inbox.id)) : null)
+      : (spam && !inTrash ? btn("qa-spam", "spam", "In den Spam-Ordner", () => moveMessage(m.id, spam.id)) : null));
+}
+
+function msgItem(m, forMe) {
+  const sent = state.folders.find((f) => f.id === m.folderId && f.specialUse === "\\Sent");
+  const who = sent ? "An: " + (m.to || "") : (m.fromName || m.fromAddr);
+  return h("li", {
+    class: "msg" + (m.seen ? "" : " unread") + (m.id === state.selectedId ? " selected" : ""),
+    "data-id": m.id, onclick: () => openMessage(m.id),
+  },
+  quickActions(m),
+  h("div", { class: "row1" }, h("span", { class: "from" }, who),
+    h("span", { class: "date", title: "Eingang: " + new Date((m.received || m.date) * 1000).toLocaleString("de-DE") }, fmtDate(m.received || m.date))),
+  h("div", { class: "subject" },
+    h("span", { class: "badges" },
+      m.flagged ? h("span", { class: "flag", title: "Markiert" }, icon("flag")) : null,
+      m.answered ? h("span", { title: "Beantwortet" }, icon("reply")) : null,
+      m.hasAttach ? h("span", { title: "Anhang" }, icon("clip")) : null),
+    prioTag(m.priority),
+    state.query || forMe ? h("span", { class: "folderchip" }, folderPath(m.folderId)) : null,
+    m.subject || "(kein Betreff)"),
+  forMe && state.notes[m.id]?.text
+    ? h("div", { class: "snippet note" + (state.notes[m.id].read ? "" : " fresh") },
+      `${noteLabel(state.notes[m.id].kind)}${state.notes[m.id].from ? state.notes[m.id].from + ": " : ""}${state.notes[m.id].text}`)
+    : h("div", { class: "snippet" }, m.snippet),
+  m.comments || m.assignee || m.threadSize > 1 ? h("div", { class: "teamline" },
+    m.assignee ? h("span", { class: "chip" + (m.status === "erledigt" ? " done" : "") },
+      m.status === "erledigt" ? "Erledigt: " : "Zuständig: ", h("b", {}, m.assignee)) : null,
+    m.comments ? h("span", { class: "chip" }, m.comments === 1 ? "1 interne Notiz" : `${m.comments} interne Notizen`) : null,
+    m.threadSize > 1 ? h("span", { class: "chip" }, `${m.threadSize} Mails im Verlauf`) : null) : null);
 }
 
 $("#more-btn").addEventListener("click", () => loadList(true));
@@ -491,7 +570,9 @@ function renderReader(data, images) {
     h("dt", {}, "Von"), h("dd", {}, m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr),
     h("dt", {}, "An"), h("dd", {}, m.to || "–"),
     m.cc ? [h("dt", {}, "CC"), h("dd", {}, m.cc)] : null,
-    h("dt", {}, "Datum"), h("dd", {}, fmtDate(m.date, true)));
+    h("dt", {}, "Datum"), h("dd", {}, fmtDate(m.date, true)),
+    // Eingang nur zeigen, wenn er deutlich abweicht (verzögerte oder rückdatierte Mails)
+    m.received && Math.abs(m.received - m.date) > 3600 ? [h("dt", {}, "Eingang"), h("dd", {}, fmtDate(m.received, true))] : null);
 
   const moveSel = h("select", { title: "Verschieben nach", onchange: (e) => e.target.value && moveMessage(m.id, +e.target.value) },
     h("option", { value: "" }, "Verschieben nach …"),
@@ -651,11 +732,12 @@ async function moveMessage(id, folderId) {
 }
 
 async function deleteMessage(id) {
-  const f = state.folders.find((x) => x.id === state.current?.message.folderId);
+  const m = state.messages.find((x) => x.id === id) || state.current?.message;
+  const f = state.folders.find((x) => x.id === m?.folderId);
   if (f && f.specialUse === "\\Trash" && !confirm("Endgültig löschen?")) return;
   try {
     await api("POST", `/api/messages/${id}/delete`);
-    status("Gelöscht");
+    status(f && f.specialUse === "\\Trash" ? "Endgültig gelöscht" : "In den Papierkorb verschoben");
     removeFromList(id);
     refreshCounts();
   } catch (err) { status(err.message, true); }
@@ -1860,9 +1942,10 @@ setInterval(async () => {
   if ($("#app-view").hidden || !state.accountId) return;
   await refreshCounts();
   if (!state.query && $("#msg-list").scrollTop < 50 && !$("#compose").open) {
-    const before = state.messages[0]?.id;
+    const newest = (list) => Math.max(0, ...list.map((m) => m.received || m.date));
+    const before = newest(state.messages);
     await loadList();
-    if (state.messages[0] && state.messages[0].id !== before) status("Neue Nachrichten");
+    if (newest(state.messages) > before) status("Neue Nachrichten");
   }
 }, 60000);
 

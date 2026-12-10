@@ -231,6 +231,21 @@ CREATE TABLE priorities (
 );
 CREATE INDEX priorities_level ON priorities(level, updated_at);
 `,
+	// 7: Sortierung nach Eingangsdatum, Absender, Empfänger
+	`
+ALTER TABLE messages ADD COLUMN received INTEGER NOT NULL DEFAULT 0; -- Eingang beim Mailserver (INTERNALDATE)
+ALTER TABLE messages ADD COLUMN sort_from TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN sort_to TEXT NOT NULL DEFAULT '';
+-- vorläufig: Eingang = Datum der Mail; der nächste Abruf holt das echte Eingangsdatum
+UPDATE messages SET received = date,
+  sort_from = hm_sortkey(CASE WHEN trim(from_name) <> '' THEN from_name ELSE from_addr END),
+  sort_to = hm_sortkey(to_list);
+CREATE INDEX messages_folder_received ON messages(folder_id, received DESC, id DESC);
+CREATE INDEX messages_folder_from ON messages(folder_id, sort_from, received DESC, id DESC);
+CREATE INDEX messages_folder_to ON messages(folder_id, sort_to, received DESC, id DESC);
+ALTER TABLE folders ADD COLUMN need_received INTEGER NOT NULL DEFAULT 0;
+UPDATE folders SET need_received = 1 WHERE EXISTS (SELECT 1 FROM messages WHERE folder_id = folders.id);
+`,
 }
 
 func (s *Store) migrate() error {
