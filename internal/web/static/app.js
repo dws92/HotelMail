@@ -21,6 +21,28 @@ function h(tag, attrs, ...kids) {
   return el;
 }
 
+// Schlichte Strich-Icons statt Emojis (SVG, keine externen Dateien)
+const iconPaths = {
+  clip: "M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5",
+  flag: "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z M4 22v-7",
+  reply: "M9 17l-5-5 5-5 M20 18v-2a4 4 0 0 0-4-4H4",
+  chev: "M6 9l6 6 6-6",
+  user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  note: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+  check: "M20 6L9 17l-5-5",
+};
+function icon(name, cls) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "i" + (cls ? " " + cls : ""));
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", iconPaths[name]);
+  svg.append(p);
+  return svg;
+}
+
 // --- API --------------------------------------------------------------------------
 class ApiError extends Error {}
 
@@ -59,6 +81,10 @@ async function showLogin() {
   $("#app-view").hidden = true;
   $("#login-view").hidden = false;
   const info = await fetch("/api/info").then((r) => r.json()).catch(() => ({}));
+  let stored = null;
+  try { stored = localStorage.getItem("hm-theme"); } catch (_) { /* egal */ }
+  const houseTheme = parseTheme(info.theme);
+  if (houseTheme && !stored) applyTheme(houseTheme);
   $("#setup-form").hidden = !info.setup;
   $("#login-form").hidden = !!info.setup;
   // Secure-Cookies funktionieren nur über HTTPS (oder localhost)
@@ -113,12 +139,18 @@ async function start() {
   state.accounts = me.accounts || [];
   $("#login-view").hidden = true;
   $("#app-view").hidden = false;
-  $("#user-btn").textContent = state.me.displayName + " ▾";
-  document.body.classList.toggle("is-admin", state.me.role === "admin");
+  setUserBtn();
+  document.documentElement.classList.toggle("is-admin", state.me.role === "admin");
+  state.defaultTheme = me.defaultTheme || "";
+  applyTheme(effectiveTheme());
   await initAccounts();
   const tab = location.hash.match(/^#einstellungen(?:\/(\w+))?/);
   if (tab) openSettings(tab[1] || "");
   else if (!state.accounts.length && state.me.role === "admin") openSettings("postfaecher");
+}
+
+function setUserBtn() {
+  $("#user-btn").replaceChildren(state.me.displayName, icon("chev"));
 }
 
 // initAccounts lädt Postfächer und alles, was davon abhängt (auch nach Änderungen
@@ -147,8 +179,8 @@ async function initAccounts() {
 
 // --- Ordner -------------------------------------------------------------------------
 const specialNames = {
-  "\\Sent": ["Gesendet", "📤"], "\\Trash": ["Papierkorb", "🗑"], "\\Drafts": ["Entwürfe", "📝"],
-  "\\Junk": ["Spam", "⚠"], "\\Archive": ["Archiv", "🗄"],
+  "\\Sent": ["Gesendet"], "\\Trash": ["Papierkorb"], "\\Drafts": ["Entwürfe"],
+  "\\Junk": ["Spam"], "\\Archive": ["Archiv"],
 };
 const specialOrder = ["", "\\Drafts", "\\Sent", "\\Archive", "\\Junk", "\\Trash"];
 
@@ -160,10 +192,10 @@ function pathParts(f) {
 }
 
 function folderLabel(f) {
-  if (f.name.toUpperCase() === "INBOX") return ["Posteingang", "📥"];
+  if (f.name.toUpperCase() === "INBOX") return ["Posteingang"];
   const parts = pathParts(f);
   if (f.specialUse && specialNames[f.specialUse] && parts.length === 1) return specialNames[f.specialUse];
-  return [parts[parts.length - 1], "📁"];
+  return [parts[parts.length - 1]];
 }
 
 // sortFolders liefert die Ordner in Baumreihenfolge (Eltern vor Kindern) und
@@ -221,14 +253,14 @@ async function loadFolders(selectInbox) {
 function renderFolders() {
   const nav = $("#folders");
   const items = sortFolders(state.folders).map((f) => {
-    const [label, ico] = folderLabel(f);
+    const [label] = folderLabel(f);
     const depth = f.depth || 0;
     const el = h("div", {
       class: "folder" + (f.id === state.folderId && !state.query ? " active" : "") + (f.noSelect ? " noselect" : ""),
       title: f.name, role: "button", tabindex: f.noSelect ? null : "0",
       onclick: () => !f.noSelect && openFolder(f.id),
       onkeydown: (e) => e.key === "Enter" && !f.noSelect && openFolder(f.id),
-    }, h("span", { class: "ico" }, ico), h("span", { class: "name" }, label),
+    }, h("span", { class: "name" }, label),
       f.unread > 0 && f.specialUse !== "\\Trash" && f.specialUse !== "\\Junk" ? h("span", { class: "count" }, f.unread) : null);
     el.style.paddingLeft = 8 + depth * 14 + "px";
     return el;
@@ -237,7 +269,7 @@ function renderFolders() {
   const forMe = h("div", {
     class: "folder forme" + (state.view === "forme" && !state.query ? " active" : ""), role: "button", tabindex: "0",
     title: "Mir zugewiesene Mails und Erwähnungen", onclick: openForMe, onkeydown: (e) => e.key === "Enter" && openForMe(),
-  }, h("span", { class: "ico" }, "👤"), h("span", { class: "name" }, "Für mich"), c > 0 ? h("span", { class: "count hot" }, c) : null);
+  }, h("span", { class: "name" }, "Für mich"), c > 0 ? h("span", { class: "count hot" }, c) : null);
   nav.replaceChildren(forMe, h("div", { class: "folder-sep" }), ...items);
 }
 
@@ -342,16 +374,20 @@ function renderList() {
     },
     h("div", { class: "row1" }, h("span", { class: "from" }, who), h("span", { class: "date" }, fmtDate(m.date))),
     h("div", { class: "subject" },
-      h("span", { class: "badges" }, m.flagged ? "⚑ " : "", m.answered ? "↩ " : "", m.hasAttach ? "📎" : ""),
+      h("span", { class: "badges" },
+        m.flagged ? h("span", { class: "flag", title: "Markiert" }, icon("flag")) : null,
+        m.answered ? h("span", { title: "Beantwortet" }, icon("reply")) : null,
+        m.hasAttach ? h("span", { title: "Anhang" }, icon("clip")) : null),
       state.query || forMe ? h("span", { class: "folderchip" }, folderPath(m.folderId)) : null,
       m.subject || "(kein Betreff)"),
     forMe && state.notes[m.id]?.text
       ? h("div", { class: "snippet note" + (state.notes[m.id].read ? "" : " fresh") },
-        `${noteIcon(state.notes[m.id].kind)} ${state.notes[m.id].from ? state.notes[m.id].from + ": " : ""}${state.notes[m.id].text}`)
+        `${noteLabel(state.notes[m.id].kind)}${state.notes[m.id].from ? state.notes[m.id].from + ": " : ""}${state.notes[m.id].text}`)
       : h("div", { class: "snippet" }, m.snippet),
     m.comments || m.assignee ? h("div", { class: "teamline" },
-      m.assignee ? h("span", { class: "chip" + (m.status === "erledigt" ? " done" : "") }, (m.status === "erledigt" ? "✓ " : "👤 ") + m.assignee) : null,
-      m.comments ? h("span", { class: "chip" }, `💬 ${m.comments}`) : null) : null);
+      m.assignee ? h("span", { class: "chip" + (m.status === "erledigt" ? " done" : "") },
+        m.status === "erledigt" ? "Erledigt: " : "Zuständig: ", h("b", {}, m.assignee)) : null,
+      m.comments ? h("span", { class: "chip" }, m.comments === 1 ? "1 interne Notiz" : `${m.comments} interne Notizen`) : null) : null);
   });
   if (!items.length) items.push(h("li", { class: "msg" }, h("div", { class: "snippet" },
     state.query ? "Keine Treffer" : forMe ? "Nichts zu tun – keine Zuweisungen oder Erwähnungen." : "Keine Nachrichten")));
@@ -428,7 +464,7 @@ function renderReader(data, images) {
     h("button", { onclick: () => openCompose("replyAll") }, "Allen antworten"),
     h("button", { onclick: () => openCompose("forward") }, "Weiterleiten"),
     h("button", { onclick: () => toggleFlag(m, "seen") }, m.seen ? "Als ungelesen" : "Als gelesen"),
-    h("button", { onclick: () => toggleFlag(m, "flagged") }, m.flagged ? "Markierung entfernen" : "⚑ Markieren"),
+    h("button", { onclick: () => toggleFlag(m, "flagged") }, m.flagged ? "Markierung entfernen" : "Markieren"),
     moveSel,
     h("button", { class: "danger", onclick: () => deleteMessage(m.id) }, "Löschen"));
 
@@ -436,7 +472,8 @@ function renderReader(data, images) {
     h("div", { id: "collision", class: "rd-collision", hidden: true })];
   if (data.attachments.length) {
     parts.push(h("div", { class: "rd-attach" }, data.attachments.map((a) =>
-      h("a", { href: `/api/messages/${m.id}/attachments/${a.index}`, download: a.filename }, `📎 ${a.filename} (${fmtSize(a.size)})`))));
+      h("a", { href: `/api/messages/${m.id}/attachments/${a.index}`, download: a.filename },
+        icon("clip"), a.filename, h("small", {}, fmtSize(a.size))))));
   }
   // Bildleiste wie in Outlook
   if (data.hasHtml) {
@@ -446,7 +483,7 @@ function renderReader(data, images) {
     if (textMode) {
       parts.push(h("div", { class: "rd-notice" }, "Nur-Text-Ansicht.", viewBtn));
     } else if (data.trusted) {
-      parts.push(h("div", { class: "rd-notice ok" }, "✓ Sicherer Absender – Bilder werden angezeigt.", viewBtn));
+      parts.push(h("div", { class: "rd-notice ok" }, "Sicherer Absender – Bilder werden angezeigt.", viewBtn));
     } else if (!images) {
       parts.push(h("div", { class: "rd-notice" },
         h("span", {}, "Externe Bilder wurden zum Schutz vor Tracking blockiert."),
@@ -459,9 +496,13 @@ function renderReader(data, images) {
         h("button", { class: "ghost", onclick: () => trustSender(data, m.fromAddr) }, "Absender immer vertrauen"), viewBtn));
     }
   }
+  // beim Neuzeichnen (z. B. „Bilder laden“) bleibt das Notiz-Feld so offen/zu wie es war
+  const old = $("#team-panel");
+  const wasOpen = old && teamShownFor === m.id ? !old.classList.contains("collapsed") : null;
   parts.push(iframe, teamPanel(m));
   $("#reader").replaceChildren(...parts);
   if (state.team && state.team.msgId === m.id) renderTeam(state.team);
+  if (wasOpen !== null) toggleTeam(wasOpen);
 }
 
 async function trustSender(data, pattern) {
@@ -684,8 +725,8 @@ $("#identity-form").addEventListener("submit", async (e) => {
 // --- Interne Kommunikation (Team-Chat pro Mail) --------------------------------------------
 // Kommentare sind nur für Kollegen sichtbar und werden NIE an den Gast gesendet.
 
-function noteIcon(kind) {
-  return { mention: "@", assign: "👤", comment: "💬" }[kind] || "•";
+function noteLabel(kind) {
+  return { mention: "Erwähnt – ", assign: "Zugewiesen – " }[kind] || "";
 }
 
 async function refreshMyCounts() {
@@ -705,14 +746,20 @@ function teamPanel(m) {
   const assignSel = h("select", { id: "team-assign", title: "Zuständig", onchange: (e) => assign(m.id, +e.target.value, "offen") },
     h("option", { value: "0" }, "– niemand zuständig –"),
     state.users.map((u) => h("option", { value: u.id }, u.id === state.me.id ? `${u.displayName} (ich)` : u.displayName)));
-  return h("section", { class: "team", id: "team-panel" },
-    h("div", { class: "team-head" },
-      h("strong", {}, "🔒 Intern"),
-      h("span", { class: "hint" }, "nur für Mitarbeiter sichtbar"),
-      h("span", { class: "spacer" }),
-      h("label", { class: "inline" }, "Zuständig:", assignSel),
-      h("button", { id: "team-status", class: "ghost", onclick: () => toggleDone(m.id) }, "✓ Erledigt"),
-      h("button", { id: "team-toggle", class: "ghost icon", title: "Ein-/ausklappen", onclick: () => $("#team-panel").classList.toggle("collapsed") }, "▾")),
+  // Eingeklappt, bis feststeht, ob es Notizen gibt (siehe renderTeam)
+  return h("section", { class: "team collapsed", id: "team-panel" },
+    h("div", {
+      class: "team-head", role: "button", tabindex: "0", "aria-expanded": "false", title: "Ein-/ausklappen",
+      onclick: () => toggleTeam(), onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggleTeam()),
+    },
+      icon("chev", "chev"),
+      h("span", { class: "team-title" }, "Interne Notizen"),
+      h("span", { id: "team-sum", class: "team-sum" }),
+      h("span", { class: "spacer" })),
+    h("div", { class: "team-tools" },
+      h("label", { class: "inline" }, "Zuständig", assignSel),
+      h("button", { id: "team-status", onclick: () => toggleDone(m.id) }, "Erledigt"),
+      h("span", { class: "hint" }, "Nur für Mitarbeiter sichtbar – wird nie an den Gast gesendet")),
     h("ul", { id: "team-comments", class: "team-comments" }, h("li", { class: "hint" }, "Wird geladen …")),
     h("div", { class: "team-input" }, input, h("ul", { id: "mention-popup", class: "mention-popup", hidden: true }),
       h("button", { class: "primary", onclick: () => sendComment(m.id) }, "Senden")));
@@ -729,9 +776,37 @@ async function loadTeam(msgId) {
   } catch (_) { /* Panel bleibt leer */ }
 }
 
+function toggleTeam(open) {
+  const p = $("#team-panel");
+  if (!p) return;
+  const collapsed = open === undefined ? !p.classList.contains("collapsed") : !open;
+  p.classList.toggle("collapsed", collapsed);
+  p.querySelector(".team-head").setAttribute("aria-expanded", String(!collapsed));
+  if (!collapsed) {
+    const list = $("#team-comments");
+    list.scrollTop = list.scrollHeight;
+  }
+}
+
+// Aufgeklappt wird automatisch nur, wenn es zu dieser Mail Notizen gibt –
+// danach entscheidet der Benutzer (auch beim Aktualisieren alle 15 s).
+let teamShownFor = 0, teamShownCount = 0;
+
 function renderTeam(t) {
   const list = $("#team-comments");
   if (!list) return;
+  if (teamShownFor !== t.msgId) {
+    teamShownFor = t.msgId;
+    teamShownCount = t.comments.length;
+    toggleTeam(t.comments.length > 0);
+  } else if (t.comments.length > teamShownCount) {
+    toggleTeam(true); // neue Notiz eines Kollegen
+  }
+  teamShownCount = t.comments.length;
+  const sum = [];
+  if (t.comments.length) sum.push(t.comments.length === 1 ? "1 Notiz" : `${t.comments.length} Notizen`);
+  if (t.assignment?.name) sum.push((t.assignment.status === "erledigt" ? "erledigt von " : "zuständig: ") + t.assignment.name);
+  $("#team-sum").textContent = sum.length ? "· " + sum.join(" · ") : "· keine";
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   const items = t.comments.map((c) => h("li", { class: "bubble" + (c.userId === state.me.id ? " mine" : "") },
     h("div", { class: "bubble-head" }, h("b", {}, c.author), " · ", fmtStamp(c.createdAt),
@@ -745,12 +820,12 @@ function renderTeam(t) {
   $("#team-assign").value = a && a.userId ? a.userId : 0;
   const done = a && a.status === "erledigt";
   const btn = $("#team-status");
-  btn.textContent = done ? "↺ Wieder öffnen" : "✓ Erledigt";
+  btn.textContent = done ? "Wieder öffnen" : "Erledigt";
   btn.classList.toggle("done", !!done);
   const col = $("#collision");
   if (col) {
     col.hidden = !t.replying.length;
-    col.textContent = t.replying.length ? `⚠ ${t.replying.join(", ")} ${t.replying.length > 1 ? "antworten" : "antwortet"} gerade auf diese Mail` : "";
+    col.textContent = t.replying.length ? `${t.replying.join(", ")} ${t.replying.length > 1 ? "antworten" : "antwortet"} gerade auf diese Mail` : "";
   }
 }
 
@@ -813,7 +888,7 @@ function toggleDone(msgId) {
   assign(msgId, a?.userId || 0, done ? "offen" : "erledigt");
 }
 
-// Liste sofort aktualisieren (💬-Zähler, Zuständiger)
+// Liste sofort aktualisieren (Notiz-Zähler, Zuständiger)
 function bumpListTeam(msgId, t) {
   const m = state.messages.find((x) => x.id === msgId);
   if (!m) return;
@@ -882,7 +957,7 @@ async function pingPresence() {
     const r = await api("POST", `/api/messages/${presenceMsg}/presence`, { replying: true });
     const w = $("#compose-warning");
     w.hidden = !r.replying.length;
-    w.textContent = r.replying.length ? `⚠ ${r.replying.join(", ")} antwortet ebenfalls gerade!` : "";
+    w.textContent = r.replying.length ? `${r.replying.join(", ")} antwortet ebenfalls gerade!` : "";
   } catch (_) { /* egal */ }
 }
 function startPresence(msgId) {
@@ -907,7 +982,7 @@ function fillTemplateSelect() {
     if (!groups.has(c)) groups.set(c, []);
     groups.get(c).push(t);
   }
-  sel.replaceChildren(h("option", { value: "" }, "📋 Vorlage einfügen …"),
+  sel.replaceChildren(h("option", { value: "" }, "Vorlage einfügen …"),
     ...[...groups].map(([c, ts]) => h("optgroup", { label: c }, ts.map((t) => h("option", { value: t.id }, t.name)))));
 }
 
@@ -1109,7 +1184,7 @@ $("#profile-form").addEventListener("submit", async (e) => {
     const p = { displayName: f.displayName.value, position: f.position.value, phone: f.phone.value, email: f.email.value };
     await api("POST", "/api/profile", p);
     Object.assign(state.me, p);
-    $("#user-btn").textContent = state.me.displayName + " ▾";
+    setUserBtn();
     status("Profil gespeichert");
   } catch (err) {
     $("#profile-error").textContent = err.message;
@@ -1209,12 +1284,139 @@ setInterval(async () => {
   if (state.counts.unread + state.counts.open > before) status("Neue interne Nachricht für dich – siehe „Für mich“");
 }, 30000);
 
+// --- Farben & Darstellung ---------------------------------------------------------------------
+// Gespeichert pro Benutzer auf dem Server; der Admin kann einen Standard für alle festlegen.
+// Aus der Akzentfarbe werden Textfarbe, helle Auswahlfarbe und Linienfarbe berechnet.
+const THEME_BUILTIN = { accent: "#2f5d8a", mode: "hell", header: "neutral", size: "normal" };
+const THEME_PRESETS = [
+  ["#2f5d8a", "Blau"], ["#1f6f6b", "Petrol"], ["#2e7d4f", "Grün"], ["#8a2846", "Bordeaux"],
+  ["#a3542a", "Terrakotta"], ["#8a6a2f", "Gold"], ["#5b4a9b", "Violett"], ["#3c4650", "Anthrazit"],
+];
+
+function parseTheme(str) {
+  try {
+    const t = JSON.parse(str);
+    if (t && /^#[0-9a-f]{6}$/i.test(t.accent)) return { ...THEME_BUILTIN, ...t };
+  } catch (_) { /* leer oder ungültig */ }
+  return null;
+}
+
+function effectiveTheme() {
+  return parseTheme(state.me?.theme) || parseTheme(state.defaultTheme) || THEME_BUILTIN;
+}
+
+function hexRGB(hex) { return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); }
+function rgbHex(c) { return "#" + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join(""); }
+function mixRGB(a, b, t) { return a.map((v, i) => v + (b[i] - v) * t); }
+function luminance(c) {
+  const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function applyTheme(t) {
+  const root = document.documentElement;
+  const dark = t.mode === "dunkel";
+  root.classList.toggle("dark", dark);
+  root.classList.toggle("head-color", t.header === "farbig");
+  root.classList.remove("size-klein", "size-gross");
+  if (t.size !== "normal") root.classList.add("size-" + t.size);
+  const acc = hexRGB(t.accent);
+  const lum = luminance(acc);
+  const base = dark ? [30, 33, 37] : [255, 255, 255];
+  // Text in Akzentfarbe muss auf dem Hintergrund lesbar bleiben
+  let ink = acc;
+  if (!dark && lum > 0.3) ink = mixRGB(acc, [0, 0, 0], 0.45);
+  if (dark && lum < 0.25) ink = mixRGB(acc, [255, 255, 255], 0.5);
+  const props = {
+    "--accent": t.accent,
+    "--accent-fg": lum > 0.45 ? "#1d2125" : "#ffffff",
+    "--accent-ink": rgbHex(ink),
+    "--accent-soft": rgbHex(mixRGB(acc, base, dark ? 0.78 : 0.88)),
+    "--accent-line": rgbHex(mixRGB(acc, base, dark ? 0.5 : 0.62)),
+  };
+  for (const [k, v] of Object.entries(props)) root.style.setProperty(k, v);
+  try { localStorage.setItem("hm-theme", JSON.stringify(t)); } catch (_) { /* privat */ }
+}
+
+// Sofort beim Laden die zuletzt genutzten Farben anwenden (kein Aufblitzen)
+{
+  let t = null;
+  try { t = parseTheme(localStorage.getItem("hm-theme")); } catch (_) { /* egal */ }
+  if (t) applyTheme(t);
+}
+
+function themeFromForm() {
+  const f = $("#theme-form");
+  return { accent: f.accent.value, mode: f.mode.value, header: f.header.value, size: f.size.value };
+}
+
+function fillThemeForm(t) {
+  const f = $("#theme-form");
+  f.accent.value = t.accent;
+  f.mode.value = t.mode;
+  f.header.value = t.header;
+  f.size.value = t.size;
+  for (const b of document.querySelectorAll("#theme-swatches .swatch")) b.classList.toggle("active", b.dataset.color === t.accent.toLowerCase());
+}
+
+function openDarstellung() {
+  const box = $("#theme-swatches");
+  if (!box.querySelector(".swatch")) {
+    for (const [c, name] of THEME_PRESETS) {
+      const b = h("button", { type: "button", class: "swatch", title: name, "data-color": c, onclick: () => { $("#theme-form").accent.value = c; previewTheme(); } });
+      b.style.background = c;
+      box.insertBefore(b, box.lastElementChild);
+    }
+  }
+  const f = $("#theme-form");
+  f.forAll.checked = false;
+  fillThemeForm(effectiveTheme());
+  $("#theme-source").textContent = parseTheme(state.me.theme) ? "Sie verwenden eigene Farben."
+    : parseTheme(state.defaultTheme) ? "Sie verwenden den Standard Ihres Hauses." : "Sie verwenden die Grundeinstellung.";
+  showErr("#theme-error", null);
+}
+
+function previewTheme() {
+  const t = themeFromForm();
+  fillThemeForm(t);
+  applyTheme(t);
+}
+$("#theme-form").addEventListener("input", previewTheme);
+
+$("#theme-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const t = themeFromForm();
+  const forAll = e.target.forAll.checked;
+  try {
+    await api("POST", "/api/theme", { theme: t, forAll });
+    if (forAll) { state.defaultTheme = JSON.stringify(t); state.me.theme = ""; }
+    else state.me.theme = JSON.stringify(t);
+    applyTheme(effectiveTheme());
+    openDarstellung();
+    status(forAll ? "Farben als Standard für alle gespeichert" : "Farben gespeichert");
+  } catch (err) { showErr("#theme-error", err); }
+});
+
+$("#theme-reset").addEventListener("click", async () => {
+  const admin = state.me.role === "admin";
+  const all = admin && parseTheme(state.defaultTheme) && confirm("Auch den Standard für alle Mitarbeiter entfernen?\n\nOK = ja, Abbrechen = nur meine eigenen Farben zurücksetzen");
+  try {
+    await api("POST", "/api/theme", { reset: true, resetDefault: !!all });
+    state.me.theme = "";
+    if (all) state.defaultTheme = "";
+    applyTheme(effectiveTheme());
+    openDarstellung();
+    status("Farben zurückgesetzt");
+  } catch (err) { showErr("#theme-error", err); }
+});
+
 // --- Einstellungen ----------------------------------------------------------------------------
 // Eigene Seite mit Reitern. Adresse #einstellungen/<reiter>, damit Neuladen und
 // „Zurück“ im Browser funktionieren.
 const adminTabs = ["signaturen", "benutzer", "postfaecher", "system"];
 const tabLoaders = {
   profil: openProfile,
+  darstellung: openDarstellung,
   vorlagen: openTemplates,
   sicher: openSafeSenders,
   signaturen: openIdentities,
@@ -1225,6 +1427,7 @@ const tabLoaders = {
 
 async function openSettings(tab, arg) {
   $("#user-menu").hidden = true;
+  applyTheme(effectiveTheme()); // ungespeicherte Farbvorschau verwerfen
   if (!tab || !tabLoaders[tab] || (adminTabs.includes(tab) && state.me.role !== "admin")) tab = "profil";
   $(".panes").hidden = true;
   $("#settings-view").hidden = false;
@@ -1237,6 +1440,7 @@ async function openSettings(tab, arg) {
 
 function closeSettings() {
   if ($("#settings-view").hidden) return;
+  applyTheme(effectiveTheme());
   $("#settings-view").hidden = true;
   $(".panes").hidden = false;
   history.replaceState(null, "", location.pathname);
@@ -1286,7 +1490,7 @@ async function openUsers() {
   $("#user-rows").replaceChildren(...users.map((u) => h("tr", { class: u.disabled ? "disabled" : "" },
     h("td", {}, u.displayName, u.position ? h("small", {}, " · " + u.position) : ""),
     h("td", {}, u.username),
-    h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "chip" }, "gesperrt") : ""),
+    h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "tag" }, "gesperrt") : ""),
     h("td", {}, fmtAgo(u.lastSeen)),
     h("td", {}, h("button", { class: "ghost", onclick: () => fillUser(u) }, "Bearbeiten")))));
   fillUser(null);
@@ -1409,8 +1613,8 @@ $("#account-test").addEventListener("click", async () => {
   btn.textContent = "Teste …";
   try {
     const r = await api("POST", "/api/admin/accounts/test", accountBody());
-    const lines = [r.imap ? `✗ Posteingang: ${r.imap}` : "✓ Posteingang (IMAP) funktioniert"];
-    if (r.smtpConfigured) lines.push(r.smtp ? `✗ Postausgang: ${r.smtp}` : "✓ Postausgang (SMTP) funktioniert");
+    const lines = [r.imap ? `Posteingang: Fehler – ${r.imap}` : "Posteingang (IMAP): in Ordnung"];
+    if (r.smtpConfigured) lines.push(r.smtp ? `Postausgang: Fehler – ${r.smtp}` : "Postausgang (SMTP): in Ordnung");
     $("#account-result").textContent = lines.join("  ·  ");
     $("#account-result").className = r.imap || r.smtp ? "error" : "ok";
     $("#account-result").hidden = false;

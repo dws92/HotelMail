@@ -209,6 +209,8 @@ CREATE TABLE settings (
   value TEXT NOT NULL
 );
 `,
+	// 5: persönliche Darstellung (Farben, Schriftgröße) als JSON
+	`ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT '';`,
 }
 
 func (s *Store) migrate() error {

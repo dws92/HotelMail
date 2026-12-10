@@ -21,6 +21,7 @@ type User struct {
 	Position    string `json:"position"`
 	Phone       string `json:"phone"`
 	Email       string `json:"email"`
+	Theme       string `json:"theme"` // JSON, von der Oberfläche geprüft (siehe web.Theme)
 	pwHash      string
 }
 
@@ -55,14 +56,20 @@ func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
 
 func (s *Store) scanUser(row *sql.Row) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.pwHash)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.Theme, &u.pwHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return u, err
 }
 
-const userCols = `id,username,display_name,role,disabled,position,phone,email,pw_hash`
+const userCols = `id,username,display_name,role,disabled,position,phone,email,theme,pw_hash`
+
+// SetTheme speichert die persönliche Darstellung ("" = Standard).
+func (s *Store) SetTheme(ctx context.Context, id int64, theme string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET theme=? WHERE id=?`, theme, id)
+	return err
+}
 
 // UpdateProfile ändert die Angaben, die in Signaturen eingesetzt werden.
 func (s *Store) UpdateProfile(ctx context.Context, id int64, display, position, phone, email string) error {

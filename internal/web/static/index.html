@@ -46,15 +46,16 @@
       <button id="search-help-btn" class="icon" title="Suchhilfe">?</button>
     </div>
     <button id="compose-btn" class="primary">Neue E-Mail</button>
-    <button id="sync-btn" class="icon" title="Jetzt abrufen">⟳</button>
-    <button id="settings-btn" class="icon" title="Einstellungen">⚙</button>
+    <button id="sync-btn" title="Neue Mails jetzt abrufen">Abrufen</button>
+    <button id="settings-btn">Einstellungen</button>
     <div class="menu">
       <button id="user-btn" class="ghost"></button>
       <div id="user-menu" class="menu-pop" hidden>
-        <button data-open="profil">👤 Mein Profil</button>
-        <button data-open="vorlagen">📋 Vorlagen</button>
-        <button data-open="sicher">🛡 Sichere Absender</button>
-        <button data-open="">⚙ Alle Einstellungen</button>
+        <button data-open="profil">Mein Profil</button>
+        <button data-open="darstellung">Farben &amp; Darstellung</button>
+        <button data-open="vorlagen">Vorlagen</button>
+        <button data-open="sicher">Sichere Absender</button>
+        <div class="menu-sep"></div>
         <button id="logout-btn">Abmelden</button>
       </div>
     </div>
@@ -75,17 +76,18 @@
   <!-- Einstellungen -->
   <section id="settings-view" class="settings" hidden>
     <nav class="set-nav" aria-label="Einstellungen">
-      <button id="settings-back" class="ghost back">← Zurück zur Post</button>
-      <button id="settings-compose-back" class="primary back" hidden>↩ Zurück zur E-Mail</button>
+      <button id="settings-back" class="back">Zurück zur Post</button>
+      <button id="settings-compose-back" class="primary back" hidden>Zurück zur E-Mail</button>
       <div class="set-nav-title">Persönlich</div>
-      <button data-tab="profil">👤 Mein Profil</button>
-      <button data-tab="vorlagen">📋 Vorlagen</button>
-      <button data-tab="sicher">🛡 Sichere Absender</button>
+      <button data-tab="profil">Mein Profil</button>
+      <button data-tab="darstellung">Farben &amp; Darstellung</button>
+      <button data-tab="vorlagen">Vorlagen</button>
+      <button data-tab="sicher">Sichere Absender</button>
       <div class="set-nav-title admin-only">Verwaltung</div>
-      <button data-tab="signaturen" class="admin-only">✍ Absender &amp; Signaturen</button>
-      <button data-tab="benutzer" class="admin-only">👥 Benutzer</button>
-      <button data-tab="postfaecher" class="admin-only">📮 Postfächer</button>
-      <button data-tab="system" class="admin-only">⚙ System &amp; Port</button>
+      <button data-tab="signaturen" class="admin-only">Absender &amp; Signaturen</button>
+      <button data-tab="benutzer" class="admin-only">Benutzer</button>
+      <button data-tab="postfaecher" class="admin-only">Postfächer</button>
+      <button data-tab="system" class="admin-only">System &amp; Port</button>
     </nav>
     <div class="set-body">
 
@@ -115,10 +117,36 @@
       </form>
     </div>
 
+    <div class="set-panel" data-panel="darstellung" hidden>
+      <h2>Farben &amp; Darstellung</h2>
+      <p class="hint">Änderungen sind sofort als Vorschau zu sehen und gelten nach dem Speichern auf allen Geräten, an denen Sie sich anmelden.</p>
+      <form id="theme-form" class="set-form">
+        <div class="theme-row"><span>Akzentfarbe</span>
+          <div class="swatches" id="theme-swatches"><input type="color" name="accent" title="Eigene Farbe wählen"></div>
+        </div>
+        <div class="theme-row"><span>Hintergrund</span>
+          <div class="seg"><label><input type="radio" name="mode" value="hell"><span>Hell</span></label><label><input type="radio" name="mode" value="dunkel"><span>Dunkel</span></label></div>
+        </div>
+        <div class="theme-row"><span>Kopfzeile</span>
+          <div class="seg"><label><input type="radio" name="header" value="neutral"><span>Neutral</span></label><label><input type="radio" name="header" value="farbig"><span>In Akzentfarbe</span></label></div>
+        </div>
+        <div class="theme-row"><span>Schriftgröße</span>
+          <div class="seg"><label><input type="radio" name="size" value="klein"><span>Klein</span></label><label><input type="radio" name="size" value="normal"><span>Normal</span></label><label><input type="radio" name="size" value="gross"><span>Groß</span></label></div>
+        </div>
+        <label class="check admin-only"><input type="checkbox" name="forAll"> Als Standard für alle Mitarbeiter speichern (wer nichts Eigenes gewählt hat)</label>
+        <p id="theme-source" class="hint"></p>
+        <p id="theme-error" class="error" hidden></p>
+        <div class="actions">
+          <button type="button" id="theme-reset" class="ghost">Auf Standard zurücksetzen</button>
+          <button type="submit" class="primary">Speichern</button>
+        </div>
+      </form>
+    </div>
+
     <div class="set-panel" data-panel="vorlagen" hidden>
 
   <h2>Vorlagen</h2>
-  <p class="hint">Vorlagen stehen allen Kollegen beim Schreiben zur Verfügung („📋 Vorlage einfügen“).</p>
+  <p class="hint">Vorlagen stehen allen Kollegen beim Schreiben zur Verfügung („Vorlage einfügen“).</p>
   <div class="split">
     <ul id="template-list" class="tpl-list"></ul>
     <form id="template-form">
@@ -186,18 +214,18 @@
           <option value="3">normal</option><option value="4">groß</option><option value="5">sehr groß</option>
         </select>
         <label class="color" title="Schriftfarbe">A<input type="color" data-cmd="foreColor" value="#1f6f6b"></label>
-        <button type="button" data-cmd="justifyLeft" title="Linksbündig">⯇</button>
-        <button type="button" data-cmd="justifyCenter" title="Zentriert">≡</button>
-        <button type="button" data-cmd="createLink" title="Link einfügen">🔗</button>
-        <button type="button" data-cmd="insertImage" title="Bild/Logo einfügen">🖼</button>
-        <button type="button" data-cmd="insertHorizontalRule" title="Trennlinie">―</button>
-        <button type="button" data-cmd="removeFormat" title="Formatierung entfernen">⌫</button>
+        <button type="button" data-cmd="justifyLeft" title="Linksbündig">Links</button>
+        <button type="button" data-cmd="justifyCenter" title="Zentriert">Mitte</button>
+        <button type="button" data-cmd="createLink" title="Link einfügen">Link</button>
+        <button type="button" data-cmd="insertImage" title="Bild/Logo einfügen">Bild</button>
+        <button type="button" data-cmd="insertHorizontalRule" title="Trennlinie">Linie</button>
+        <button type="button" data-cmd="removeFormat" title="Formatierung entfernen">Format löschen</button>
         <select id="sig-placeholder" title="Platzhalter einfügen">
-          <option value="">{{ }} Platzhalter</option>
+          <option value="">Platzhalter …</option>
           <option value="{{name}}">Name</option><option value="{{position}}">Position</option>
           <option value="{{telefon}}">Telefon</option><option value="{{email}}">E-Mail</option>
         </select>
-        <button type="button" id="sig-source-btn" title="HTML-Quelltext bearbeiten">&lt;/&gt; HTML</button>
+        <button type="button" id="sig-source-btn" title="HTML-Quelltext bearbeiten">HTML</button>
         <input type="file" id="sig-image-file" accept="image/png,image/jpeg,image/gif" hidden>
       </div>
       <div id="sig-editor" class="sig-area" contenteditable="true" spellcheck="true"></div>
@@ -349,7 +377,7 @@
     <label>BCC<input name="bcc"></label>
     <label>Betreff<input name="subject"></label>
     <div class="tpl-bar">
-      <select id="tpl-select" title="Vorlage einfügen"><option value="">📋 Vorlage einfügen …</option></select>
+      <select id="tpl-select" title="Vorlage einfügen"><option value="">Vorlage einfügen …</option></select>
       <button type="button" id="tpl-save-from-compose" class="ghost">Als Vorlage speichern</button>
       <span id="compose-warning" class="warn" hidden></span>
     </div>

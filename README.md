@@ -21,19 +21,24 @@ Millisekunden antwortet.
   `{{name}}`, `{{position}}`, `{{telefon}}`, `{{datum}}`, `{{betreff}}`. Alle anderen Platzhalter
   (z. B. `{{anreise}}`, `{{preis}}`) werden beim Einfügen in einem kleinen Formular abgefragt.
   „Als Vorlage speichern“ direkt aus dem Antwortfenster.
-- **Interne Team-Kommunikation** pro Mail („🔒 Intern“, nie für den Gast sichtbar):
+- **Interne Team-Kommunikation** pro Mail („Interne Notizen“, nie für den Gast sichtbar):
   Chat mit `@name`-Erwähnung (mit Vorschlagsliste), **Zuständigkeit** setzen, **Erledigt**-Status,
-  Ansicht **„Für mich“** (mir zugewiesen + Erwähnungen), Zähler in der Liste (💬, 👤),
+  Ansicht **„Für mich“** (mir zugewiesen + Erwähnungen), Hinweise in der Liste (Zuständig, Anzahl Notizen),
   **Kollisionswarnung** „Max antwortet gerade auf diese Mail“. Notizen hängen an der Message-ID
   und bleiben beim Verschieben der Mail erhalten.
 - Gesendete Mails landen im Ordner „Gesendet“ – Outlook/Handy sehen alles weiterhin
 - **Schnelle Suche** über alle Ordner: Betreff, Absender, Empfänger, Text, Anhangsnamen
 - Mehrere Mitarbeiter-Logins, mehrere Postfächer
-- **Einstellungsseite** (⚙ oben rechts) mit Reitern: Mein Profil + Passwort ändern, Vorlagen,
+- **Einstellungsseite** („Einstellungen“ oben rechts) mit Reitern: Mein Profil + Passwort ändern, Vorlagen,
   sichere Absender – und für Administratoren: Absender & Signaturen, **Benutzer** (anlegen, Rolle,
   sperren, Passwort zurücksetzen; der letzte Admin kann nicht ausgesperrt werden), **Postfächer**
   (IMAP/SMTP einrichten mit Verbindungstest) und **System & Port** (Port und „nur dieser Rechner“ /
   „im Netzwerk“ ändern – wirkt sofort, ohne Neustart; Abruf-Intervall)
+- **Farben & Darstellung** pro Mitarbeiter: Akzentfarbe (Vorschläge oder frei wählbar), hell/dunkel,
+  Kopfzeile neutral oder in Akzentfarbe, Schriftgröße. Administratoren können einen Hausstandard
+  für alle festlegen (gilt auch für die Anmeldeseite).
+- **Interne Notizen** sind eingeklappt und öffnen sich nur, wenn es zur Mail Notizen gibt
+  (oder ein Kollege eine neue schreibt).
 - **Ersteinrichtung im Browser**: Beim allerersten Start zeigt das Konsolenfenster einen
   Einrichtungscode; damit legt man im Browser den ersten Administrator an. Ohne Code kann niemand
   aus dem Netzwerk einer frischen Installation zuvorkommen.
@@ -104,7 +109,7 @@ sudo install -d -o hotelmail -g hotelmail -m 0700 /var/lib/hotelmail
 
 Einrichten – **entweder im Browser**: `hotelmail` starten (ohne Befehl = `serve`, legt
 Schlüssel und Datenbank beim ersten Start selbst an), den angezeigten Einrichtungscode im Browser
-eingeben, Administrator anlegen, dann unter ⚙ Einstellungen → Postfächer das Postfach eintragen.
+eingeben, Administrator anlegen, dann unter Einstellungen → Postfächer das Postfach eintragen.
 
 **Oder auf der Kommandozeile** (als Benutzer `hotelmail`, Datenverzeichnis per `HM_DATA_DIR`):
 
@@ -130,7 +135,7 @@ HTTPS – Beispiel in `deploy/nginx.conf`. **Bei Plesk**: Subdomain anlegen
 (z. B. `mail-intern.hotel.de`), Let's-Encrypt-Zertifikat aktivieren und unter
 „Apache & nginx“ den `location /`-Block aus `deploy/nginx.conf` eintragen.
 
-Danach unter ⚙ Einstellungen → „Absender & Signaturen“ die Absender anlegen.
+Danach unter Einstellungen → „Absender & Signaturen“ die Absender anlegen.
 
 **Sicherung**: `master.key` und `hotelmail.db` sichern. Geht nur die Datenbank
 verloren, ist nichts Wichtiges weg – der Index wird einfach neu aufgebaut.
@@ -147,7 +152,7 @@ docker run -d --name hotelmail -p 127.0.0.1:8080:8080 -v hotelmail-data:/data -e
 
 ### Einstellungen (Umgebungsvariablen)
 
-Port und Abruf-Intervall lassen sich auch in der Oberfläche ändern (⚙ → System & Port); sie werden
+Port und Abruf-Intervall lassen sich auch in der Oberfläche ändern (Einstellungen → System & Port); sie werden
 in der Datenbank gespeichert. Ist die Umgebungsvariable gesetzt, hat sie Vorrang und das Feld ist
 in der Oberfläche gesperrt (sinnvoll bei systemd/Docker). Ist der gespeicherte Port beim Start
 belegt, weicht HotelMail auf `127.0.0.1:8080` aus, damit man wieder hineinkommt.

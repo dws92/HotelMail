@@ -95,7 +95,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"user": u, "accounts": accs})
+	writeJSON(w, map[string]any{"user": u, "accounts": accs, "defaultTheme": s.defaultTheme(r)})
 }
 
 // --- Ordner & Listen -------------------------------------------------------------

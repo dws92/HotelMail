@@ -126,6 +126,7 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/safesenders", s.handleAddSafeSender)
 	api("DELETE /api/safesenders/{id}", s.handleDeleteSafeSender)
 	api("POST /api/password", s.handleOwnPassword)
+	api("POST /api/theme", s.handleSaveTheme)
 	admin("GET /api/admin/users", s.handleAdminUsers)
 	admin("POST /api/admin/users", s.handleCreateUser)
 	admin("POST /api/admin/users/{id}", s.handleUpdateUser)
