@@ -26,6 +26,15 @@ Millisekunden antwortet.
   Ansicht **„Für mich“** (mir zugewiesen + Erwähnungen), Hinweise in der Liste (Zuständig, Anzahl Notizen),
   **Kollisionswarnung** „Max antwortet gerade auf diese Mail“. Notizen hängen an der Message-ID
   und bleiben beim Verschieben der Mail erhalten.
+- **Priorität** pro Mail: Dringend, Hoch, Normal, Niedrig – für das ganze Team sichtbar, als Markierung
+  in der Liste. Ansicht **„Wichtig“** (dringend + hoch, noch nicht erledigt), Suche mit `prio:dringend`.
+  Hat der Absender die Mail selbst als wichtig gekennzeichnet (X-Priority/Importance), erscheint ein
+  Hinweis mit „Priorität ‚Hoch‘ setzen“. Die Priorität hängt an der Message-ID und bleibt beim
+  Verschieben erhalten.
+- **Gesprächsverlauf** unter jeder Mail: alle Mails derselben Unterhaltung – auch wenn die früheren
+  längst in „Archiv/2024“, „Gesendet“ oder einem anderen Postfach liegen – mit Ordner, Datum und
+  Vorschau; ein Klick öffnet die jeweilige Mail. Die **internen Notizen** zu früheren Mails des
+  Verlaufs werden bei den Notizen mit angezeigt („zu ‚Betreff‘ vom …“).
 - Gesendete Mails landen im Ordner „Gesendet“ – Outlook/Handy sehen alles weiterhin
 - **Schnelle Suche** über alle Ordner: Betreff, Absender, Empfänger, Text, Anhangsnamen
 - Mehrere Mitarbeiter-Logins, mehrere Postfächer
@@ -185,6 +194,7 @@ das Sitzungs-Cookie wird aus Sicherheitsgründen nie über unverschlüsseltes `h
 | `anhang:pdf` | Dateiname eines Anhangs |
 | `hat:anhang`, `ist:ungelesen`, `ist:markiert` | Filter |
 | `nach:01.03.2024`, `vor:2024-12-31` | Zeitraum |
+| `prio:dringend`, `prio:hoch`, `prio:niedrig` | Priorität (`prio:hoch` findet auch dringende) |
 
 Umlaute sind egal: `muller` findet „Müller“.
 

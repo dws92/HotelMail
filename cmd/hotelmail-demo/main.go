@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -45,7 +46,9 @@ var samples = []sample{
 	{"INBOX", "Getränke Mayer GmbH", "rechnung@getraenke-mayer.de", "Ihre Rechnung Nr. 2024-1188", "Sehr geehrte Damen und Herren,\n\nanbei erhalten Sie die Rechnung für die Lieferung vom 02.12.2024.\n\nMit freundlichen Grüßen\nBuchhaltung", 1, false, false, "Rechnung-2024-1188.pdf", false},
 	{"INBOX", "Sarah Klein", "sarah.klein@example.com", "Tischreservierung Samstag 19 Uhr", "Hallo,\n\nich würde gerne für Samstag um 19 Uhr einen Tisch für 6 Personen reservieren. Ein Gast hat eine Nussallergie.\n\nDanke!\nSarah Klein", 1, true, false, "", false},
 	{"INBOX", "Expedia Partner Central", "partner@expedia.example", "Stornierung Buchung 88213", "Die folgende Buchung wurde storniert:\n\nGast: Peter Weber\nAnreise: 10.01.2025\nStornogebühr: 0,00 EUR", 2, true, false, "", false},
-	{"INBOX", "Thomas Becker", "t.becker@firma-becker.de", "Tagung 3 Tage März – Angebot gewünscht", "Sehr geehrte Damen und Herren,\n\nfür unsere Vertriebstagung (25 Personen) vom 11.–13. März suchen wir einen Seminarraum mit Beamer sowie Vollpension. Bitte senden Sie uns ein Angebot.\n\nThomas Becker\nFirma Becker", 3, true, true, "", false},
+	{"INBOX", "Thomas Becker", "t.becker@firma-becker.de", "AW: AW: Tagung 3 Tage März – Angebot gewünscht", "Sehr geehrte Frau Rezeption,\n\nvielen Dank für das Angebot. Zwei Fragen noch: Ist ein zweiter Beamer möglich, und können wir die Zimmer bis 14 Uhr behalten? Wir müssen bis Freitag zusagen.\n\nThomas Becker\nFirma Becker\n\n> Gerne bieten wir Ihnen an: Seminarraum „Seeblick“, Vollpension, 189,00 EUR p. P./Tag …", 3, true, true, "", false},
+	{"Archiv/2024", "Thomas Becker", "t.becker@firma-becker.de", "Tagung 3 Tage März – Angebot gewünscht", "Sehr geehrte Damen und Herren,\n\nfür unsere Vertriebstagung (25 Personen) vom 11.–13. März suchen wir einen Seminarraum mit Beamer sowie Vollpension. Bitte senden Sie uns ein Angebot.\n\nThomas Becker\nFirma Becker", 12, true, false, "", false},
+	{"Gesendet", "Hotel Seeblick", "info@seeblick-demo.de", "AW: Tagung 3 Tage März – Angebot gewünscht", "Sehr geehrter Herr Becker,\n\ngerne bieten wir Ihnen an: Seminarraum „Seeblick“ mit Beamer und Flipchart, Vollpension inkl. Kaffeepausen, 189,00 EUR pro Person und Tag.\n\nHerzliche Grüße\nIhr Team vom Hotel Seeblick", 11, true, false, "", false},
 	{"INBOX", "Lisa Hoffmann", "lisa.hoffmann@example.net", "Bewerbung als Köchin", "Sehr geehrte Damen und Herren,\n\nhiermit bewerbe ich mich als Köchin ab der Wintersaison. Lebenslauf und Zeugnisse finden Sie im Anhang.\n\nMit freundlichen Grüßen\nLisa Hoffmann", 4, true, false, "Lebenslauf-Hoffmann.pdf", false},
 	{"INBOX", "Michael Schulz", "m.schulz@example.de", "Beschwerde: Lärm in Zimmer 214", "Guten Tag,\n\nleider war es in der Nacht vom Freitag auf Samstag sehr laut (Feier im Nebenzimmer). Wir haben kaum geschlafen. Ich bitte um eine Stellungnahme.\n\nMichael Schulz", 5, true, false, "", false},
 	{"INBOX", "Hotel-Newsletter", "news@hotelfach.example", "Branchen-News: Trends 2025 in der Hotellerie", "Die wichtigsten Trends: Digitalisierung, Nachhaltigkeit, Fachkräftemangel …", 6, true, false, "", false},
@@ -56,10 +59,32 @@ var samples = []sample{
 	{"Gesendet", "Hotel Seeblick", "info@seeblick-demo.de", "AW: Gutschein Wellness-Wochenende", "Liebe Frau Fischer,\n\ngerne stellen wir Ihnen den Gutschein aus. Der Preis beträgt 389,00 EUR.\n\nHerzliche Grüße\nIhr Team vom Hotel Seeblick", 39, true, false, "", false},
 }
 
+// Gesprächsverläufe der Demo: feste Message-IDs und References, damit
+// zusammengehörige Mails in verschiedenen Ordnern verbunden werden.
+var threads = map[string]struct{ id, refs, extra string }{
+	"Tagung 3 Tage März – Angebot gewünscht":         {id: "tagung1@demo"},
+	"AW: Tagung 3 Tage März – Angebot gewünscht":     {id: "tagung2@demo", refs: "<tagung1@demo>"},
+	"AW: AW: Tagung 3 Tage März – Angebot gewünscht": {id: "tagung3@demo", refs: "<tagung1@demo> <tagung2@demo>", extra: "X-Priority: 1 (Highest)\r\nImportance: high\r\n"},
+	"Gutschein Wellness-Wochenende":                  {id: "gutschein1@demo"},
+	"AW: Gutschein Wellness-Wochenende":              {id: "gutschein2@demo", refs: "<gutschein1@demo>"},
+}
+
 func build(s sample, date time.Time) string {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "From: %s <%s>\r\nTo: Hotel Seeblick <info@seeblick-demo.de>\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%d@demo>\r\nMIME-Version: 1.0\r\n",
-		mimeWord(s.fromName), s.from, mimeWord(s.subject), date.Format(time.RFC1123Z), rand.Int63())
+	id := fmt.Sprintf("%d@demo", rand.Int63())
+	th, ok := threads[s.subject]
+	if ok {
+		id = th.id
+	}
+	fmt.Fprintf(&b, "From: %s <%s>\r\nTo: Hotel Seeblick <info@seeblick-demo.de>\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s>\r\nMIME-Version: 1.0\r\n",
+		mimeWord(s.fromName), s.from, mimeWord(s.subject), date.Format(time.RFC1123Z), id)
+	if ok && th.refs != "" {
+		f := strings.Fields(th.refs)
+		fmt.Fprintf(&b, "In-Reply-To: %s\r\nReferences: %s\r\n", f[len(f)-1], th.refs)
+	}
+	if ok {
+		b.WriteString(th.extra)
+	}
 	ct := "text/plain"
 	if s.html {
 		ct = "text/html"
@@ -223,6 +248,11 @@ func main() {
 		st.Assign(ctx, key, maxID, "offen", max)
 		st.AddComment(ctx, key, max, "Der Festsaal ist am 17.05. noch frei. @lena kannst du 6 vegetarische und 2 glutenfreie Menüvorschläge machen?")
 		st.AddComment(ctx, key, lena, "Klar, schicke ich dir bis morgen. @demo bitte die 12 Doppelzimmer als Option blocken.")
+		st.SetPriority(ctx, key, store.PrioHigh, maxID)
+	}
+	// Notiz zur ersten Tagungs-Anfrage (liegt im Archiv) – erscheint auch bei der neuen Rückfrage
+	if lena, err := st.UserByID(ctx, lenaID); err == nil {
+		st.AddComment(ctx, "tagung1@demo", lena, "Angebot mit 189 € p. P. raus. Achtung: am 12.03. ist der Seminarraum ab 17 Uhr für die Weinprobe belegt.")
 	}
 	go syncer.Run(ctx)
 	pool := imapx.NewPool(st, box, true)

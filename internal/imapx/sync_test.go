@@ -247,3 +247,23 @@ func TestSyncChanges(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+func TestHeaderInfo(t *testing.T) {
+	cases := []struct {
+		raw  string
+		refs string
+		imp  int
+	}{
+		{"References: <a@x>\r\n <b@x>\r\nX-Priority: 1 (Highest)\r\n", "<a@x> <b@x>", 1},
+		{"Importance: low\r\n", "", -1},
+		{"Priority: non-urgent\r\n", "", -1},
+		{"Priority: urgent\r\nReferences: <c@x>\r\n", "<c@x>", 1},
+		{"X-Priority: 3\r\nImportance: normal\r\n", "", 0},
+	}
+	for _, c := range cases {
+		refs, imp := headerInfo([]byte(c.raw))
+		if refs != c.refs || imp != c.imp {
+			t.Errorf("%q: %q %d", c.raw, refs, imp)
+		}
+	}
+}

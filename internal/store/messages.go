@@ -27,12 +27,16 @@ type Message struct {
 	HasAttach   bool   `json:"hasAttach"`
 	AttachNames string `json:"attachNames"`
 	Snippet     string `json:"snippet"`
+	ThreadID    string `json:"-"`
+	Importance  int    `json:"importance"` // vom Absender: 1 hoch, -1 niedrig
 
 	// aus der Team-Funktion (nicht im IMAP)
 	Comments   int    `json:"comments"`
 	AssigneeID int64  `json:"assigneeId"`
 	Assignee   string `json:"assignee"`
 	Status     string `json:"status"`
+	Priority   int    `json:"priority"`   // 0 normal, 1 dringend, 2 hoch, 4 niedrig
+	ThreadSize int    `json:"threadSize"` // Mails im Gespräch (alle Ordner)
 }
 
 // IndexDoc ist der zu indexierende Text einer Nachricht.
@@ -40,12 +44,12 @@ type IndexDoc struct {
 	Body string
 }
 
-const msgCols = `m.id,m.folder_id,m.uid,m.message_id,m.in_reply_to,m.refs,m.subject,m.from_name,m.from_addr,m.to_list,m.cc_list,m.date,m.size,m.seen,m.flagged,m.answered,m.has_attach,m.attach_names,m.snippet`
+const msgCols = `m.id,m.folder_id,m.uid,m.message_id,m.in_reply_to,m.refs,m.subject,m.from_name,m.from_addr,m.to_list,m.cc_list,m.date,m.size,m.seen,m.flagged,m.answered,m.has_attach,m.attach_names,m.snippet,m.thread_id,m.importance`
 
 func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	m := &Message{}
 	err := sc.Scan(&m.ID, &m.FolderID, &m.UID, &m.MessageID, &m.InReplyTo, &m.References, &m.Subject, &m.FromName, &m.FromAddr,
-		&m.To, &m.Cc, &m.Date, &m.Size, &m.Seen, &m.Flagged, &m.Answered, &m.HasAttach, &m.AttachNames, &m.Snippet)
+		&m.To, &m.Cc, &m.Date, &m.Size, &m.Seen, &m.Flagged, &m.Answered, &m.HasAttach, &m.AttachNames, &m.Snippet, &m.ThreadID, &m.Importance)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -63,8 +67,8 @@ func (s *Store) InsertMessages(ctx context.Context, msgs []*Message, docs []Inde
 		return err
 	}
 	defer tx.Rollback()
-	ins, err := tx.PrepareContext(ctx, `INSERT INTO messages(folder_id,uid,message_id,in_reply_to,refs,subject,from_name,from_addr,to_list,cc_list,date,size,seen,flagged,answered,has_attach,attach_names,snippet)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(folder_id,uid) DO NOTHING`)
+	ins, err := tx.PrepareContext(ctx, `INSERT INTO messages(folder_id,uid,message_id,in_reply_to,refs,subject,from_name,from_addr,to_list,cc_list,date,size,seen,flagged,answered,has_attach,attach_names,snippet,thread_id,importance)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(folder_id,uid) DO NOTHING`)
 	if err != nil {
 		return err
 	}
@@ -75,8 +79,9 @@ func (s *Store) InsertMessages(ctx context.Context, msgs []*Message, docs []Inde
 	}
 	defer fts.Close()
 	for i, m := range msgs {
+		m.ThreadID = threadRoot(ctx, tx, m)
 		res, err := ins.ExecContext(ctx, m.FolderID, m.UID, m.MessageID, m.InReplyTo, m.References, m.Subject, m.FromName, m.FromAddr,
-			m.To, m.Cc, m.Date, m.Size, m.Seen, m.Flagged, m.Answered, m.HasAttach, m.AttachNames, m.Snippet)
+			m.To, m.Cc, m.Date, m.Size, m.Seen, m.Flagged, m.Answered, m.HasAttach, m.AttachNames, m.Snippet, m.ThreadID, m.Importance)
 		if err != nil {
 			return err
 		}

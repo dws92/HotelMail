@@ -22,6 +22,7 @@ import (
 //	ist:ungelesen    is:unread  / ist:markiert is:flagged
 //	nach:2024-01-31  after:     Datum ab (einschließlich)
 //	vor:2024-12-31   before:    Datum bis (ausschließlich)
+//	prio:dringend    prio:hoch (= hoch oder dringend), prio:niedrig
 type Query struct {
 	FTS        string // fertiger FTS5-MATCH-Ausdruck ("" = kein Volltext)
 	After      int64
@@ -29,6 +30,8 @@ type Query struct {
 	HasAttach  bool
 	Unread     bool
 	Flagged    bool
+	PrioMax    int // 1 = nur dringend, 2 = hoch oder dringend
+	PrioLow    bool
 	FolderID   int64 // 0 = alle Ordner
 	AccountIDs []int64
 }
@@ -122,6 +125,18 @@ func ParseQuery(in string) Query {
 					q.Flagged = true
 					continue
 				}
+			case "prio", "priorität", "priority":
+				switch strings.ToLower(val) {
+				case "dringend", "urgent", "1":
+					q.PrioMax = 1
+					continue
+				case "hoch", "high", "2":
+					q.PrioMax = 2
+					continue
+				case "niedrig", "low", "4":
+					q.PrioLow = true
+					continue
+				}
 			case "nach", "after", "ab", "seit":
 				if t, ok := parseDate(val); ok {
 					q.After = t
@@ -206,6 +221,13 @@ func (s *Store) Search(ctx context.Context, q Query, beforeDate, beforeID int64,
 	if q.Flagged {
 		sb.WriteString(` AND m.flagged=1`)
 	}
+	if q.PrioMax > 0 {
+		sb.WriteString(` AND m.message_id IN (SELECT message_key FROM priorities WHERE level <= ?)`)
+		args = append(args, q.PrioMax)
+	}
+	if q.PrioLow {
+		sb.WriteString(` AND m.message_id IN (SELECT message_key FROM priorities WHERE level = 4)`)
+	}
 	if beforeID > 0 {
 		sb.WriteString(` AND (m.date < ? OR (m.date = ? AND m.id < ?))`)
 		args = append(args, beforeDate, beforeDate, beforeID)
@@ -217,5 +239,5 @@ func (s *Store) Search(ctx context.Context, q Query, beforeDate, beforeID int64,
 
 // IsEmpty: Anfrage ohne jeden Filter.
 func (q Query) IsEmpty() bool {
-	return q.FTS == "" && q.After == 0 && q.Before == 0 && !q.HasAttach && !q.Unread && !q.Flagged
+	return q.FTS == "" && q.After == 0 && q.Before == 0 && !q.HasAttach && !q.Unread && !q.Flagged && q.PrioMax == 0 && !q.PrioLow
 }

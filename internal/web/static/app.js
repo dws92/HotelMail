@@ -270,7 +270,21 @@ function renderFolders() {
     class: "folder forme" + (state.view === "forme" && !state.query ? " active" : ""), role: "button", tabindex: "0",
     title: "Mir zugewiesene Mails und Erwähnungen", onclick: openForMe, onkeydown: (e) => e.key === "Enter" && openForMe(),
   }, h("span", { class: "name" }, "Für mich"), c > 0 ? h("span", { class: "count hot" }, c) : null);
-  nav.replaceChildren(forMe, h("div", { class: "folder-sep" }), ...items);
+  const imp = state.counts.important || 0;
+  const important = h("div", {
+    class: "folder forme" + (state.view === "important" && !state.query ? " active" : ""), role: "button", tabindex: "0",
+    title: "Mails mit Priorität dringend oder hoch, die noch nicht erledigt sind", onclick: openImportant,
+    onkeydown: (e) => e.key === "Enter" && openImportant(),
+  }, h("span", { class: "name" }, "Wichtig"), imp > 0 ? h("span", { class: "count" }, imp) : null);
+  nav.replaceChildren(forMe, important, h("div", { class: "folder-sep" }), ...items);
+}
+
+async function openImportant() {
+  state.view = "important";
+  state.query = "";
+  $("#search").value = "";
+  renderFolders();
+  await loadList();
 }
 
 async function openForMe() {
@@ -325,6 +339,8 @@ async function loadList(append) {
     } else if (state.view === "forme") {
       data = await api("GET", "/api/forme");
       state.notes = data.notes || {};
+    } else if (state.view === "important") {
+      data = await api("GET", "/api/important");
     } else {
       data = await api("GET", `/api/folders/${state.folderId}/messages?before=${encodeURIComponent(before)}`);
     }
@@ -337,6 +353,8 @@ async function loadList(append) {
   renderList();
   if (state.view === "forme" && !state.query) {
     status(`${state.counts.open} offen zugewiesen, ${state.counts.unread} ungelesene Hinweise`);
+  } else if (state.view === "important" && !state.query) {
+    status(`${state.messages.length} wichtige Mails, die noch nicht erledigt sind`);
   } else if (state.query) {
     status(`${state.messages.length}${state.more ? "+" : ""} Treffer` + (data.ms !== undefined ? ` in ${data.ms} ms` : ""));
   } else {
@@ -363,8 +381,9 @@ function renderList() {
   const head = $("#list-head");
   if (state.query) head.textContent = `Suche: ${state.query}`;
   else if (state.view === "forme") head.textContent = "Für mich – zugewiesen & erwähnt";
+  else if (state.view === "important") head.textContent = "Wichtig – dringend und hoch, nicht erledigt";
   else head.textContent = folderName(state.folderId);
-  const forMe = state.view === "forme" && !state.query;
+  const forMe = (state.view === "forme" || state.view === "important") && !state.query;
   const items = state.messages.map((m) => {
     const sent = state.folders.find((f) => f.id === m.folderId && f.specialUse === "\\Sent");
     const who = sent ? "An: " + (m.to || "") : (m.fromName || m.fromAddr);
@@ -378,16 +397,18 @@ function renderList() {
         m.flagged ? h("span", { class: "flag", title: "Markiert" }, icon("flag")) : null,
         m.answered ? h("span", { title: "Beantwortet" }, icon("reply")) : null,
         m.hasAttach ? h("span", { title: "Anhang" }, icon("clip")) : null),
+      prioTag(m.priority),
       state.query || forMe ? h("span", { class: "folderchip" }, folderPath(m.folderId)) : null,
       m.subject || "(kein Betreff)"),
     forMe && state.notes[m.id]?.text
       ? h("div", { class: "snippet note" + (state.notes[m.id].read ? "" : " fresh") },
         `${noteLabel(state.notes[m.id].kind)}${state.notes[m.id].from ? state.notes[m.id].from + ": " : ""}${state.notes[m.id].text}`)
       : h("div", { class: "snippet" }, m.snippet),
-    m.comments || m.assignee ? h("div", { class: "teamline" },
+    m.comments || m.assignee || m.threadSize > 1 ? h("div", { class: "teamline" },
       m.assignee ? h("span", { class: "chip" + (m.status === "erledigt" ? " done" : "") },
         m.status === "erledigt" ? "Erledigt: " : "Zuständig: ", h("b", {}, m.assignee)) : null,
-      m.comments ? h("span", { class: "chip" }, m.comments === 1 ? "1 interne Notiz" : `${m.comments} interne Notizen`) : null) : null);
+      m.comments ? h("span", { class: "chip" }, m.comments === 1 ? "1 interne Notiz" : `${m.comments} interne Notizen`) : null,
+      m.threadSize > 1 ? h("span", { class: "chip" }, `${m.threadSize} Mails im Verlauf`) : null) : null);
   });
   if (!items.length) items.push(h("li", { class: "msg" }, h("div", { class: "snippet" },
     state.query ? "Keine Treffer" : forMe ? "Nichts zu tun – keine Zuweisungen oder Erwähnungen." : "Keine Nachrichten")));
@@ -396,6 +417,24 @@ function renderList() {
 }
 
 $("#more-btn").addEventListener("click", () => loadList(true));
+
+// --- Priorität ---------------------------------------------------------------------
+const prioNames = { 1: "Dringend", 2: "Hoch", 4: "Niedrig" };
+function prioTag(level) {
+  return prioNames[level] ? h("span", { class: "prio prio-" + level }, prioNames[level]) : null;
+}
+
+async function setPriority(m, level) {
+  try {
+    await api("POST", `/api/messages/${m.id}/priority`, { level });
+    m.priority = level;
+    for (const x of state.messages) if (x.id === m.id || (m.messageId && x.messageId === m.messageId)) x.priority = level;
+    if (state.view === "important" && !state.query) await loadList();
+    else renderList();
+    refreshMyCounts().then(renderFolders);
+    status(level ? `Priorität: ${prioNames[level]}` : "Priorität: normal");
+  } catch (err) { status(err.message, true); }
+}
 
 // --- Suche --------------------------------------------------------------------------
 let searchTimer;
@@ -466,10 +505,15 @@ function renderReader(data, images) {
     h("button", { onclick: () => toggleFlag(m, "seen") }, m.seen ? "Als ungelesen" : "Als gelesen"),
     h("button", { onclick: () => toggleFlag(m, "flagged") }, m.flagged ? "Markierung entfernen" : "Markieren"),
     moveSel,
+    prioSelect(m),
     h("button", { class: "danger", onclick: () => deleteMessage(m.id) }, "Löschen"));
 
-  const parts = [h("div", { class: "rd-head" }, h("h2", {}, m.subject || "(kein Betreff)"), meta, actions),
+  const parts = [h("div", { class: "rd-head" }, h("h2", {}, prioTag(m.priority), m.subject || "(kein Betreff)"), meta, actions),
     h("div", { id: "collision", class: "rd-collision", hidden: true })];
+  if (m.importance > 0 && !m.priority) {
+    parts.push(h("div", { class: "rd-notice" }, "Der Absender hat diese Mail als wichtig gekennzeichnet.",
+      h("button", { onclick: () => setPriority(m, 2).then(() => renderReader(data, images)) }, "Priorität „Hoch“ setzen")));
+  }
   if (data.attachments.length) {
     parts.push(h("div", { class: "rd-attach" }, data.attachments.map((a) =>
       h("a", { href: `/api/messages/${m.id}/attachments/${a.index}`, download: a.filename },
@@ -499,10 +543,65 @@ function renderReader(data, images) {
   // beim Neuzeichnen (z. B. „Bilder laden“) bleibt das Notiz-Feld so offen/zu wie es war
   const old = $("#team-panel");
   const wasOpen = old && teamShownFor === m.id ? !old.classList.contains("collapsed") : null;
-  parts.push(iframe, teamPanel(m));
+  parts.push(iframe, threadPanel(m), teamPanel(m));
   $("#reader").replaceChildren(...parts);
   if (state.team && state.team.msgId === m.id) renderTeam(state.team);
   if (wasOpen !== null) toggleTeam(wasOpen);
+  loadThread(m);
+}
+
+function prioSelect(m) {
+  const sel = h("select", { title: "Priorität", class: "prio-select", onchange: async (e) => {
+    await setPriority(m, +e.target.value);
+    if (state.current?.message.id === m.id) renderReader(state.current, false);
+  } },
+  h("option", { value: "0" }, "Priorität: normal"),
+  h("option", { value: "1" }, "Priorität: dringend"),
+  h("option", { value: "2" }, "Priorität: hoch"),
+  h("option", { value: "4" }, "Priorität: niedrig"));
+  sel.value = String(m.priority || 0);
+  return sel;
+}
+
+// --- Gesprächsverlauf: alle Mails des Gesprächs, egal in welchem Ordner ----------------
+function threadPanel(m) {
+  return h("section", { class: "thread", id: "thread-panel", hidden: true },
+    h("div", {
+      class: "team-head", role: "button", tabindex: "0", title: "Ein-/ausklappen",
+      onclick: () => $("#thread-panel").classList.toggle("collapsed"),
+      onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), $("#thread-panel").classList.toggle("collapsed")),
+    }, icon("chev", "chev"), h("span", { class: "team-title" }, "Gesprächsverlauf"), h("span", { id: "thread-sum", class: "team-sum" })),
+    h("ol", { id: "thread-list", class: "thread-list" }));
+}
+
+let threadOpen = true; // zuletzt gewählter Zustand gilt auch für die nächste Mail
+async function loadThread(m) {
+  let data;
+  try { data = await api("GET", `/api/messages/${m.id}/thread`); } catch (_) { return; }
+  const panel = $("#thread-panel");
+  if (!panel || state.current?.message.id !== m.id) return;
+  const list = data.messages || [];
+  if (list.length < 2) return; // keine Vorgeschichte
+  const folders = new Set(list.filter((x) => x.id !== m.id).map((x) => folderPath(x.folderId) || "anderes Postfach"));
+  $("#thread-sum").textContent = `· ${list.length} Mails · ${[...folders].join(", ")}`;
+  $("#thread-list").replaceChildren(...list.map((x) => {
+    const sent = state.folders.find((f) => f.id === x.folderId && f.specialUse === "\\Sent");
+    const cur = x.id === m.id;
+    return h("li", {
+      class: "thread-item" + (cur ? " current" : ""), tabindex: cur ? null : "0", role: cur ? null : "button",
+      onclick: () => !cur && openMessage(x.id), onkeydown: (e) => !cur && e.key === "Enter" && openMessage(x.id),
+    },
+    h("div", { class: "row1" },
+      h("span", { class: "from" }, sent ? "Wir an " + (x.to || "") : (x.fromName || x.fromAddr)),
+      h("span", { class: "folderchip" }, folderPath(x.folderId) || "anderes Postfach"),
+      x.comments ? h("span", { class: "chip" }, x.comments === 1 ? "1 Notiz" : `${x.comments} Notizen`) : null,
+      prioTag(x.priority),
+      h("span", { class: "date" }, fmtDate(x.date, false) + (cur ? " · diese Mail" : ""))),
+    h("div", { class: "snippet" }, x.snippet || x.subject));
+  }));
+  panel.classList.toggle("collapsed", !threadOpen);
+  panel.hidden = false;
+  panel.querySelector(".team-head").addEventListener("click", () => { threadOpen = !panel.classList.contains("collapsed"); });
 }
 
 async function trustSender(data, pattern) {
@@ -795,16 +894,18 @@ let teamShownFor = 0, teamShownCount = 0;
 function renderTeam(t) {
   const list = $("#team-comments");
   if (!list) return;
+  const older = t.threadComments || [];
+  const total = t.comments.length + older.length;
   if (teamShownFor !== t.msgId) {
     teamShownFor = t.msgId;
-    teamShownCount = t.comments.length;
-    toggleTeam(t.comments.length > 0);
-  } else if (t.comments.length > teamShownCount) {
+    toggleTeam(total > 0);
+  } else if (total > teamShownCount) {
     toggleTeam(true); // neue Notiz eines Kollegen
   }
-  teamShownCount = t.comments.length;
+  teamShownCount = total;
   const sum = [];
   if (t.comments.length) sum.push(t.comments.length === 1 ? "1 Notiz" : `${t.comments.length} Notizen`);
+  if (older.length) sum.push(`${older.length} aus dem Verlauf`);
   if (t.assignment?.name) sum.push((t.assignment.status === "erledigt" ? "erledigt von " : "zuständig: ") + t.assignment.name);
   $("#team-sum").textContent = sum.length ? "· " + sum.join(" · ") : "· keine";
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
@@ -813,6 +914,15 @@ function renderTeam(t) {
       c.userId === state.me.id || state.me.role === "admin"
         ? h("button", { class: "linkish", title: "Löschen", onclick: () => deleteComment(c.id) }, "×") : null),
     h("div", { class: "bubble-body" }, renderMentions(c.body))));
+  // Notizen zu früheren/späteren Mails desselben Gesprächs (auch aus anderen Ordnern) oben, als Kontext
+  if (older.length) {
+    items.unshift(...older.map((c) => h("li", { class: "bubble older" + (c.userId === state.me.id ? " mine" : "") },
+      h("div", { class: "bubble-head" }, h("b", {}, c.author), " · ", fmtStamp(c.createdAt), " · zu ",
+        h("button", { class: "linkish ref", title: "Diese Mail öffnen", onclick: () => openMessage(c.messageId) },
+          `„${c.subject || "(kein Betreff)"}“ vom ${fmtDate(c.mailDate, false)}`)),
+      h("div", { class: "bubble-body" }, renderMentions(c.body)))),
+    h("li", { class: "older-sep" }, t.comments.length ? "Zu dieser Mail" : "Zu dieser Mail noch keine Notiz"));
+  }
   if (!items.length) items.push(h("li", { class: "hint" }, "Noch keine internen Notizen. Schreib z. B. „@max kannst du das Angebot übernehmen?“"));
   list.replaceChildren(...items);
   if (atBottom || t._fresh) list.scrollTop = list.scrollHeight;

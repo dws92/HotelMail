@@ -211,6 +211,26 @@ CREATE TABLE settings (
 `,
 	// 5: persönliche Darstellung (Farben, Schriftgröße) als JSON
 	`ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT '';`,
+	// 6: Gesprächsverlauf über Ordner hinweg + Priorität
+	`
+ALTER TABLE messages ADD COLUMN thread_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN importance INTEGER NOT NULL DEFAULT 0; -- vom Absender: 1 hoch, -1 niedrig
+-- Gesprächs-ID = erste Message-ID aus References (Beginn des Gesprächs)
+UPDATE messages SET thread_id = CASE
+  WHEN refs <> '' THEN trim(substr(refs, 1, instr(refs || ' ', ' ') - 1), '<>')
+  WHEN in_reply_to <> '' THEN in_reply_to
+  ELSE message_id END;
+CREATE INDEX messages_thread ON messages(thread_id) WHERE thread_id <> '';
+
+-- Priorität aus dem Team (hängt wie Notizen an der Message-ID)
+CREATE TABLE priorities (
+  message_key TEXT PRIMARY KEY,
+  level       INTEGER NOT NULL CHECK (level IN (1,2,4)), -- 1 dringend, 2 hoch, 4 niedrig (normal = kein Eintrag)
+  set_by      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_at  INTEGER NOT NULL
+);
+CREATE INDEX priorities_level ON priorities(level, updated_at);
+`,
 }
 
 func (s *Store) migrate() error {

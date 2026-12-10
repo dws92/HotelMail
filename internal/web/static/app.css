@@ -69,7 +69,7 @@ svg.i { width: 1em; height: 1em; vertical-align: -0.125em; fill: none; stroke: c
 .topbar .menu-pop button { border: 0; border-radius: 0; text-align: left; padding: 6px 14px; color: var(--text); }
 .topbar .menu-pop button:hover { background: var(--hover); }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 0; }
-.panes { display: grid; grid-template-columns: 220px minmax(320px, 420px) 1fr; min-height: 0; }
+.panes { display: grid; grid-template-columns: 220px minmax(320px, 420px) minmax(0, 1fr); min-height: 0; }
 .status { padding: 3px 12px; font-size: 12px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--line); min-height: 22px; }
 .status.error { color: var(--danger); }
 
@@ -113,7 +113,7 @@ svg.i { width: 1em; height: 1em; vertical-align: -0.125em; fill: none; stroke: c
 .more { margin: 8px; }
 
 /* Lesebereich */
-.reader { display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+.reader { display: flex; flex-direction: column; min-height: 0; background: var(--panel); min-width: 0; }
 .reader .empty { margin: auto; color: var(--muted); }
 .rd-head { padding: 14px 18px 10px; border-bottom: 1px solid var(--line); }
 .rd-head h2 { margin: 0 0 8px; font-size: 1.3em; font-weight: 600; }
@@ -269,3 +269,32 @@ legend { font-weight: 600; padding: 0 6px; }
   .set-nav-title { display: none; }
   .grid4 { grid-template-columns: 1fr 1fr; }
 }
+
+/* Priorität */
+.prio { font-size: .78em; font-weight: 600; border-radius: 3px; padding: 0 5px; margin-right: 6px; vertical-align: .08em; border: 1px solid currentColor; }
+.prio-1 { color: #fff; background: var(--danger); border-color: var(--danger); }
+.prio-2 { color: var(--danger); }
+.prio-4 { color: var(--muted); font-weight: 400; }
+.rd-head h2 .prio { font-size: .6em; vertical-align: .25em; }
+.prio-select { max-width: 170px; }
+
+/* Gesprächsverlauf (alle Ordner) */
+.thread { border-top: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; max-height: 32%; min-height: 0; }
+.thread.collapsed .thread-list { display: none; }
+.thread.collapsed .chev { transform: rotate(-90deg); }
+.thread .chev { color: var(--muted); transition: transform .15s; }
+.thread-list { list-style: none; margin: 0; padding: 0; overflow: auto; border-top: 1px solid var(--line); }
+.thread-item { padding: 6px 14px 7px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; cursor: pointer; }
+.thread-item:hover { background: var(--hover); }
+.thread-item.current { background: var(--accent-soft); border-left-color: var(--accent); cursor: default; }
+.thread-item .row1 { display: flex; gap: 8px; align-items: baseline; }
+.thread-item .from { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.thread-item .date { color: var(--muted); font-size: .85em; white-space: nowrap; }
+.thread-item .folderchip { font-size: .78em; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; color: var(--muted); }
+.thread-item .chip { font-size: .82em; }
+.thread-item .snippet { color: var(--muted); font-size: .9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Notizen aus dem Verlauf */
+.bubble.older { opacity: .85; border-style: dashed; }
+.older-sep { font-size: .8em; color: var(--muted); text-align: center; border-top: 1px solid var(--line); padding-top: 4px; }
+.linkish.ref { margin-left: 2px; padding: 0; color: var(--accent-ink); font-size: 1em; text-decoration: underline; }

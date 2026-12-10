@@ -1,9 +1,12 @@
 package imapx
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
+	"net/textproto"
 	"sort"
 	"strings"
 	"sync"
@@ -338,7 +341,24 @@ type textPart struct {
 
 func (t textPart) key() string { return fmt.Sprint(t.path) }
 
-var refsSection = &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"References"}, Peek: true}
+var refsSection = &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"References", "X-Priority", "Importance", "Priority"}, Peek: true}
+
+// headerInfo liest References und die vom Absender gesetzte Wichtigkeit.
+func headerInfo(raw []byte) (refs string, importance int) {
+	tp := textproto.NewReader(bufio.NewReader(bytes.NewReader(append(raw, '\r', '\n'))))
+	h, _ := tp.ReadMIMEHeader() // Teilergebnis genügt auch bei Fehlern
+	refs = strings.Join(strings.Fields(h.Get("References")), " ")
+	xp := strings.TrimSpace(h.Get("X-Priority"))
+	imp := strings.ToLower(h.Get("Importance") + " " + h.Get("Priority"))
+	switch {
+	// "non-urgent" zuerst prüfen – es enthält "urgent"
+	case strings.HasPrefix(xp, "4"), strings.HasPrefix(xp, "5"), strings.Contains(imp, "low"), strings.Contains(imp, "non-urgent"):
+		importance = -1
+	case strings.HasPrefix(xp, "1"), strings.HasPrefix(xp, "2"), strings.Contains(imp, "high"), strings.Contains(imp, "urgent"):
+		importance = 1
+	}
+	return
+}
 
 func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.Folder, uids []imap.UID) error {
 	set := imap.UIDSetNum(uids...)
@@ -376,12 +396,8 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		if sm.Date == 0 || sm.Date > time.Now().Add(48*time.Hour).Unix() {
 			sm.Date = m.InternalDate.Unix() // fehlendes oder unplausibles Datum
 		}
-		if refs := m.FindBodySection(refsSection); refs != nil {
-			r := string(refs)
-			if i := strings.IndexByte(r, ':'); i >= 0 {
-				r = r[i+1:]
-			}
-			sm.References = strings.Join(strings.Fields(r), " ")
+		if raw := m.FindBodySection(refsSection); raw != nil {
+			sm.References, sm.Importance = headerInfo(raw)
 		}
 		var tp *textPart
 		var names []string

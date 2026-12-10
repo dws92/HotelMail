@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/mail"
 	"sort"
@@ -137,7 +138,68 @@ func (s *Server) teamState(r *http.Request, m *store.Message) (map[string]any, e
 		return nil, err
 	}
 	s.st.MarkNotificationsRead(r.Context(), u.ID, key)
-	return map[string]any{"comments": cs, "assignment": a, "replying": s.presence.others(key, u.ID)}, nil
+	// Notizen der übrigen Mails desselben Gesprächs (auch aus anderen Ordnern)
+	thread, err := s.st.Thread(r.Context(), m)
+	if err != nil {
+		return nil, err
+	}
+	tc, err := s.st.ThreadComments(r.Context(), thread, m)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"comments": cs, "assignment": a, "replying": s.presence.others(key, u.ID),
+		"priority": s.st.Priority(r.Context(), key), "threadComments": tc}, nil
+}
+
+// handleThread: alle Mails des Gesprächs, über alle Ordner hinweg.
+func (s *Server) handleThread(w http.ResponseWriter, r *http.Request) {
+	m, ok := s.messageFor(w, r)
+	if !ok {
+		return
+	}
+	thread, err := s.st.Thread(r.Context(), m)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, map[string]any{"messages": thread})
+}
+
+func (s *Server) handlePriority(w http.ResponseWriter, r *http.Request) {
+	m, ok := s.messageFor(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Level int `json:"level"`
+	}
+	if err := readJSON(w, r, &in, 256); err != nil {
+		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
+		return
+	}
+	switch in.Level {
+	case 0, store.PrioUrgent, store.PrioHigh, store.PrioLow:
+	default:
+		httpError(w, http.StatusBadRequest, "ungültige Priorität")
+		return
+	}
+	u := userFrom(r)
+	if err := s.st.SetPriority(r.Context(), m.Key(), in.Level, u.ID); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.st.Audit(r.Context(), u.ID, "priority", fmt.Sprintf("%d %s", in.Level, m.Subject), s.clientIP(r))
+	writeJSON(w, map[string]any{"priority": in.Level})
+}
+
+// handleImportant: Ansicht „Wichtig“ – dringend und hoch, noch nicht erledigt.
+func (s *Server) handleImportant(w http.ResponseWriter, r *http.Request) {
+	msgs, err := s.st.Important(r.Context(), 0)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, map[string]any{"messages": msgs, "more": false})
 }
 
 func (s *Server) handleTeam(w http.ResponseWriter, r *http.Request) {
@@ -270,7 +332,7 @@ func (s *Server) handleCounts(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"unread": unread, "open": open})
+	writeJSON(w, map[string]any{"unread": unread, "open": open, "important": s.st.CountImportant(r.Context())})
 }
 
 // --- Vorlagen ----------------------------------------------------------------------------

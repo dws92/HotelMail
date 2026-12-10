@@ -69,6 +69,58 @@ func (s *Store) enrich(ctx context.Context, msgs []*Message) error {
 			m.AssigneeID, m.Assignee, m.Status = uid, name, status
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	rows, err = s.DB.QueryContext(ctx, `SELECT message_key, level FROM priorities WHERE message_key IN (`+in+`)`, args...)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var k string
+		var l int
+		if err := rows.Scan(&k, &l); err != nil {
+			rows.Close()
+			return err
+		}
+		for _, m := range byKey[k] {
+			m.Priority = l
+		}
+	}
+	rows.Close()
+	// Größe des Gesprächs (verschiedene Mails, über alle Ordner)
+	threads := map[string][]*Message{}
+	targs := []any{}
+	for _, m := range msgs {
+		if m.ThreadID == "" {
+			continue
+		}
+		if _, ok := threads[m.ThreadID]; !ok {
+			targs = append(targs, m.ThreadID)
+		}
+		threads[m.ThreadID] = append(threads[m.ThreadID], m)
+	}
+	if len(targs) == 0 {
+		return nil
+	}
+	tin := strings.TrimSuffix(strings.Repeat("?,", len(targs)), ",")
+	rows, err = s.DB.QueryContext(ctx, `SELECT thread_id, count(DISTINCT CASE WHEN message_id<>'' THEN message_id ELSE id END)
+		FROM messages WHERE thread_id IN (`+tin+`) GROUP BY thread_id`, targs...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t string
+		var n int
+		if err := rows.Scan(&t, &n); err != nil {
+			return err
+		}
+		for _, m := range threads[t] {
+			m.ThreadSize = n
+		}
+	}
 	return rows.Err()
 }
 
