@@ -40,6 +40,8 @@ type config struct {
 	allowInsecure bool
 	syncInterval  time.Duration
 	sessionIdle   time.Duration
+	listenLocked  bool // HM_LISTEN gesetzt -> Port in der Oberfläche nicht änderbar
+	syncLocked    bool
 }
 
 func env(key, def string) string {
@@ -64,6 +66,8 @@ func loadConfig() config {
 		allowInsecure: env("HM_ALLOW_INSECURE_IMAP", "") == "1",
 		syncInterval:  dur("HM_SYNC_INTERVAL", 2*time.Minute),
 		sessionIdle:   dur("HM_SESSION_IDLE", 10*time.Hour),
+		listenLocked:  os.Getenv("HM_LISTEN") != "",
+		syncLocked:    os.Getenv("HM_SYNC_INTERVAL") != "",
 	}
 }
 
@@ -73,7 +77,8 @@ func (c config) keyPath() string { return filepath.Join(c.dataDir, "master.key")
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel()}))
 	if len(os.Args) < 2 {
-		usage()
+		// ohne Befehl (z. B. Doppelklick): Server starten
+		os.Args = append(os.Args, "serve")
 	}
 	cfg := loadConfig()
 	var err error
@@ -158,6 +163,18 @@ func cmdInit(cfg config) error {
 }
 
 func cmdServe(cfg config, log *slog.Logger) error {
+	// Erster Start ohne "init" (z. B. Doppelklick unter Windows): Datenverzeichnis
+	// und Schlüssel automatisch anlegen. Ein vorhandener Schlüssel wird nie ersetzt.
+	if os.Getenv("HM_MASTER_KEY") == "" {
+		if _, err := os.Stat(cfg.keyPath()); errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(cfg.dbPath()); errors.Is(err, os.ErrNotExist) {
+				log.Info("Erster Start – lege Datenverzeichnis an", "pfad", cfg.dataDir)
+				if err := cmdInit(cfg); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	st, box, err := openAll(cfg)
 	if err != nil {
 		return err
@@ -166,8 +183,14 @@ func cmdServe(cfg config, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Einstellungen aus der Oberfläche – Umgebungsvariablen haben Vorrang.
 	syncer := imapx.NewSyncer(st, box, log)
 	syncer.Interval = cfg.syncInterval
+	if !cfg.syncLocked {
+		if d, err := time.ParseDuration(st.Setting(ctx, web.SettingSyncInterval)); err == nil && d >= time.Minute {
+			syncer.Interval = d
+		}
+	}
 	syncer.AllowInsecure = cfg.allowInsecure
 	go syncer.Run(ctx)
 	pool := imapx.NewPool(st, box, cfg.allowInsecure)
@@ -175,17 +198,30 @@ func cmdServe(cfg config, log *slog.Logger) error {
 
 	srv := web.New(web.Config{
 		SecureCookies: cfg.secureCookies, TrustProxy: cfg.trustProxy,
-		SessionIdle: cfg.sessionIdle, AllowInsecure: cfg.allowInsecure,
+		SessionIdle: cfg.sessionIdle, AllowInsecure: cfg.allowInsecure, SyncLocked: cfg.syncLocked,
 	}, st, box, pool, syncer, log)
-	hs := &http.Server{
-		Addr:              cfg.listen,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      120 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    64 << 10,
+	lst := web.NewListener(srv.Handler(), log)
+	lst.Locked = cfg.listenLocked
+	srv.AttachListener(lst)
+
+	addr := cfg.listen
+	if !cfg.listenLocked {
+		if a, err := web.NormalizeAddr(st.Setting(ctx, web.SettingListen)); err == nil {
+			addr = a
+		}
 	}
+	if err := lst.Start(addr); err != nil {
+		if !cfg.listenLocked && addr != cfg.listen {
+			// gespeicherter Port belegt -> Standard nehmen, damit man wieder hineinkommt
+			log.Warn("gespeicherte Adresse nicht verfügbar, nutze Standard", "adresse", addr, "err", err)
+			addr = cfg.listen
+			err = lst.Start(addr)
+		}
+		if err != nil {
+			return fmt.Errorf("Port nicht verfügbar (%s): %w – anderen Port mit HM_LISTEN=127.0.0.1:8090 wählen", addr, err)
+		}
+	}
+
 	go func() {
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()
@@ -198,17 +234,20 @@ func cmdServe(cfg config, log *slog.Logger) error {
 			}
 		}
 	}()
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = hs.Shutdown(sctx)
-	}()
 	if !cfg.secureCookies {
 		log.Warn("HM_INSECURE_COOKIES=1: Cookies ohne Secure-Flag – nur für lokale Tests verwenden!")
 	}
-	log.Info("HotelMail läuft", "adresse", "http://"+cfg.listen)
-	if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	url := "http://" + strings.Replace(lst.Addr(), "0.0.0.0", "127.0.0.1", 1)
+	log.Info("HotelMail läuft", "adresse", url)
+	if n, err := st.CountUsers(ctx); err == nil && n == 0 {
+		code := srv.EnableSetup()
+		fmt.Fprintf(os.Stderr, "\n  ┌──────────────────────────────────────────────────┐\n"+
+			"  │  ERSTEINRICHTUNG                                 │\n"+
+			"  │  Im Browser öffnen: %-29s│\n"+
+			"  │  Einrichtungscode:  %-29s│\n"+
+			"  └──────────────────────────────────────────────────┘\n\n", url, code)
+	}
+	if err := lst.Wait(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

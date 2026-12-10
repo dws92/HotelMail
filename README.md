@@ -29,6 +29,14 @@ Millisekunden antwortet.
 - Gesendete Mails landen im Ordner „Gesendet“ – Outlook/Handy sehen alles weiterhin
 - **Schnelle Suche** über alle Ordner: Betreff, Absender, Empfänger, Text, Anhangsnamen
 - Mehrere Mitarbeiter-Logins, mehrere Postfächer
+- **Einstellungsseite** (⚙ oben rechts) mit Reitern: Mein Profil + Passwort ändern, Vorlagen,
+  sichere Absender – und für Administratoren: Absender & Signaturen, **Benutzer** (anlegen, Rolle,
+  sperren, Passwort zurücksetzen; der letzte Admin kann nicht ausgesperrt werden), **Postfächer**
+  (IMAP/SMTP einrichten mit Verbindungstest) und **System & Port** (Port und „nur dieser Rechner“ /
+  „im Netzwerk“ ändern – wirkt sofort, ohne Neustart; Abruf-Intervall)
+- **Ersteinrichtung im Browser**: Beim allerersten Start zeigt das Konsolenfenster einen
+  Einrichtungscode; damit legt man im Browser den ersten Administrator an. Ohne Code kann niemand
+  aus dem Netzwerk einer frischen Installation zuvorkommen.
 - Tastenkürzel: `j`/`k` bzw. Pfeile = nächste/vorige, `r` = antworten, `/` = suchen, `Entf` = löschen
 
 ## Warum es schnell und schlank ist
@@ -94,7 +102,11 @@ sudo useradd --system --home /var/lib/hotelmail --shell /usr/sbin/nologin hotelm
 sudo install -d -o hotelmail -g hotelmail -m 0700 /var/lib/hotelmail
 ```
 
-Einrichten (als Benutzer `hotelmail`, Datenverzeichnis per `HM_DATA_DIR`):
+Einrichten – **entweder im Browser**: `hotelmail` starten (ohne Befehl = `serve`, legt
+Schlüssel und Datenbank beim ersten Start selbst an), den angezeigten Einrichtungscode im Browser
+eingeben, Administrator anlegen, dann unter ⚙ Einstellungen → Postfächer das Postfach eintragen.
+
+**Oder auf der Kommandozeile** (als Benutzer `hotelmail`, Datenverzeichnis per `HM_DATA_DIR`):
 
 ```bash
 export HM_DATA_DIR=/var/lib/hotelmail
@@ -118,7 +130,7 @@ HTTPS – Beispiel in `deploy/nginx.conf`. **Bei Plesk**: Subdomain anlegen
 (z. B. `mail-intern.hotel.de`), Let's-Encrypt-Zertifikat aktivieren und unter
 „Apache & nginx“ den `location /`-Block aus `deploy/nginx.conf` eintragen.
 
-Danach unter „Absender & Signaturen“ (Benutzermenü oben rechts) die Absender anlegen.
+Danach unter ⚙ Einstellungen → „Absender & Signaturen“ die Absender anlegen.
 
 **Sicherung**: `master.key` und `hotelmail.db` sichern. Geht nur die Datenbank
 verloren, ist nichts Wichtiges weg – der Index wird einfach neu aufgebaut.
@@ -135,11 +147,20 @@ docker run -d --name hotelmail -p 127.0.0.1:8080:8080 -v hotelmail-data:/data -e
 
 ### Einstellungen (Umgebungsvariablen)
 
+Port und Abruf-Intervall lassen sich auch in der Oberfläche ändern (⚙ → System & Port); sie werden
+in der Datenbank gespeichert. Ist die Umgebungsvariable gesetzt, hat sie Vorrang und das Feld ist
+in der Oberfläche gesperrt (sinnvoll bei systemd/Docker). Ist der gespeicherte Port beim Start
+belegt, weicht HotelMail auf `127.0.0.1:8080` aus, damit man wieder hineinkommt.
+
+**Zugriff von anderen Rechnern**: „im Netzwerk erreichbar“ (`0.0.0.0`) öffnet den Port für alle
+Rechner im LAN. Die Anmeldung funktioniert von dort nur über **HTTPS** (Reverse-Proxy, s. o.) –
+das Sitzungs-Cookie wird aus Sicherheitsgründen nie über unverschlüsseltes `http://` verschickt.
+
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `HM_DATA_DIR` | `./data` | Datenverzeichnis (DB + Schlüssel) |
-| `HM_LISTEN` | `127.0.0.1:8080` | Adresse des Webservers |
-| `HM_SYNC_INTERVAL` | `2m` | Abruf-Intervall |
+| `HM_LISTEN` | `127.0.0.1:8080` | Adresse des Webservers (sperrt die Einstellung in der Oberfläche) |
+| `HM_SYNC_INTERVAL` | `2m` | Abruf-Intervall (sperrt die Einstellung in der Oberfläche) |
 | `HM_SESSION_IDLE` | `10h` | Abmeldung nach Inaktivität |
 | `HM_TRUST_PROXY` | – | `1` = Client-IP vom Reverse-Proxy übernehmen |
 | `HM_MASTER_KEY` | – | Schlüssel statt Datei (z. B. aus einem Secret-Store) |
@@ -191,7 +212,8 @@ entfernen, Flags abgleichen.
 
 ```bash
 make test   # Sync gegen IMAP-Testserver, Suche, Sicherheit (XSS, CSRF, Login-Sperre,
-            # Header-Injection), Senden gegen SMTP-Testserver
+            # Header-Injection), Senden gegen SMTP-Testserver, Benutzer-/Postfachverwaltung,
+            # Ersteinrichtung, Portwechsel im laufenden Betrieb
 make perf   # Leistungstest mit 150.000 Mails
 ```
 
@@ -199,8 +221,7 @@ make perf   # Leistungstest mit 150.000 Mails
 
 - **Phase 1 – Kern** ✅ (dieser Stand)
 - **Phase 1b**: Anhänge beim Verfassen/Weiterleiten, Entwürfe speichern, Ordner anlegen/umbenennen,
-  Mehrfachauswahl, Konversationsansicht, Push (IMAP IDLE), Benutzerverwaltung im Browser,
-  Rechte pro Postfach, Text aus PDF/Word-Anhängen durchsuchbar
+  Mehrfachauswahl, Konversationsansicht, Push (IMAP IDLE), Rechte pro Postfach, Text aus PDF/Word-Anhängen durchsuchbar
 - **Phase 2 – Team** ✅ interne Notizen mit @Erwähnung, Zuweisung + Status, Kollisionswarnung,
   Vorlagen mit Platzhaltern. Offen: Wiedervorlage/Erinnerung, Browser-Benachrichtigungen
 - **Phase 3 – KI**: Antwortentwürfe, Übersetzung in die Sprache des Gastes, Erkennung der

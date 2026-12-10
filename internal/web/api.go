@@ -54,17 +54,25 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.userLim.Reset(userKey)
-	token, err := s.st.CreateSession(r.Context(), u.ID, ip, r.UserAgent())
-	if err != nil {
+	if err := s.startSession(w, r, u.ID); err != nil {
 		s.internalError(w, r, err)
 		return
+	}
+	s.st.Audit(r.Context(), u.ID, "login", "", ip)
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// startSession legt eine neue Sitzung an und setzt das Cookie.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int64) error {
+	token, err := s.st.CreateSession(r.Context(), userID, s.clientIP(r), r.UserAgent())
+	if err != nil {
+		return err
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: s.cookieName(), Value: token, Path: "/",
 		HttpOnly: true, Secure: s.cfg.SecureCookies, SameSite: http.SameSiteStrictMode,
 	})
-	s.st.Audit(r.Context(), u.ID, "login", "", ip)
-	writeJSON(w, map[string]any{"ok": true})
+	return nil
 }
 
 func (s *Server) clearCookie(w http.ResponseWriter) {

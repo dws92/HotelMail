@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"hotelmail/internal/auth"
@@ -29,6 +30,7 @@ type Config struct {
 	SessionIdle   time.Duration // Abmeldung nach Inaktivität
 	SessionMax    time.Duration // maximale Sitzungsdauer
 	AllowInsecure bool          // unverschlüsselte IMAP/SMTP-Verbindungen erlauben
+	SyncLocked    bool          // Abgleich-Intervall über HM_SYNC_INTERVAL fest vorgegeben
 }
 
 type Server struct {
@@ -42,6 +44,10 @@ type Server struct {
 	userLim  *auth.Limiter
 	cache    *msgCache
 	presence presence
+	lst      *Listener
+
+	setupMu   sync.Mutex
+	setupCode string // Ersteinrichtung im Browser, solange gesetzt
 }
 
 func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer *imapx.Syncer, log *slog.Logger) *Server {
@@ -83,6 +89,8 @@ func (s *Server) Handler() http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("GET /api/info", s.handleInfo)
+	mux.HandleFunc("POST /api/setup", s.handleSetup)
 	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h)) }
 	admin := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(s.requireAdmin(h))) }
 
@@ -117,6 +125,17 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/safesenders", s.handleSafeSenders)
 	api("POST /api/safesenders", s.handleAddSafeSender)
 	api("DELETE /api/safesenders/{id}", s.handleDeleteSafeSender)
+	api("POST /api/password", s.handleOwnPassword)
+	admin("GET /api/admin/users", s.handleAdminUsers)
+	admin("POST /api/admin/users", s.handleCreateUser)
+	admin("POST /api/admin/users/{id}", s.handleUpdateUser)
+	admin("POST /api/admin/users/{id}/password", s.handleResetPassword)
+	admin("GET /api/admin/accounts", s.handleAdminAccounts)
+	admin("POST /api/admin/accounts", s.handleSaveAccount)
+	admin("POST /api/admin/accounts/test", s.handleTestAccount)
+	admin("DELETE /api/admin/accounts/{id}", s.handleDeleteAccount)
+	admin("GET /api/admin/system", s.handleSystem)
+	admin("POST /api/admin/system", s.handleSaveSystem)
 	admin("POST /api/identities", s.handleSaveIdentity)
 	admin("DELETE /api/identities/{id}", s.handleDeleteIdentity)
 

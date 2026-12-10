@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"math/rand"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -228,8 +227,15 @@ func main() {
 	go syncer.Run(ctx)
 	pool := imapx.NewPool(st, box, true)
 	srv := web.New(web.Config{SecureCookies: false, AllowInsecure: true}, st, box, pool, syncer, log)
+	lst := web.NewListener(srv.Handler(), log)
+	lst.Locked = os.Getenv("HM_LISTEN") != ""
+	srv.AttachListener(lst)
+	if err := lst.Start(listen); err != nil {
+		log.Error("Port nicht verfügbar – anderen Port mit HM_LISTEN=127.0.0.1:8090 wählen", "err", err)
+		os.Exit(1)
+	}
 	log.Info("Demo läuft – Anmeldung: demo / demo-passwort (Kollegen: max, lena – gleiches Passwort)", "adresse", "http://"+listen)
-	if err := http.ListenAndServe(listen, srv.Handler()); err != nil {
+	if err := lst.Wait(context.Background()); err != nil {
 		log.Error("Server", "err", err)
 	}
 }

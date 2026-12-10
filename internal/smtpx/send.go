@@ -223,8 +223,30 @@ func (d *Draft) Recipients() []string {
 
 // Send verschickt die Nachricht über den SMTP-Server des Kontos.
 func Send(a *store.Account, box *secret.Box, allowInsecure bool, from string, rcpts []string, raw []byte) error {
+	c, err := dial(a, box, allowInsecure)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := c.SendMail(from, rcpts, bytes.NewReader(raw)); err != nil {
+		return err
+	}
+	return c.Quit()
+}
+
+// Test prüft Verbindung und Anmeldung, ohne etwas zu versenden.
+func Test(a *store.Account, box *secret.Box, allowInsecure bool) error {
+	c, err := dial(a, box, allowInsecure)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return c.Quit()
+}
+
+func dial(a *store.Account, box *secret.Box, allowInsecure bool) (*smtp.Client, error) {
 	if a.SMTPHost == "" {
-		return errors.New("für dieses Konto ist kein SMTP-Server eingerichtet")
+		return nil, errors.New("für dieses Konto ist kein SMTP-Server eingerichtet")
 	}
 	addr := net.JoinHostPort(a.SMTPHost, strconv.Itoa(a.SMTPPort))
 	tlsCfg := &tls.Config{ServerName: a.SMTPHost, MinVersion: tls.VersionTLS12}
@@ -237,27 +259,25 @@ func Send(a *store.Account, box *secret.Box, allowInsecure bool, from string, rc
 		c, err = smtp.DialStartTLS(addr, tlsCfg)
 	case "none":
 		if !allowInsecure {
-			return errors.New("unverschlüsselter SMTP-Versand ist deaktiviert")
+			return nil, errors.New("unverschlüsselter SMTP-Versand ist deaktiviert")
 		}
 		c, err = smtp.Dial(addr)
 	default:
-		return fmt.Errorf("unbekannte Verschlüsselung %q", a.SMTPSecurity)
+		return nil, fmt.Errorf("unbekannte Verschlüsselung %q", a.SMTPSecurity)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer c.Close()
 	if a.SMTPUser != "" {
 		pass, err := box.Open(a.SMTPPass)
 		if err != nil {
-			return err
+			c.Close()
+			return nil, err
 		}
 		if err := c.Auth(sasl.NewPlainClient("", a.SMTPUser, pass)); err != nil {
-			return fmt.Errorf("SMTP-Anmeldung fehlgeschlagen: %w", err)
+			c.Close()
+			return nil, fmt.Errorf("SMTP-Anmeldung fehlgeschlagen: %w", err)
 		}
 	}
-	if err := c.SendMail(from, rcpts, bytes.NewReader(raw)); err != nil {
-		return err
-	}
-	return c.Quit()
+	return c, nil
 }

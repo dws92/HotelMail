@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -39,6 +40,17 @@ type Syncer struct {
 	AllowInsecure bool
 	trigger       chan struct{}
 	running       sync.Mutex
+	interval      atomic.Int64 // zur Laufzeit geändert (Einstellungen), 0 = Interval
+}
+
+// SetInterval ändert den Abstand zwischen zwei Abgleichen ab dem nächsten Durchlauf.
+func (s *Syncer) SetInterval(d time.Duration) { s.interval.Store(int64(d)) }
+
+func (s *Syncer) CurrentInterval() time.Duration {
+	if d := time.Duration(s.interval.Load()); d > 0 {
+		return d
+	}
+	return s.Interval
 }
 
 func NewSyncer(st *store.Store, box *secret.Box, log *slog.Logger) *Syncer {
@@ -64,7 +76,7 @@ func (s *Syncer) Run(ctx context.Context) {
 		case <-s.trigger:
 		}
 		s.SyncAll(ctx)
-		t.Reset(s.Interval)
+		t.Reset(s.CurrentInterval())
 	}
 }
 

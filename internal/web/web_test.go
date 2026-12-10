@@ -28,6 +28,9 @@ type testEnv struct {
 	st    *store.Store
 	sink  *testutil.SMTPSink
 	accID int64
+	srv   *Server
+	imap  string // Adresse des Test-IMAP-Servers
+	smtp  string
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -65,7 +68,7 @@ func newEnv(t *testing.T) *testEnv {
 	srv := New(Config{SecureCookies: false, AllowInsecure: true}, st, box, pool, syncer, log)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return &testEnv{ts: ts, st: st, sink: sink, accID: acc.ID}
+	return &testEnv{ts: ts, st: st, sink: sink, accID: acc.ID, srv: srv, imap: imapAddr, smtp: smtpAddr}
 }
 
 type client struct {

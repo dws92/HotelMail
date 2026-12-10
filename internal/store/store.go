@@ -202,6 +202,13 @@ ALTER TABLE users ADD COLUMN position TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';
 `,
+	// 4: Einstellungen aus der Oberfläche (Port, Abgleich-Intervall …)
+	`
+CREATE TABLE settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`,
 }
 
 func (s *Store) migrate() error {

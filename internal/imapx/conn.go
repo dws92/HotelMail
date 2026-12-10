@@ -151,6 +151,19 @@ func (pc *pooled) reset() {
 	pc.c, pc.selected = nil, ""
 }
 
+// Forget trennt die Verbindung eines Postfachs, z. B. nach geänderten Zugangsdaten.
+func (p *Pool) Forget(accountID int64) {
+	p.mu.Lock()
+	pc := p.conns[accountID]
+	delete(p.conns, accountID)
+	p.mu.Unlock()
+	if pc != nil {
+		pc.mu.Lock()
+		pc.reset()
+		pc.mu.Unlock()
+	}
+}
+
 func (p *Pool) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()

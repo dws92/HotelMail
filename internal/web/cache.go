@@ -67,3 +67,11 @@ func (c *msgCache) remove(e *list.Element) {
 	delete(c.items, ce.id)
 	c.size -= ce.size
 }
+
+func (c *msgCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ll.Init()
+	c.items = map[int64]*list.Element{}
+	c.size = 0
+}

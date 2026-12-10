@@ -55,11 +55,37 @@ function status(msg, isError) {
 }
 
 // --- Anmeldung ----------------------------------------------------------------------
-function showLogin() {
+async function showLogin() {
   $("#app-view").hidden = true;
   $("#login-view").hidden = false;
-  $("#login-form").username.focus();
+  const info = await fetch("/api/info").then((r) => r.json()).catch(() => ({}));
+  $("#setup-form").hidden = !info.setup;
+  $("#login-form").hidden = !!info.setup;
+  // Secure-Cookies funktionieren nur über HTTPS (oder localhost)
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  if (info.secureCookies && location.protocol === "http:" && !local) {
+    $("#login-warning").textContent = "Achtung: Über http:// im Netzwerk kann sich niemand anmelden – dafür wird HTTPS benötigt " +
+      "(Reverse-Proxy, siehe Anleitung). Am HotelMail-Rechner selbst funktioniert http://127.0.0.1.";
+    $("#login-warning").hidden = false;
+  }
+  (info.setup ? $("#setup-form").code : $("#login-form").username).focus();
 }
+
+$("#setup-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  $("#setup-error").hidden = true;
+  try {
+    if (f.password.value !== f.password2.value) throw new Error("Die Passwörter stimmen nicht überein");
+    await api("POST", "/api/setup", { code: f.code.value, username: f.username.value, displayName: f.displayName.value, password: f.password.value });
+    f.reset();
+    $("#setup-form").hidden = true;
+    await start();
+  } catch (err) {
+    $("#setup-error").textContent = err.message;
+    $("#setup-error").hidden = false;
+  }
+});
 
 $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -88,15 +114,31 @@ async function start() {
   $("#login-view").hidden = true;
   $("#app-view").hidden = false;
   $("#user-btn").textContent = state.me.displayName + " ▾";
-  $("#identities-btn").hidden = state.me.role !== "admin";
+  document.body.classList.toggle("is-admin", state.me.role === "admin");
+  await initAccounts();
+  const tab = location.hash.match(/^#einstellungen(?:\/(\w+))?/);
+  if (tab) openSettings(tab[1] || "");
+  else if (!state.accounts.length && state.me.role === "admin") openSettings("postfaecher");
+}
+
+// initAccounts lädt Postfächer und alles, was davon abhängt (auch nach Änderungen
+// in den Einstellungen).
+async function initAccounts() {
+  const me = await api("GET", "/api/me");
+  state.accounts = me.accounts || [];
   const sel = $("#account-select");
   sel.replaceChildren(...state.accounts.map((a) => h("option", { value: a.id }, a.name)));
   sel.hidden = state.accounts.length < 2;
   if (!state.accounts.length) {
-    status("Noch kein Postfach eingerichtet – siehe README (hotelmail account add).", true);
+    state.accountId = 0;
+    $("#folders").replaceChildren();
+    $("#msg-list").replaceChildren();
+    status(state.me.role === "admin" ? "Noch kein Postfach eingerichtet – Einstellungen → Postfächer."
+      : "Noch kein Postfach eingerichtet – bitte einen Administrator fragen.", true);
     return;
   }
-  state.accountId = state.accounts[0].id;
+  if (!state.accounts.some((a) => a.id === state.accountId)) state.accountId = state.accounts[0].id;
+  sel.value = state.accountId;
   [state.identities, state.users, state.templates] = await Promise.all([
     api("GET", "/api/identities"), api("GET", "/api/users"), api("GET", "/api/templates")]);
   await refreshMyCounts();
@@ -586,7 +628,6 @@ $("#compose-form").addEventListener("submit", async (e) => {
 
 // --- Identitäten (Admin) --------------------------------------------------------------
 async function openIdentities() {
-  $("#user-menu").hidden = true;
   const all = await api("GET", "/api/identities?all=1");
   const f = $("#identity-form");
   f.accountId.replaceChildren(...state.accounts.map((a) => h("option", { value: a.id }, a.name)));
@@ -596,7 +637,7 @@ async function openIdentities() {
     h("button", { class: "ghost danger", onclick: () => deleteIdentity(i) }, "Löschen"))));
   if (!all.length) $("#identity-list").append(h("li", {}, h("span", {}, "Noch keine Absender angelegt.")));
   fillIdentity(null);
-  if (!$("#identities").open) $("#identities").showModal();
+  if (!state.accounts.length) $("#identity-list").replaceChildren(h("li", {}, h("span", { class: "hint" }, "Zuerst unter „Postfächer“ ein Postfach anlegen.")));
 }
 
 function fillIdentity(i) {
@@ -621,9 +662,7 @@ async function deleteIdentity(i) {
   openIdentities();
 }
 
-$("#identities-btn").addEventListener("click", openIdentities);
 $("#identity-new").addEventListener("click", () => fillIdentity(null));
-$("#identity-close").addEventListener("click", () => $("#identities").close());
 $("#identity-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
@@ -952,15 +991,16 @@ $("#tpl-select").addEventListener("change", (e) => {
 $("#tpl-save-from-compose").addEventListener("click", () => {
   const f = $("#compose-form");
   const body = f.body.value.split(/\n\nAm .* schrieb .*:\n/)[0].trim();
-  openTemplates({ id: 0, name: "", category: "", subject: f.subject.value.replace(/^(AW|WG): */, ""), body });
+  // Entwurf bleibt erhalten: Dialog nur ausblenden, über „Zurück zur E-Mail“ geht es weiter
+  $("#compose").close();
+  state.composeSuspended = true;
+  openSettings("vorlagen", { id: 0, name: "", category: "", subject: f.subject.value.replace(/^(AW|WG): */, ""), body });
 });
 
 async function openTemplates(prefill) {
-  $("#user-menu").hidden = true;
   state.templates = await api("GET", "/api/templates");
   renderTemplateList();
   fillTemplateForm(prefill || null);
-  if (!$("#templates-dlg").open) $("#templates-dlg").showModal();
 }
 
 function canEditTemplate(t) {
@@ -1004,9 +1044,7 @@ function fillTemplateForm(t) {
   $("#template-error").hidden = true;
 }
 
-$("#templates-btn").addEventListener("click", () => openTemplates());
 $("#template-new").addEventListener("click", () => fillTemplateForm(null));
-$("#template-close").addEventListener("click", () => { $("#templates-dlg").close(); fillTemplateSelect(); });
 $("#template-delete").addEventListener("click", async () => {
   const f = $("#template-form");
   if (!confirm(`Vorlage „${f.name.value}“ löschen?`)) return;
@@ -1034,19 +1072,12 @@ $("#template-form").addEventListener("submit", async (e) => {
 
 // --- Sichere Absender ------------------------------------------------------------------------
 async function openSafeSenders() {
-  $("#user-menu").hidden = true;
   const list = await api("GET", "/api/safesenders");
   $("#safesender-list").replaceChildren(...list.map((x) => h("li", {},
     h("span", {}, x.pattern, h("small", {}, x.addedBy ? `  – ${x.addedBy}` : "")),
     h("button", { class: "ghost danger", onclick: async () => { await api("DELETE", `/api/safesenders/${x.id}`); openSafeSenders(); } }, "Entfernen"))));
   if (!list.length) $("#safesender-list").append(h("li", {}, h("span", { class: "hint" }, "Noch keine sicheren Absender.")));
-  if (!$("#safesenders-dlg").open) $("#safesenders-dlg").showModal();
 }
-$("#safesenders-btn").addEventListener("click", openSafeSenders);
-$("#safesenders-close").addEventListener("click", () => {
-  $("#safesenders-dlg").close();
-  if (state.current) openMessage(state.current.message.id);
-});
 $("#safesender-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("#safesender-error").hidden = true;
@@ -1061,17 +1092,16 @@ $("#safesender-form").addEventListener("submit", async (e) => {
 });
 
 // --- Mein Profil -----------------------------------------------------------------------------
-$("#profile-btn").addEventListener("click", () => {
-  $("#user-menu").hidden = true;
+function openProfile() {
   const f = $("#profile-form");
   f.displayName.value = state.me.displayName;
   f.position.value = state.me.position || "";
   f.phone.value = state.me.phone || "";
   f.email.value = state.me.email || "";
   $("#profile-error").hidden = true;
-  $("#profile-dlg").showModal();
-});
-$("#profile-cancel").addEventListener("click", () => $("#profile-dlg").close());
+  $("#password-form").reset();
+  $("#password-error").hidden = true;
+}
 $("#profile-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
@@ -1080,7 +1110,6 @@ $("#profile-form").addEventListener("submit", async (e) => {
     await api("POST", "/api/profile", p);
     Object.assign(state.me, p);
     $("#user-btn").textContent = state.me.displayName + " ▾";
-    $("#profile-dlg").close();
     status("Profil gespeichert");
   } catch (err) {
     $("#profile-error").textContent = err.message;
@@ -1180,6 +1209,312 @@ setInterval(async () => {
   if (state.counts.unread + state.counts.open > before) status("Neue interne Nachricht für dich – siehe „Für mich“");
 }, 30000);
 
+// --- Einstellungen ----------------------------------------------------------------------------
+// Eigene Seite mit Reitern. Adresse #einstellungen/<reiter>, damit Neuladen und
+// „Zurück“ im Browser funktionieren.
+const adminTabs = ["signaturen", "benutzer", "postfaecher", "system"];
+const tabLoaders = {
+  profil: openProfile,
+  vorlagen: openTemplates,
+  sicher: openSafeSenders,
+  signaturen: openIdentities,
+  benutzer: openUsers,
+  postfaecher: openAccounts,
+  system: openSystem,
+};
+
+async function openSettings(tab, arg) {
+  $("#user-menu").hidden = true;
+  if (!tab || !tabLoaders[tab] || (adminTabs.includes(tab) && state.me.role !== "admin")) tab = "profil";
+  $(".panes").hidden = true;
+  $("#settings-view").hidden = false;
+  $("#settings-compose-back").hidden = !state.composeSuspended;
+  for (const b of document.querySelectorAll(".set-nav [data-tab]")) b.classList.toggle("active", b.dataset.tab === tab);
+  for (const p of document.querySelectorAll(".set-panel")) p.hidden = p.dataset.panel !== tab;
+  if (location.hash !== "#einstellungen/" + tab) history.replaceState(null, "", "#einstellungen/" + tab);
+  try { await tabLoaders[tab](arg); } catch (err) { status(err.message, true); }
+}
+
+function closeSettings() {
+  if ($("#settings-view").hidden) return;
+  $("#settings-view").hidden = true;
+  $(".panes").hidden = false;
+  history.replaceState(null, "", location.pathname);
+  fillTemplateSelect();
+  // Bilder sicherer Absender, geänderte Signaturen usw. sofort berücksichtigen
+  if (state.current) openMessage(state.current.message.id);
+}
+
+$("#settings-btn").addEventListener("click", () => ($("#settings-view").hidden ? openSettings("") : closeSettings()));
+$("#settings-back").addEventListener("click", closeSettings);
+$("#settings-compose-back").addEventListener("click", () => {
+  state.composeSuspended = false;
+  closeSettings();
+  $("#compose").showModal();
+});
+for (const b of document.querySelectorAll(".set-nav [data-tab]")) b.addEventListener("click", () => openSettings(b.dataset.tab));
+for (const b of document.querySelectorAll("#user-menu [data-open]")) b.addEventListener("click", () => openSettings(b.dataset.open));
+
+$("#password-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  $("#password-error").hidden = true;
+  try {
+    if (f.new.value !== f.new2.value) throw new Error("Die neuen Passwörter stimmen nicht überein");
+    await api("POST", "/api/password", { old: f.old.value, new: f.new.value });
+    f.reset();
+    status("Passwort geändert – andere Geräte wurden abgemeldet");
+  } catch (err) {
+    $("#password-error").textContent = err.message;
+    $("#password-error").hidden = false;
+  }
+});
+
+function fmtAgo(ts) {
+  if (!ts) return "nie";
+  return fmtStamp(ts);
+}
+
+function showErr(id, err) {
+  $(id).textContent = err ? err.message || err : "";
+  $(id).hidden = !err;
+}
+
+// --- Benutzer (Admin) ---
+async function openUsers() {
+  const users = await api("GET", "/api/admin/users");
+  $("#user-rows").replaceChildren(...users.map((u) => h("tr", { class: u.disabled ? "disabled" : "" },
+    h("td", {}, u.displayName, u.position ? h("small", {}, " · " + u.position) : ""),
+    h("td", {}, u.username),
+    h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "chip" }, "gesperrt") : ""),
+    h("td", {}, fmtAgo(u.lastSeen)),
+    h("td", {}, h("button", { class: "ghost", onclick: () => fillUser(u) }, "Bearbeiten")))));
+  fillUser(null);
+}
+
+function fillUser(u) {
+  const f = $("#user-form");
+  f.reset();
+  f.id.value = u ? u.id : "";
+  f.username.readOnly = !!u;
+  if (u) {
+    for (const k of ["username", "displayName", "position", "phone", "email", "role"]) f[k].value = u[k] || "";
+    f.disabled.checked = u.disabled;
+  }
+  const self = u && u.id === state.me.id;
+  f.role.disabled = self;
+  f.disabled.disabled = self;
+  $("#user-form-title").textContent = u ? `Benutzer bearbeiten: ${u.displayName}` : "Neuer Benutzer";
+  $("#user-pw-row").hidden = !!u;
+  f.password.required = !u;
+  $("#user-disabled-row").hidden = !u;
+  $("#user-reset-form").hidden = !u;
+  $("#user-reset-form").reset();
+  showErr("#user-error", null);
+  if (u) f.displayName.focus();
+}
+
+$("#user-new").addEventListener("click", () => fillUser(null));
+$("#user-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const id = +f.id.value || 0;
+  const body = {
+    displayName: f.displayName.value, position: f.position.value, phone: f.phone.value, email: f.email.value,
+    role: f.role.value, disabled: f.disabled.checked,
+  };
+  try {
+    if (id) await api("POST", `/api/admin/users/${id}`, body);
+    else await api("POST", "/api/admin/users", { ...body, username: f.username.value, password: f.password.value });
+    state.users = await api("GET", "/api/users");
+    await openUsers();
+    status(id ? "Benutzer gespeichert" : "Benutzer angelegt");
+  } catch (err) { showErr("#user-error", err); }
+});
+$("#user-reset-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = +$("#user-form").id.value;
+  try {
+    await api("POST", `/api/admin/users/${id}/password`, { password: e.target.password.value });
+    e.target.reset();
+    status("Passwort gesetzt");
+  } catch (err) { showErr("#user-error", err); }
+});
+
+// --- Postfächer (Admin) ---
+let adminAccounts = [];
+async function openAccounts() {
+  adminAccounts = await api("GET", "/api/admin/accounts");
+  $("#account-list").replaceChildren(...adminAccounts.map((a) => h("li", {},
+    h("span", {}, h("b", {}, a.name), ` ${a.imapUser} @ ${a.imapHost}`,
+      h("small", { class: a.lastError ? "error" : "" }, a.lastError ? ` – Fehler: ${a.lastError}` : ` – letzter Abgleich: ${fmtAgo(a.lastSync)}`)),
+    h("button", { class: "ghost", onclick: () => fillAccount(a) }, "Bearbeiten"))));
+  if (!adminAccounts.length) {
+    $("#account-list").append(h("li", {}, h("span", { class: "hint" },
+      "Noch kein Postfach. Tragen Sie unten die Zugangsdaten ein – dieselben wie in Outlook oder bei Plesk unter „E-Mail-Konten“.")));
+  }
+  fillAccount(null);
+}
+
+function fillAccount(a) {
+  const f = $("#account-form");
+  f.reset();
+  f.id.value = a ? a.id : "";
+  if (a) {
+    for (const k of ["name", "email", "imapHost", "imapPort", "imapSecurity", "imapUser", "smtpHost", "smtpPort", "smtpSecurity", "smtpUser"]) f[k].value = a[k] ?? "";
+    f.smtpSamePass.checked = a.smtpSamePass;
+  }
+  f.imapPass.required = !a;
+  f.imapPass.placeholder = a ? "unverändert lassen" : "";
+  f.smtpPass.placeholder = a ? "unverändert lassen" : "";
+  $("#smtp-pass-row").hidden = f.smtpSamePass.checked;
+  $("#account-form-title").textContent = a ? `Postfach bearbeiten: ${a.name}` : "Neues Postfach";
+  $("#account-delete").hidden = !a;
+  showErr("#account-error", null);
+  $("#account-result").hidden = true;
+}
+
+function accountBody() {
+  const f = $("#account-form");
+  return {
+    id: +f.id.value || 0, name: f.name.value, email: f.email.value,
+    imapHost: f.imapHost.value, imapPort: +f.imapPort.value, imapSecurity: f.imapSecurity.value, imapUser: f.imapUser.value, imapPass: f.imapPass.value,
+    smtpHost: f.smtpHost.value, smtpPort: +f.smtpPort.value, smtpSecurity: f.smtpSecurity.value, smtpUser: f.smtpUser.value,
+    smtpPass: f.smtpSamePass.checked ? "" : f.smtpPass.value, smtpSamePass: f.smtpSamePass.checked,
+  };
+}
+
+{
+  const f = $("#account-form");
+  // Standard-Ports passend zur Verschlüsselung
+  const ports = { imap: { tls: 993, starttls: 143, none: 143 }, smtp: { tls: 465, starttls: 587, none: 25 } };
+  for (const kind of ["imap", "smtp"]) {
+    f[kind + "Security"].addEventListener("change", () => {
+      const p = f[kind + "Port"];
+      if (Object.values(ports[kind]).includes(+p.value)) p.value = ports[kind][f[kind + "Security"].value];
+    });
+  }
+  // Bei Plesk sind Ein- und Ausgangsserver fast immer gleich
+  f.imapHost.addEventListener("change", () => { if (!f.smtpHost.value) f.smtpHost.value = f.imapHost.value; });
+  f.email.addEventListener("change", () => { if (!f.imapUser.value) f.imapUser.value = f.email.value; });
+  f.smtpSamePass.addEventListener("change", () => { $("#smtp-pass-row").hidden = f.smtpSamePass.checked; });
+}
+
+$("#account-new").addEventListener("click", () => fillAccount(null));
+$("#account-test").addEventListener("click", async () => {
+  const btn = $("#account-test");
+  showErr("#account-error", null);
+  $("#account-result").hidden = true;
+  btn.disabled = true;
+  btn.textContent = "Teste …";
+  try {
+    const r = await api("POST", "/api/admin/accounts/test", accountBody());
+    const lines = [r.imap ? `✗ Posteingang: ${r.imap}` : "✓ Posteingang (IMAP) funktioniert"];
+    if (r.smtpConfigured) lines.push(r.smtp ? `✗ Postausgang: ${r.smtp}` : "✓ Postausgang (SMTP) funktioniert");
+    $("#account-result").textContent = lines.join("  ·  ");
+    $("#account-result").className = r.imap || r.smtp ? "error" : "ok";
+    $("#account-result").hidden = false;
+  } catch (err) { showErr("#account-error", err); }
+  finally { btn.disabled = false; btn.textContent = "Verbindung testen"; }
+});
+$("#account-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = e.target.querySelector("button[type=submit]");
+  showErr("#account-error", null);
+  btn.disabled = true;
+  btn.textContent = "Prüfe Verbindung …";
+  try {
+    const r = await api("POST", "/api/admin/accounts", accountBody());
+    await openAccounts();
+    await initAccounts();
+    status(r.smtp ? `Postfach gespeichert, aber Versand klappt noch nicht: ${r.smtp}` : "Postfach gespeichert – Mails werden jetzt abgerufen (beim ersten Mal kann das dauern).", !!r.smtp);
+  } catch (err) { showErr("#account-error", err); }
+  finally { btn.disabled = false; btn.textContent = "Speichern"; }
+});
+$("#account-delete").addEventListener("click", async () => {
+  const f = $("#account-form");
+  if (!confirm(`Postfach „${f.name.value}“ aus HotelMail entfernen?\n\nDie E-Mails auf dem Mailserver bleiben erhalten, nur der Suchindex wird gelöscht.`)) return;
+  try {
+    await api("DELETE", `/api/admin/accounts/${f.id.value}`);
+    state.current = null;
+    await openAccounts();
+    await initAccounts();
+    status("Postfach entfernt");
+  } catch (err) { showErr("#account-error", err); }
+});
+
+// --- System & Port (Admin) ---
+let systemInfo = null;
+function splitAddr(addr) {
+  const i = addr.lastIndexOf(":");
+  return [addr.slice(0, i).replace(/^\[|\]$/g, ""), addr.slice(i + 1)];
+}
+
+async function openSystem() {
+  systemInfo = await api("GET", "/api/admin/system");
+  const f = $("#system-form");
+  const [host, port] = splitAddr(systemInfo.listen || "127.0.0.1:8080");
+  const sel = f.host;
+  for (const o of [...sel.options]) if (o.dataset.custom) o.remove();
+  if (![...sel.options].some((o) => o.value === host)) sel.append(h("option", { value: host, "data-custom": "1" }, host));
+  sel.value = host;
+  f.port.value = port;
+  f.syncMinutes.value = systemInfo.syncMinutes;
+  sel.disabled = f.port.disabled = systemInfo.listenLocked;
+  f.syncMinutes.disabled = systemInfo.syncLocked;
+  $("#system-current").textContent = `Aktuell: http://${host === "0.0.0.0" || host === "" ? "<IP-dieses-Rechners>" : host}:${port}`;
+  const locked = [];
+  if (systemInfo.listenLocked) locked.push("Adresse/Port sind über die Umgebungsvariable HM_LISTEN fest vorgegeben.");
+  if (systemInfo.syncLocked) locked.push("Das Abruf-Intervall ist über HM_SYNC_INTERVAL fest vorgegeben.");
+  $("#system-locked").textContent = locked.join(" ");
+  $("#system-locked").hidden = !locked.length;
+  showErr("#system-error", null);
+  systemWarning();
+}
+
+function systemWarning() {
+  const f = $("#system-form");
+  const w = [];
+  if (f.host.value !== "127.0.0.1" && f.host.value !== "localhost") {
+    w.push("Im Netzwerk erreichbar: Kollegen öffnen dann http://<IP-dieses-Rechners>:" + f.port.value + ". Die Windows-Firewall fragt beim ersten Mal nach.");
+    if (systemInfo?.secureCookies) w.push("Für die Anmeldung von anderen Rechnern wird HTTPS benötigt (Reverse-Proxy wie nginx/Plesk, siehe Anleitung) – über reines http:// klappt sie nur am HotelMail-Rechner selbst.");
+  }
+  if (+f.port.value > 0 && +f.port.value < 1024) w.push("Ports unter 1024 brauchen Administrator-/Root-Rechte.");
+  if (systemInfo?.trustProxy) w.push("HotelMail läuft hinter einem Reverse-Proxy – nach einer Portänderung muss dessen Konfiguration angepasst werden.");
+  $("#system-warning").textContent = w.join(" ");
+  $("#system-warning").hidden = !w.length;
+}
+$("#system-form").host.addEventListener("change", systemWarning);
+$("#system-form").port.addEventListener("input", systemWarning);
+
+$("#system-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  showErr("#system-error", null);
+  const host = f.host.value, port = f.port.value;
+  const listen = (host.includes(":") ? `[${host}]` : host) + ":" + port;
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  if (!systemInfo.listenLocked && listen !== systemInfo.listen) {
+    if (host === "127.0.0.1" && !loopback &&
+      !confirm("Danach ist HotelMail nur noch direkt an diesem Rechner erreichbar – auch Sie verlieren hier die Verbindung. Fortfahren?")) return;
+  }
+  try {
+    const r = await api("POST", "/api/admin/system", {
+      listen: systemInfo.listenLocked ? "" : listen,
+      syncMinutes: systemInfo.syncLocked ? 0 : +f.syncMinutes.value,
+    });
+    if (r.moved && !systemInfo.trustProxy) {
+      const url = `${location.protocol}//${location.hostname}:${r.port}/#einstellungen/system`;
+      status(`HotelMail läuft jetzt auf Port ${r.port} – Sie werden weitergeleitet …`);
+      // Lesezeichen anpassen! Beim nächsten Start gilt der neue Port ebenfalls.
+      setTimeout(() => { location.href = url; }, 1200);
+      return;
+    }
+    status(r.moved ? `Port geändert auf ${r.port} – bitte Reverse-Proxy anpassen.` : "Einstellungen übernommen");
+    await openSystem();
+  } catch (err) { showErr("#system-error", err); }
+});
+
 // --- Sonstiges ------------------------------------------------------------------------
 $("#user-btn").addEventListener("click", () => { $("#user-menu").hidden = !$("#user-menu").hidden; });
 document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) $("#user-menu").hidden = true; });
@@ -1197,7 +1532,7 @@ $("#sync-btn").addEventListener("click", async () => {
 
 // Tastenkürzel: j/k = nächste/vorige, r = antworten, / = suchen, Entf = löschen
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest("input, textarea, select, dialog, [contenteditable]")) return;
+  if (e.target.closest("input, textarea, select, dialog, [contenteditable]") || !$("#settings-view").hidden) return;
   const idx = state.messages.findIndex((m) => m.id === state.selectedId);
   if (e.key === "j" || e.key === "ArrowDown") { const n = state.messages[idx + 1]; if (n) { openMessage(n.id); e.preventDefault(); } }
   else if (e.key === "k" || e.key === "ArrowUp") { const p = state.messages[idx - 1]; if (p) { openMessage(p.id); e.preventDefault(); } }
