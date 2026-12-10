@@ -45,7 +45,8 @@ type config struct {
 }
 
 func env(key, def string) string {
-	if v := os.Getenv(key); v != "" {
+	// TrimSpace: unter Windows hängt "set X=wert && …" ein Leerzeichen an
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
 	}
 	return def
@@ -66,7 +67,7 @@ func loadConfig() config {
 		allowInsecure: env("HM_ALLOW_INSECURE_IMAP", "") == "1",
 		syncInterval:  dur("HM_SYNC_INTERVAL", 2*time.Minute),
 		sessionIdle:   dur("HM_SESSION_IDLE", 10*time.Hour),
-		listenLocked:  os.Getenv("HM_LISTEN") != "",
+		listenLocked:  strings.TrimSpace(os.Getenv("HM_LISTEN")) != "",
 		syncLocked:    os.Getenv("HM_SYNC_INTERVAL") != "",
 	}
 }
