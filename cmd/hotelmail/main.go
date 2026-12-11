@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -89,6 +90,7 @@ func main() {
 		// ohne Befehl (z. B. Doppelklick): Server starten
 		os.Args = append(os.Args, "serve")
 	}
+	defaultDataDirNextToProgram()
 	cfg := loadConfig()
 	var err error
 	switch os.Args[1] {
@@ -98,7 +100,7 @@ func main() {
 		// Der Starter startet den eigentlichen Server als eigenen Prozess – so kann
 		// nach einem Update neu gestartet werden (siehe internal/update).
 		if !update.Supervised() && os.Getenv("HM_NO_LAUNCHER") != "1" {
-			os.Exit(update.Supervise(cfg.dataDir, version.Version, os.Args[1:], log))
+			exitPause(update.Supervise(cfg.dataDir, version.Version, os.Args[1:], log))
 		}
 		err = cmdServe(cfg, log)
 		if errors.Is(err, errRestart) {
@@ -117,8 +119,41 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Fehler:", err)
-		os.Exit(1)
+		exitPause(1)
 	}
+}
+
+// defaultDataDirNextToProgram legt unter Windows den Datenordner neben das
+// Programm statt ins aktuelle Verzeichnis: Bei „Als Administrator ausführen“
+// oder Verknüpfungen ist das aktuelle Verzeichnis oft C:\Windows\System32.
+// Der Starter gibt den Pfad per Umgebung an den Server weiter (dessen Programm
+// liegt nach einem Update unter data\updates).
+func defaultDataDirNextToProgram() {
+	if runtime.GOOS != "windows" || os.Getenv("HM_DATA_DIR") != "" || update.Supervised() {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	_ = os.Setenv("HM_DATA_DIR", filepath.Join(filepath.Dir(exe), "data"))
+}
+
+// exitPause beendet das Programm. Unter Windows bleibt bei einem Fehler das
+// Konsolenfenster offen, bis Enter gedrückt wird – sonst schließt es sich nach
+// einem Doppelklick sofort und die Fehlermeldung ist nicht lesbar. Der vom
+// Starter gestartete Server wartet nicht (das übernimmt der Starter), ebenso
+// wenig Dienste ohne Konsole (z. B. Aufgabenplanung).
+func exitPause(code int) {
+	if code != 0 && runtime.GOOS == "windows" && !update.Supervised() && term.IsTerminal(int(os.Stdin.Fd())) {
+		fmt.Fprintln(os.Stderr, "\nHotelMail wurde wegen eines Fehlers beendet (siehe oben).")
+		fmt.Fprint(os.Stderr, "Zum Schließen Enter drücken …")
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	}
+	os.Exit(code)
 }
 
 func logLevel() slog.Level {
