@@ -217,6 +217,7 @@ func main() {
 		panic(err)
 	}
 	box, _ := secret.New(make([]byte, 32))
+	st.SetCipher(box)
 	ctx := context.Background()
 	ih, ip, _ := net.SplitHostPort(iln.Addr().String())
 	sh, sp, _ := net.SplitHostPort(sln.Addr().String())

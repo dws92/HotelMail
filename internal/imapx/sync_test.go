@@ -82,6 +82,7 @@ func setup(t *testing.T) *env {
 	}
 	t.Cleanup(func() { st.Close() })
 	box, _ := secret.New(make([]byte, 32))
+	st.SetCipher(box)
 	var p int
 	for _, ch := range port {
 		p = p*10 + int(ch-'0')

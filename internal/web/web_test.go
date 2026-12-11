@@ -45,6 +45,7 @@ func newEnv(t *testing.T) *testEnv {
 	}
 	t.Cleanup(func() { st.Close() })
 	box, _ := secret.New(make([]byte, 32))
+	st.SetCipher(box)
 	ih, ip, _ := net.SplitHostPort(imapAddr)
 	sh, sp, _ := net.SplitHostPort(smtpAddr)
 	ipn, _ := strconv.Atoi(ip)

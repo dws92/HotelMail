@@ -177,7 +177,7 @@ func (s *Store) queryPage(ctx context.Context, so Sort, q string, limit int, arg
 		for i := range ext {
 			ptr[i] = &ext[i]
 		}
-		m, err := scanMessage(extraScanner{rows, ptr})
+		m, err := s.scanMessage(extraScanner{rows, ptr})
 		if err != nil {
 			return nil, "", err
 		}

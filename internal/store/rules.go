@@ -227,7 +227,7 @@ func (s *Store) FolderMessages(ctx context.Context, folderID int64, limit int) (
 	defer rows.Close()
 	var out []*Message
 	for rows.Next() {
-		m, err := scanMessage(rows)
+		m, err := s.scanMessage(rows)
 		if err != nil {
 			return nil, err
 		}

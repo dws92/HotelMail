@@ -139,6 +139,7 @@ func openAll(cfg config) (*store.Store, *secret.Box, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	st.SetCipher(box) // Vorschautexte und interne Notizen verschlüsselt speichern
 	return st, box, nil
 }
 
@@ -204,6 +205,14 @@ func cmdServe(cfg config, log *slog.Logger) error {
 		SessionIdle: cfg.sessionIdle, AllowInsecure: cfg.allowInsecure, SyncLocked: cfg.syncLocked,
 		ForcePasswordLogin: cfg.passwordLogin,
 	}, st, box, pool, syncer, log)
+	// Klartext aus älteren Versionen einmalig nachverschlüsseln (im Hintergrund)
+	go func() {
+		if n, err := st.EncryptExisting(ctx); err != nil {
+			log.Error("Nachverschlüsseln fehlgeschlagen", "err", err)
+		} else if n > 0 {
+			log.Info("Vorschautexte und Notizen verschlüsselt", "eintraege", n)
+		}
+	}()
 	go syncer.Run(ctx) // erst jetzt: Server hat die Liste bekannter Absender geladen
 	lst := web.NewListener(srv.Handler(), log)
 	lst.Locked = cfg.listenLocked

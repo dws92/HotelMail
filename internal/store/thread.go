@@ -59,7 +59,7 @@ func (s *Store) Thread(ctx context.Context, m *Message) ([]*Message, error) {
 		}
 		next := map[string]bool{}
 		for rows.Next() {
-			x, err := scanMessage(rows)
+			x, err := s.scanMessage(rows)
 			if err != nil {
 				rows.Close()
 				return nil, err

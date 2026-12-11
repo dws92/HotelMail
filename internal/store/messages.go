@@ -49,18 +49,19 @@ type IndexDoc struct {
 
 const msgCols = `m.id,m.folder_id,m.uid,m.message_id,m.in_reply_to,m.refs,m.subject,m.from_name,m.from_addr,m.to_list,m.cc_list,m.date,m.size,m.seen,m.flagged,m.answered,m.has_attach,m.attach_names,m.snippet,m.thread_id,m.importance,m.received,m.phish,m.spam`
 
-func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
+func (s *Store) scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	m := &Message{}
 	err := sc.Scan(&m.ID, &m.FolderID, &m.UID, &m.MessageID, &m.InReplyTo, &m.References, &m.Subject, &m.FromName, &m.FromAddr,
 		&m.To, &m.Cc, &m.Date, &m.Size, &m.Seen, &m.Flagged, &m.Answered, &m.HasAttach, &m.AttachNames, &m.Snippet, &m.ThreadID, &m.Importance, &m.Received, &m.Phish, &m.Spam)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	m.Snippet = s.open(m.Snippet)
 	return m, err
 }
 
 func (s *Store) Message(ctx context.Context, id int64) (*Message, error) {
-	return scanMessage(s.DB.QueryRowContext(ctx, `SELECT `+msgCols+` FROM messages m WHERE m.id=?`, id))
+	return s.scanMessage(s.DB.QueryRowContext(ctx, `SELECT `+msgCols+` FROM messages m WHERE m.id=?`, id))
 }
 
 // InsertMessages speichert neue Nachrichten samt Volltextindex in einer Transaktion.
@@ -87,7 +88,7 @@ func (s *Store) InsertMessages(ctx context.Context, msgs []*Message, docs []Inde
 			m.Received = m.Date
 		}
 		res, err := ins.ExecContext(ctx, m.FolderID, m.UID, m.MessageID, m.InReplyTo, m.References, m.Subject, m.FromName, m.FromAddr,
-			m.To, m.Cc, m.Date, m.Size, m.Seen, m.Flagged, m.Answered, m.HasAttach, m.AttachNames, m.Snippet, m.ThreadID, m.Importance,
+			m.To, m.Cc, m.Date, m.Size, m.Seen, m.Flagged, m.Answered, m.HasAttach, m.AttachNames, s.seal(m.Snippet), m.ThreadID, m.Importance,
 			m.Received, senderKey(m.FromName, m.FromAddr), SortKey(m.To), m.Phish, m.Spam)
 		if err != nil {
 			return err

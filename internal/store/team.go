@@ -213,6 +213,7 @@ func (s *Store) Comments(ctx context.Context, key string) ([]*Comment, error) {
 		if err := rows.Scan(&c.ID, &c.UserID, &c.Author, &c.Body, &c.CreatedAt); err != nil {
 			return nil, err
 		}
+		c.Body = s.open(c.Body)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -229,7 +230,7 @@ func (s *Store) AddComment(ctx context.Context, key string, author *User, body s
 	}
 	defer tx.Rollback()
 	t := now()
-	res, err := tx.ExecContext(ctx, `INSERT INTO comments(message_key,user_id,body,created_at) VALUES(?,?,?,?)`, key, author.ID, body, t)
+	res, err := tx.ExecContext(ctx, `INSERT INTO comments(message_key,user_id,body,created_at) VALUES(?,?,?,?)`, key, author.ID, s.seal(body), t)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +246,7 @@ func (s *Store) AddComment(ctx context.Context, key string, author *User, body s
 		}
 		notified[uid] = true
 		_, err := tx.ExecContext(ctx, `INSERT INTO notifications(user_id,message_key,kind,from_user,text,created_at) VALUES(?,?,?,?,?,?)`,
-			uid, key, kind, author.ID, excerpt, t)
+			uid, key, kind, author.ID, s.seal(excerpt), t)
 		return err
 	}
 	for _, m := range mentionRe.FindAllStringSubmatch(body, 20) {
@@ -334,7 +335,7 @@ func (s *Store) Assign(ctx context.Context, key string, userID int64, status str
 	}
 	if userID != 0 && userID != by.ID && (!prev.Valid || prev.Int64 != userID) && status == "offen" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO notifications(user_id,message_key,kind,from_user,text,created_at) VALUES(?,?,'assign',?,?,?)`,
-			userID, key, by.ID, by.DisplayName+" hat dir diese Mail zugewiesen", now()); err != nil {
+			userID, key, by.ID, s.seal(by.DisplayName+" hat dir diese Mail zugewiesen"), now()); err != nil {
 			return err
 		}
 	}
@@ -387,6 +388,7 @@ func (s *Store) ForMe(ctx context.Context, userID int64, allow func(folderID int
 			rows.Close()
 			return nil, nil, err
 		}
+		n.Text = s.open(n.Text)
 		if _, ok := latest[n.Key]; !ok {
 			latest[n.Key] = n
 			order = append(order, n.Key)
@@ -442,7 +444,7 @@ func (s *Store) MessageByKeyIn(ctx context.Context, key string, allow func(folde
 	}
 	defer rows.Close()
 	for rows.Next() {
-		m, err := scanMessage(rows)
+		m, err := s.scanMessage(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -458,9 +460,9 @@ func (s *Store) MessageByKey(ctx context.Context, key string) (*Message, error) 
 		f, u, _ := strings.Cut(rest, ":")
 		fid, _ := strconv.ParseInt(f, 10, 64)
 		uid, _ := strconv.ParseInt(u, 10, 64)
-		return scanMessage(s.DB.QueryRowContext(ctx, `SELECT `+msgCols+` FROM messages m WHERE m.folder_id=? AND m.uid=?`, fid, uid))
+		return s.scanMessage(s.DB.QueryRowContext(ctx, `SELECT `+msgCols+` FROM messages m WHERE m.folder_id=? AND m.uid=?`, fid, uid))
 	}
-	return scanMessage(s.DB.QueryRowContext(ctx, `SELECT `+msgCols+` FROM messages m WHERE m.message_id=? ORDER BY m.id DESC LIMIT 1`, key))
+	return s.scanMessage(s.DB.QueryRowContext(ctx, `SELECT `+msgCols+` FROM messages m WHERE m.message_id=? ORDER BY m.id DESC LIMIT 1`, key))
 }
 
 // --- Sichere Absender -----------------------------------------------------------------

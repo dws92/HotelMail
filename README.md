@@ -126,6 +126,16 @@ nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `g
 - **Passwörter** der Mitarbeiter: Argon2id (aktuelle OWASP-Empfehlung)
 - **Postfach-Passwörter** (IMAP/SMTP): AES-256-GCM verschlüsselt; der Schlüssel liegt
   *nicht* in der Datenbank, sondern in `master.key` (Rechte 0600)
+- **Vorschautexte und interne Notizen** (auch deren Auszug in Benachrichtigungen): ebenfalls
+  AES-256-GCM mit demselben Schlüssel. Ältere Datenbanken werden beim ersten Start einmalig im
+  Hintergrund nachverschlüsselt; danach wird die Datei neu geschrieben, damit kein alter Klartext in
+  freien Bereichen zurückbleibt. Gelöschte Einträge werden überschrieben (`secure_delete`).
+  Kosten: etwa 3 µs pro Mail in der Liste – nicht spürbar.
+  **Wichtig:** Ohne `master.key` sind Notizen und Vorschauen nicht mehr lesbar – den Schlüssel
+  getrennt von der Datensicherung der Datenbank aufbewahren.
+- **Nicht verschlüsselt** (sonst gäbe es keine schnelle Suche und Sortierung): Betreff, Absender,
+  Empfänger, Datum, Anhangsnamen und der Suchindex. Dafür die Festplatte verschlüsseln
+  (BitLocker/LUKS). Vollständige Mailtexte und Anhänge speichert HotelMail gar nicht.
 - **Login-Bremse**: nach 8 Fehlversuchen pro Benutzer bzw. 20 pro IP 15 Minuten Sperre;
   gleiche Antwortzeit für existierende/nicht existierende Benutzer
 - **Sitzungen**: zufälliges Token, in der DB nur als Hash; Cookie `__Host-`, `Secure`,
