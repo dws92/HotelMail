@@ -2508,11 +2508,12 @@ function fillService(d) {
 $("#service-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   showErr("#service-error", null);
-  if (!confirm("Gleich erscheint AM BILDSCHIRM DES SERVERS die Windows-Abfrage „Möchten Sie zulassen, dass durch diese App Änderungen an Ihrem Gerät vorgenommen werden?“. " +
-    "Bitte dort mit „Ja“ bestätigen.\n\nDanach schließt sich das HotelMail-Fenster und HotelMail läuft als Windows-Dienst weiter. Fortfahren?")) return;
+  if (!confirm("Je nach Windows-Einstellung erscheint gleich AM BILDSCHIRM DES SERVERS die Abfrage „Möchten Sie zulassen, dass durch diese App Änderungen an Ihrem Gerät vorgenommen werden?“ – " +
+    "dann bitte dort mit „Ja“ bestätigen. Beim Windows-Konto „Administrator“ erscheint meist keine Abfrage, dann geht es direkt weiter.\n\n" +
+    "Danach schließt sich das HotelMail-Fenster und HotelMail läuft als Windows-Dienst weiter. Fortfahren?")) return;
   const btn = $("#service-install");
   btn.disabled = true;
-  $("#service-state").replaceChildren(h("p", { class: "busy-line" }, "Warte auf die Bestätigung am Server … (die Windows-Abfrage erscheint dort am Bildschirm)"));
+  $("#service-state").replaceChildren(h("p", { class: "busy-line" }, "Dienst wird eingerichtet … (falls am Server eine Windows-Abfrage erscheint, dort mit „Ja“ bestätigen)"));
   try {
     await api("POST", "/api/admin/dienst/einrichten", {});
     $("#service-state").replaceChildren(h("p", { class: "busy-line" }, "Eingerichtet – HotelMail startet jetzt als Windows-Dienst neu …"));

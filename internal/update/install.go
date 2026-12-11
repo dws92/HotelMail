@@ -121,7 +121,7 @@ func (c *Client) download(ctx context.Context, u string, limit int64, w io.Write
 	defer res.Body.Close()
 	switch {
 	case res.StatusCode == http.StatusNotFound:
-		return errors.New("noch kein Release veröffentlicht")
+		return errors.New("kein Release gefunden – entweder ist noch keins veröffentlicht, oder das GitHub-Repository ist privat (Updates brauchen ein öffentliches Repository)")
 	case res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusTooManyRequests:
 		return errors.New("GitHub hat die Anfrage abgelehnt (zu viele Anfragen?) – später erneut versuchen")
 	case res.StatusCode != http.StatusOK:
