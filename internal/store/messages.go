@@ -30,6 +30,8 @@ type Message struct {
 	Snippet     string `json:"snippet"`
 	ThreadID    string `json:"-"`
 	Importance  int    `json:"importance"` // vom Absender: 1 hoch, -1 niedrig
+	Phish       int    `json:"phish"`      // Phishing-Risiko 0–100
+	Spam        int    `json:"spam"`       // Spam-Risiko 0–100
 
 	// aus der Team-Funktion (nicht im IMAP)
 	Comments   int    `json:"comments"`
@@ -45,12 +47,12 @@ type IndexDoc struct {
 	Body string
 }
 
-const msgCols = `m.id,m.folder_id,m.uid,m.message_id,m.in_reply_to,m.refs,m.subject,m.from_name,m.from_addr,m.to_list,m.cc_list,m.date,m.size,m.seen,m.flagged,m.answered,m.has_attach,m.attach_names,m.snippet,m.thread_id,m.importance,m.received`
+const msgCols = `m.id,m.folder_id,m.uid,m.message_id,m.in_reply_to,m.refs,m.subject,m.from_name,m.from_addr,m.to_list,m.cc_list,m.date,m.size,m.seen,m.flagged,m.answered,m.has_attach,m.attach_names,m.snippet,m.thread_id,m.importance,m.received,m.phish,m.spam`
 
 func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	m := &Message{}
 	err := sc.Scan(&m.ID, &m.FolderID, &m.UID, &m.MessageID, &m.InReplyTo, &m.References, &m.Subject, &m.FromName, &m.FromAddr,
-		&m.To, &m.Cc, &m.Date, &m.Size, &m.Seen, &m.Flagged, &m.Answered, &m.HasAttach, &m.AttachNames, &m.Snippet, &m.ThreadID, &m.Importance, &m.Received)
+		&m.To, &m.Cc, &m.Date, &m.Size, &m.Seen, &m.Flagged, &m.Answered, &m.HasAttach, &m.AttachNames, &m.Snippet, &m.ThreadID, &m.Importance, &m.Received, &m.Phish, &m.Spam)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -68,8 +70,8 @@ func (s *Store) InsertMessages(ctx context.Context, msgs []*Message, docs []Inde
 		return err
 	}
 	defer tx.Rollback()
-	ins, err := tx.PrepareContext(ctx, `INSERT INTO messages(folder_id,uid,message_id,in_reply_to,refs,subject,from_name,from_addr,to_list,cc_list,date,size,seen,flagged,answered,has_attach,attach_names,snippet,thread_id,importance,received,sort_from,sort_to)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(folder_id,uid) DO NOTHING`)
+	ins, err := tx.PrepareContext(ctx, `INSERT INTO messages(folder_id,uid,message_id,in_reply_to,refs,subject,from_name,from_addr,to_list,cc_list,date,size,seen,flagged,answered,has_attach,attach_names,snippet,thread_id,importance,received,sort_from,sort_to,phish,spam)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(folder_id,uid) DO NOTHING`)
 	if err != nil {
 		return err
 	}
@@ -86,7 +88,7 @@ func (s *Store) InsertMessages(ctx context.Context, msgs []*Message, docs []Inde
 		}
 		res, err := ins.ExecContext(ctx, m.FolderID, m.UID, m.MessageID, m.InReplyTo, m.References, m.Subject, m.FromName, m.FromAddr,
 			m.To, m.Cc, m.Date, m.Size, m.Seen, m.Flagged, m.Answered, m.HasAttach, m.AttachNames, m.Snippet, m.ThreadID, m.Importance,
-			m.Received, senderKey(m.FromName, m.FromAddr), SortKey(m.To))
+			m.Received, senderKey(m.FromName, m.FromAddr), SortKey(m.To), m.Phish, m.Spam)
 		if err != nil {
 			return err
 		}
@@ -207,6 +209,12 @@ func (s *Store) ListFolder(ctx context.Context, folderID int64, so Sort, cursor 
 	q += cond + so.orderBy() + ` LIMIT ?`
 	args = append(append(args, cargs...), limit)
 	return s.queryPage(ctx, so, q, limit, args...)
+}
+
+// SetRisk speichert die (verfeinerte) Spam-/Phishing-Einschätzung.
+func (s *Store) SetRisk(ctx context.Context, id int64, phish, spam int) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE messages SET phish=?, spam=? WHERE id=?`, phish, spam, id)
+	return err
 }
 
 // NeedsReceived: Ordner, deren Eingangsdaten nach dem Update noch vom

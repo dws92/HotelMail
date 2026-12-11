@@ -328,3 +328,40 @@ legend { font-weight: 600; padding: 0 6px; }
 @media (hover: none) {
   .msg.selected .quick-actions { display: flex; }
 }
+
+/* --- Spam-/Phishing-Hinweis --- */
+.risk-tag { font-size: .75em; font-weight: 600; padding: 0 5px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; white-space: nowrap; }
+.risk-tag.phish { background: #c62828; color: #fff; }
+.risk-tag.warn { border: 1px solid #d9751a; color: #b35c0e; }
+.risk-tag.spam { border: 1px solid var(--line); color: var(--muted); }
+.risk-banner { padding: 10px 18px; border-bottom: 1px solid var(--line); font-size: .92em; }
+.risk-banner.high { background: #fdecea; color: #7f1d1d; border-left: 4px solid #c62828; }
+.risk-banner.mid { background: #fff4e5; color: #7a3e00; border-left: 4px solid #e08a1e; }
+.risk-banner.spam { background: var(--warn-bg); color: var(--warn-fg); border-left: 4px solid var(--muted); }
+.dark .risk-banner.high { background: #3a1616; color: #ffc9c4; }
+.dark .risk-banner.mid { background: #3a2a12; color: #ffd9a8; }
+.risk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.risk-head strong { font-size: 1.05em; }
+.risk-meter { display: inline-flex; align-items: center; gap: 8px; font-size: .9em; }
+.risk-bar { width: 90px; height: 7px; border-radius: 4px; background: rgba(127,127,127,.25); overflow: hidden; }
+.risk-fill { display: block; height: 100%; background: currentColor; }
+.risk-banner ul { margin: 6px 0 4px; padding-left: 20px; }
+.risk-banner p { margin: 4px 0; }
+.risk-actions button { padding: 2px 10px; font-size: .92em; color: inherit; border-color: currentColor; background: transparent; margin-top: 4px; }
+
+/* --- Regeln --- */
+.rule-list { list-style: none; padding: 0; margin: 12px 0; max-width: 860px; }
+.rule { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px; margin-bottom: 8px; background: var(--panel); }
+.rule.off { opacity: .6; }
+.rule-main { display: grid; gap: 3px; min-width: 0; }
+.rule-main .chip { margin-left: 8px; font-weight: 400; font-size: .8em; }
+.rule-ctl { display: flex; flex-wrap: wrap; gap: 4px; flex: none; }
+.rule-ctl button { padding: 2px 8px; }
+.rule-ctl button:disabled { opacity: .35; }
+.actions.left { justify-content: flex-start; }
+.rule-dialog { width: 600px; }
+.rule-dialog form { display: grid; gap: 10px; }
+.rule-conds { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px 10px; display: grid; gap: 6px; }
+.rule-conds legend { padding: 0 4px; color: var(--muted); font-size: .9em; }
+.cond-row { display: grid; grid-template-columns: 170px 1fr auto; gap: 6px; }
+.rule-conds > button { justify-self: start; }

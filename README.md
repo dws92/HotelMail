@@ -41,6 +41,18 @@ Millisekunden antwortet.
   die Suche hat eine eigene. Eingangsdatum = Zeitpunkt, zu dem die Mail beim Server ankam (nicht das
   vom Absender eingetragene Datum); weicht beides stark ab, zeigt die Mail zusätzlich „Eingang“.
   Auch bei 100.000 Mails in einem Ordner dauert eine Seite nur Millisekunden.
+- **Regeln (Auto-Sortierer)** wie in Outlook: „Wenn Absender / Betreff / Empfänger enthält … dann verschieben
+  nach Ordner X (und als gelesen markieren)“, bis zu 5 Bedingungen pro Regel. Direkt an einer Mail mit
+  „Regel …“ anlegen (Absender ist vorausgefüllt, Vorschau zeigt, welche Mails passen) oder unter
+  Einstellungen → Regeln. Greift beim Abruf auf neu eintreffende Mails im Posteingang; auf Wunsch sofort
+  auch auf die vorhandenen. Erste passende Regel gewinnt, Reihenfolge änderbar, Trefferzähler, Protokoll.
+- **Spam- und Phishing-Einschätzung** für jede Mail mit Begründung, z. B. „Der Name nennt Booking.com,
+  die Mail kommt aber von booking-guest-verify.com“. Geprüft werden u. a. Absendername gegen Adresse,
+  nachgemachte Domains (b00king.com, booking.com-verify.ru), Antwortadresse, SPF/DKIM/DMARC-Ergebnis
+  des Mailservers, Urteil des Spamfilters (SpamAssassin/Plesk), Links, deren Text eine andere Adresse
+  zeigt als ihr Ziel, gefährliche Anhänge und typische Formulierungen. In der Liste erscheint
+  „Phishing?“, „Verdächtig“ oder „Spam?“. Bei starkem Verdacht wird die Mail als Text ohne anklickbare
+  Links angezeigt, Bilder bleiben blockiert – auch bei „sicheren Absendern“.
 - **Schnellaktionen beim Überfahren** einer Mail in der Liste: roter Knopf = in den Papierkorb,
   oranger Knopf = in den Spam-Ordner. Im Spam-Ordner holt der orange Knopf die Mail zurück in den
   Posteingang, im Papierkorb löscht der rote endgültig (mit Rückfrage). Auf Touch-Geräten erscheinen

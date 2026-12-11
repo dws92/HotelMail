@@ -17,6 +17,7 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 
 	"hotelmail/internal/mailparse"
+	"hotelmail/internal/risk"
 	"hotelmail/internal/secret"
 	"hotelmail/internal/store"
 )
@@ -211,6 +212,10 @@ func guessSpecial(name string) string {
 }
 
 func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.Folder, condstore bool) error {
+	// Regeln nur für Mails, die nach dem ersten Einlesen neu ankommen –
+	// sonst würde der erste Start den ganzen alten Posteingang umsortieren.
+	applyRules := strings.EqualFold(f.Name, "INBOX") && f.UIDNext != 0
+	var fresh []*store.Message
 	sel, err := c.Select(f.Name, &imap.SelectOptions{ReadOnly: true, CondStore: condstore}).Wait()
 	if err != nil {
 		return err
@@ -272,8 +277,12 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 				return ctx.Err()
 			}
 			end := min(i+batchSize, len(missing))
-			if err := s.fetchBatch(ctx, c, f, missing[i:end]); err != nil {
+			got, err := s.fetchBatch(ctx, c, f, missing[i:end])
+			if err != nil {
 				return err
+			}
+			if applyRules {
+				fresh = append(fresh, got...)
 			}
 			if err := s.st.RecountFolder(ctx, f.ID); err != nil {
 				return err
@@ -281,6 +290,12 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 		}
 		if len(missing) > 0 {
 			s.log.Info("Ordner abgeglichen", "ordner", f.Name, "neu", len(missing), "entfernt", len(gone))
+		}
+	}
+
+	if len(fresh) > 0 {
+		if err := s.runRules(ctx, c, f, fresh); err != nil {
+			s.log.Warn("Regeln konnten nicht angewendet werden", "fehler", err)
 		}
 	}
 
@@ -360,12 +375,15 @@ type textPart struct {
 
 func (t textPart) key() string { return fmt.Sprint(t.path) }
 
-var refsSection = &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"References", "X-Priority", "Importance", "Priority"}, Peek: true}
+var refsSection = &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader,
+	HeaderFields: append([]string{"References", "X-Priority", "Importance", "Priority"}, risk.HeaderNames...), Peek: true}
 
-// headerInfo liest References und die vom Absender gesetzte Wichtigkeit.
-func headerInfo(raw []byte) (refs string, importance int) {
+// headerInfo liest References, die vom Absender gesetzte Wichtigkeit und
+// die Kopfzeilen für die Spam-/Phishing-Einschätzung.
+func headerInfo(raw []byte) (refs string, importance int, rh risk.Headers) {
 	tp := textproto.NewReader(bufio.NewReader(bytes.NewReader(append(raw, '\r', '\n'))))
 	h, _ := tp.ReadMIMEHeader() // Teilergebnis genügt auch bei Fehlern
+	rh = risk.HeadersFrom(func(k string) []string { return h.Values(k) })
 	refs = strings.Join(strings.Fields(h.Get("References")), " ")
 	xp := strings.TrimSpace(h.Get("X-Priority"))
 	imp := strings.ToLower(h.Get("Importance") + " " + h.Get("Priority"))
@@ -379,7 +397,75 @@ func headerInfo(raw []byte) (refs string, importance int) {
 	return
 }
 
-func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.Folder, uids []imap.UID) error {
+// runRules verschiebt neue Mails gemäß den Regeln des Postfachs.
+func (s *Syncer) runRules(ctx context.Context, c *imapclient.Client, f *store.Folder, fresh []*store.Message) error {
+	rules, err := s.st.Rules(ctx, f.AccountID)
+	if err != nil || len(rules) == 0 {
+		return err
+	}
+	folders, err := s.st.Folders(ctx, f.AccountID)
+	if err != nil {
+		return err
+	}
+	byID := map[int64]*store.Folder{}
+	for _, x := range folders {
+		byID[x.ID] = x
+	}
+	type batch struct {
+		rule *store.Rule
+		dst  *store.Folder
+		uids []imap.UID
+		ids  []int64
+	}
+	var order []int64
+	groups := map[int64]*batch{}
+	for _, m := range fresh {
+		r := store.FirstMatch(rules, m)
+		if m.ID == 0 || r == nil {
+			continue
+		}
+		dst := byID[r.FolderID]
+		if dst == nil || dst.ID == f.ID || dst.NoSelect {
+			continue
+		}
+		g := groups[r.ID]
+		if g == nil {
+			g = &batch{rule: r, dst: dst}
+			groups[r.ID] = g
+			order = append(order, r.ID)
+		}
+		g.uids = append(g.uids, imap.UID(m.UID))
+		g.ids = append(g.ids, m.ID)
+	}
+	if len(order) == 0 {
+		return nil
+	}
+	// Bis hier war der Ordner nur lesend geöffnet.
+	if _, err := c.Select(f.Name, nil).Wait(); err != nil {
+		return err
+	}
+	for _, id := range order {
+		g := groups[id]
+		set := imap.UIDSetNum(g.uids...)
+		if g.rule.MarkRead {
+			if err := c.Store(set, &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagSeen}}, nil).Close(); err != nil {
+				return err
+			}
+		}
+		if _, err := c.Move(set, g.dst.Name).Wait(); err != nil {
+			s.log.Warn("Regel: Verschieben fehlgeschlagen", "regel", g.rule.Name, "ziel", g.dst.Name, "fehler", err)
+			continue
+		}
+		if err := s.st.DeleteMessages(ctx, g.ids); err != nil {
+			return err
+		}
+		s.st.RuleHit(ctx, g.rule.ID, len(g.ids))
+		s.log.Info("Regel angewendet", "regel", g.rule.Name, "ziel", g.dst.Name, "mails", len(g.ids))
+	}
+	return nil
+}
+
+func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.Folder, uids []imap.UID) ([]*store.Message, error) {
 	set := imap.UIDSetNum(uids...)
 	msgs, err := c.Fetch(set, &imap.FetchOptions{
 		UID: true, Flags: true, Envelope: true, InternalDate: true, RFC822Size: true,
@@ -387,11 +473,13 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		BodySection:   []*imap.FetchItemBodySection{refsSection},
 	}).Collect()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	out := make([]*store.Message, 0, len(msgs))
 	parts := make([]*textPart, 0, len(msgs))
+	riskH := make([]risk.Headers, 0, len(msgs))
+	attNames := make([][]string, 0, len(msgs))
 	for _, m := range msgs {
 		sm := &store.Message{FolderID: f.ID, UID: uint32(m.UID), Size: m.RFC822Size}
 		fu := flagUpdate(uint32(m.UID), m.Flags)
@@ -418,8 +506,9 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		if !m.InternalDate.IsZero() {
 			sm.Received = m.InternalDate.Unix()
 		}
+		var rh risk.Headers
 		if raw := m.FindBodySection(refsSection); raw != nil {
-			sm.References, sm.Importance = headerInfo(raw)
+			sm.References, sm.Importance, rh = headerInfo(raw)
 		}
 		var tp *textPart
 		var names []string
@@ -430,6 +519,8 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		sm.AttachNames = strings.Join(names, ", ")
 		out = append(out, sm)
 		parts = append(parts, tp)
+		riskH = append(riskH, rh)
+		attNames = append(attNames, names)
 	}
 
 	// Textteile laden – gruppiert nach Teilpfad, damit es wenige Befehle sind.
@@ -451,7 +542,7 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		}
 		res, err := c.Fetch(gset, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{sec}}).Collect()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, r := range res {
 			i, ok := byUID[uint32(r.UID)]
@@ -476,8 +567,12 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 	for i, m := range out {
 		m.Snippet = mailparse.Snippet(texts[i], 180)
 		docs[i] = store.IndexDoc{Body: texts[i]}
+		// Erste Einschätzung ohne Links; beim Öffnen wird sie mit der ganzen Mail verfeinert.
+		r := risk.Analyze(risk.Input{FromName: m.FromName, FromAddr: m.FromAddr, Subject: m.Subject, Text: texts[i],
+			Attachments: attNames[i], H: riskH[i]})
+		m.Phish, m.Spam = r.Phish, r.Spam
 	}
-	return s.st.InsertMessages(ctx, out, docs)
+	return out, s.st.InsertMessages(ctx, out, docs)
 }
 
 // analyze sucht den besten Textteil (text/plain bevorzugt) und die Namen der Anhänge.

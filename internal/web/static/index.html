@@ -83,6 +83,7 @@
       <button data-tab="darstellung">Farben &amp; Darstellung</button>
       <button data-tab="vorlagen">Vorlagen</button>
       <button data-tab="sicher">Sichere Absender</button>
+      <button data-tab="regeln">Regeln (Auto-Sortierer)</button>
       <div class="set-nav-title admin-only">Verwaltung</div>
       <button data-tab="signaturen" class="admin-only">Absender &amp; Signaturen</button>
       <button data-tab="benutzer" class="admin-only">Benutzer</button>
@@ -203,6 +204,16 @@
   <p id="safesender-error" class="error" hidden></p>
   <ul id="safesender-list" class="identity-list"></ul>
 
+    </div>
+
+    <div class="set-panel" data-panel="regeln" hidden>
+      <h2>Regeln (Auto-Sortierer)</h2>
+      <p class="hint">Neue Mails im Posteingang werden beim Abruf automatisch in den gewählten Ordner verschoben – wie die Regeln in Outlook.
+        Es gilt die erste passende Regel; die Reihenfolge lässt sich mit den Pfeilen ändern. Regeln gelten für das ganze Postfach
+        <b id="rules-account-name"></b> und damit für alle Kollegen. Am schnellsten legt man eine Regel direkt an einer Mail an
+        (Knopf „Regel …“ über der Mail).</p>
+      <div class="actions left"><button type="button" id="rule-new" class="primary">Neue Regel</button></div>
+      <ul id="rule-list" class="rule-list"></ul>
     </div>
 
     <div class="set-panel" data-panel="signaturen" hidden>
@@ -414,6 +425,28 @@
 
 
 <!-- Platzhalter beim Einfügen einer Vorlage ausfüllen -->
+<dialog id="rule-dialog" class="rule-dialog">
+  <form id="rule-form">
+    <h2 id="rule-title">Neue Regel</h2>
+    <label>Name der Regel<input name="name" maxlength="80" placeholder="z. B. Rechnungen Getränke Mayer"></label>
+    <fieldset class="rule-conds">
+      <legend>Wenn eine neue Mail im Posteingang …</legend>
+      <div id="rule-conds"></div>
+      <button type="button" id="rule-add-cond" class="ghost">+ weitere Bedingung</button>
+    </fieldset>
+    <label>… dann verschieben nach<select name="folderId" required></select></label>
+    <label class="check"><input type="checkbox" name="markRead"> und als gelesen markieren</label>
+    <label class="check"><input type="checkbox" name="enabled"> Regel ist eingeschaltet</label>
+    <label class="check" id="rule-apply-row"><input type="checkbox" name="applyNow"> Auch auf die Mails anwenden, die schon im Posteingang liegen</label>
+    <p class="hint" id="rule-preview"></p>
+    <p id="rule-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="rule-cancel" class="ghost">Abbrechen</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="placeholders-dlg">
   <form id="placeholders-form">
     <h2>Vorlage ausfüllen</h2>

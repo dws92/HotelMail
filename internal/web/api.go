@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"mime"
 	"net/http"
 	"net/mail"
@@ -16,6 +17,7 @@ import (
 
 	"hotelmail/internal/auth"
 	"hotelmail/internal/mailparse"
+	"hotelmail/internal/risk"
 	"hotelmail/internal/smtpx"
 	"hotelmail/internal/store"
 )
@@ -223,10 +225,22 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 			atts = append(atts, a)
 		}
 	}
+	// Vollständige Spam-/Phishing-Einschätzung (mit Links und allen Anhängen)
+	names := make([]string, 0, len(p.Attachments))
+	for _, a := range p.Attachments {
+		names = append(names, a.Filename)
+	}
+	rk := risk.Analyze(risk.Input{FromName: m.FromName, FromAddr: m.FromAddr, Subject: m.Subject, Text: text,
+		HTML: p.HTML, Attachments: names, H: p.RiskHeaders})
+	if rk.Phish != m.Phish || rk.Spam != m.Spam {
+		_ = s.st.SetRisk(r.Context(), m.ID, rk.Phish, rk.Spam)
+		m.Phish, m.Spam = rk.Phish, rk.Spam
+	}
 	writeJSON(w, map[string]any{
 		"message": m, "folder": f, "attachments": atts, "text": text,
 		"references": p.References, "hasHtml": p.HTML != "",
 		"trusted": s.st.IsSafeSender(r.Context(), m.FromAddr),
+		"risk":    rk,
 	})
 }
 
@@ -240,7 +254,9 @@ func (s *Server) handleMessageBody(w http.ResponseWriter, r *http.Request) {
 	}
 	img := "data:"
 	// Externe Bilder: auf ausdrücklichen Klick oder bei sicheren Absendern (wie Outlook)
-	if r.URL.Query().Get("images") == "1" || s.st.IsSafeSender(r.Context(), m.FromAddr) {
+	// Bei Phishing-Verdacht keine automatischen Bilder, auch nicht für "sichere" Absender
+	// (der Name kann gefälscht sein).
+	if r.URL.Query().Get("images") == "1" || (s.st.IsSafeSender(r.Context(), m.FromAddr) && m.Phish < risk.Suspicious) {
 		img = "data: https: http:"
 	}
 	textOnly := r.URL.Query().Get("mode") == "text"
@@ -258,7 +274,12 @@ func (s *Server) handleMessageBody(w http.ResponseWriter, r *http.Request) {
 		if t == "" {
 			t = mailparse.HTMLToText(p.HTML)
 		}
-		fmt.Fprint(w, (&mailparse.Parsed{Text: t}).SafeHTML())
+		if m.Phish >= risk.Likely {
+			// Phishing-Verdacht: Adressen nur als Text, nicht anklickbar
+			fmt.Fprint(w, `<pre class="hm-plain">`+html.EscapeString(t)+`</pre>`)
+		} else {
+			fmt.Fprint(w, (&mailparse.Parsed{Text: t}).SafeHTML())
+		}
 	} else {
 		fmt.Fprint(w, p.SafeHTML())
 	}

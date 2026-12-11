@@ -546,6 +546,7 @@ function msgItem(m, forMe) {
       m.answered ? h("span", { title: "Beantwortet" }, icon("reply")) : null,
       m.hasAttach ? h("span", { title: "Anhang" }, icon("clip")) : null),
     prioTag(m.priority),
+    riskTag(m),
     state.query || forMe ? h("span", { class: "folderchip" }, folderPath(m.folderId)) : null,
     m.subject || "(kein Betreff)"),
   forMe && state.notes[m.id]?.text
@@ -607,6 +608,13 @@ async function openMessage(id) {
     return;
   }
   if (state.selectedId !== id) return;
+  // Bei starkem Phishing-Verdacht zuerst nur als Text (ohne anklickbare Links)
+  if ((data.risk?.phish || 0) >= RISK_LIKELY) data.textMode = true;
+  const listed = state.messages.find((x) => x.id === id);
+  if (listed && (listed.phish !== data.message.phish || listed.spam !== data.message.spam)) {
+    listed.phish = data.message.phish; listed.spam = data.message.spam;
+    renderList();
+  }
   state.current = data;
   state.team = null;
   renderReader(data, false);
@@ -651,10 +659,13 @@ function renderReader(data, images) {
     h("button", { onclick: () => toggleFlag(m, "flagged") }, m.flagged ? "Markierung entfernen" : "Markieren"),
     moveSel,
     prioSelect(m),
+    h("button", { title: "Mails wie diese künftig automatisch einsortieren", onclick: () => openRuleDialog(ruleFromMail(m)) }, "Regel …"),
     h("button", { class: "danger", onclick: () => deleteMessage(m.id) }, "Löschen"));
 
   const parts = [h("div", { class: "rd-head" }, h("h2", {}, prioTag(m.priority), m.subject || "(kein Betreff)"), meta, actions),
     h("div", { id: "collision", class: "rd-collision", hidden: true })];
+  const rb = riskBanner(data);
+  if (rb) parts.push(rb);
   if (m.importance > 0 && !m.priority) {
     parts.push(h("div", { class: "rd-notice" }, "Der Absender hat diese Mail als wichtig gekennzeichnet.",
       h("button", { onclick: () => setPriority(m, 2).then(() => renderReader(data, images)) }, "Priorität „Hoch“ setzen")));
@@ -671,8 +682,12 @@ function renderReader(data, images) {
       textMode ? "Als HTML anzeigen" : "Als Text anzeigen");
     if (textMode) {
       parts.push(h("div", { class: "rd-notice" }, "Nur-Text-Ansicht.", viewBtn));
-    } else if (data.trusted) {
+    } else if (data.trusted && (m.phish || 0) < RISK_SUSPICIOUS) {
       parts.push(h("div", { class: "rd-notice ok" }, "Sicherer Absender – Bilder werden angezeigt.", viewBtn));
+    } else if ((m.phish || 0) >= RISK_SUSPICIOUS && !images) {
+      // kein „Absender vertrauen“ anbieten – der Name kann gefälscht sein
+      parts.push(h("div", { class: "rd-notice" }, h("span", {}, "Externe Bilder wurden blockiert."),
+        h("button", { class: "ghost", onclick: () => renderReader(data, true) }, "Bilder trotzdem laden"), viewBtn));
     } else if (!images) {
       parts.push(h("div", { class: "rd-notice" },
         h("span", {}, "Externe Bilder wurden zum Schutz vor Tracking blockiert."),
@@ -1672,6 +1687,7 @@ $("#theme-reset").addEventListener("click", async () => {
 // „Zurück“ im Browser funktionieren.
 const adminTabs = ["signaturen", "benutzer", "postfaecher", "system"];
 const tabLoaders = {
+  regeln: openRules,
   profil: openProfile,
   darstellung: openDarstellung,
   vorlagen: openTemplates,
@@ -2001,6 +2017,184 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
   else if (e.key === "Delete" && state.selectedId) deleteMessage(state.selectedId);
 });
+
+// --- Spam-/Phishing-Einschätzung -----------------------------------------------------
+const RISK_SUSPICIOUS = 35, RISK_LIKELY = 60;
+
+function riskTag(m) {
+  if ((m.phish || 0) >= RISK_LIKELY) return h("span", { class: "risk-tag phish", title: `Phishing-Risiko ${m.phish} %` }, "Phishing?");
+  if ((m.phish || 0) >= RISK_SUSPICIOUS) return h("span", { class: "risk-tag warn", title: `Phishing-Risiko ${m.phish} %` }, "Verdächtig");
+  if ((m.spam || 0) >= RISK_LIKELY) return h("span", { class: "risk-tag spam", title: `Spam-Risiko ${m.spam} %` }, "Spam?");
+  return null;
+}
+
+function riskBanner(data) {
+  const r = data.risk;
+  const m = data.message;
+  if (!r) return null;
+  const phish = r.phish >= RISK_SUSPICIOUS;
+  const spam = !phish && r.spam >= RISK_SUSPICIOUS;
+  if (!phish && !spam) return null;
+  const level = phish
+    ? (r.phish >= RISK_LIKELY ? "Vorsicht: wahrscheinlich Phishing" : "Achtung: diese Mail ist verdächtig")
+    : (r.spam >= RISK_LIKELY ? "Wahrscheinlich Spam" : "Möglicherweise Spam");
+  const pct = phish ? r.phish : r.spam;
+  const spamFolder = specialFolder("\\Junk", "spam", "junk", "junk-e-mail");
+  const cls = "risk-banner " + (phish ? (r.phish >= RISK_LIKELY ? "high" : "mid") : "spam");
+  const fill = h("span", { class: "risk-fill" });
+  fill.style.width = pct + "%";
+  return h("div", { class: cls, role: "alert" },
+    h("div", { class: "risk-head" },
+      h("strong", {}, level),
+      h("span", { class: "risk-meter", title: "Einschätzung anhand der unten genannten Hinweise" },
+        h("span", { class: "risk-bar" }, fill),
+        `${phish ? "Phishing" : "Spam"}-Risiko ${pct} %`)),
+    h("ul", {}, r.reasons.map((x) => h("li", {}, x))),
+    phish ? h("p", {}, "Keine Links anklicken, keine Anhänge öffnen und keine Zugangs- oder Kartendaten eingeben. "
+      + "Im Zweifel direkt beim Absender nachsehen – z. B. im Booking.com-Extranet über die gewohnte Adresse, nicht über diese Mail."
+      + (data.textMode && r.phish >= RISK_LIKELY ? " Die Mail wird deshalb als reiner Text ohne anklickbare Links angezeigt." : "")) : null,
+    spamFolder && spamFolder.id !== m.folderId
+      ? h("div", { class: "risk-actions" },
+        h("button", { onclick: async () => {
+          await moveMessage(m.id, spamFolder.id);
+          $("#reader").replaceChildren(h("div", { class: "empty" }, "In den Spam-Ordner verschoben"));
+        } }, "In den Spam-Ordner"))
+      : null);
+}
+
+// --- Regeln (Auto-Sortierer) ------------------------------------------------------------
+const ruleFieldNames = { from: "Absender enthält", subject: "Betreff enthält", to: "Empfänger enthält" };
+let ruleEditing = null;
+
+function ruleFromMail(m) {
+  return { id: 0, accountId: state.accountId, name: m.fromName || m.fromAddr, enabled: true, markRead: false,
+    folderId: 0, conds: [{ field: "from", value: m.fromAddr }], applyNow: true };
+}
+
+function ruleSummary(r) {
+  const c = r.conds.map((x) => `${ruleFieldNames[x.field] || x.field} „${x.value}“`).join(" und ");
+  return `Wenn ${c} → ${folderPath(r.folderId) || "?"}${r.markRead ? " (als gelesen)" : ""}`;
+}
+
+function condRow(c) {
+  const row = h("div", { class: "cond-row" },
+    h("select", { name: "field", "aria-label": "Bedingung" },
+      ...Object.entries(ruleFieldNames).map(([k, v]) => h("option", { value: k, selected: k === c.field }, v))),
+    h("input", { name: "value", value: c.value || "", maxlength: "200", placeholder: "z. B. @booking.com oder Rechnung", "aria-label": "Suchbegriff" }),
+    h("button", { type: "button", class: "ghost", title: "Bedingung entfernen", onclick: () => { row.remove(); rulePreview(); } }, "×"));
+  return row;
+}
+
+function ruleFromForm() {
+  const f = $("#rule-form");
+  return {
+    id: ruleEditing?.id || 0, accountId: ruleEditing?.accountId || state.accountId,
+    name: f.name.value, folderId: +f.folderId.value || 0, markRead: f.markRead.checked, enabled: f.enabled.checked,
+    applyNow: f.applyNow.checked,
+    conds: [...document.querySelectorAll("#rule-conds .cond-row")].map((r) => ({
+      field: r.querySelector("select").value, value: r.querySelector("input").value })),
+  };
+}
+
+function openRuleDialog(rule) {
+  ruleEditing = rule;
+  const f = $("#rule-form");
+  $("#rule-title").textContent = rule.id ? "Regel bearbeiten" : "Neue Regel";
+  f.name.value = rule.name || "";
+  f.markRead.checked = !!rule.markRead;
+  f.enabled.checked = rule.enabled !== false;
+  f.applyNow.checked = rule.id ? false : rule.applyNow !== false;
+  $("#rule-conds").replaceChildren(...(rule.conds.length ? rule.conds : [{ field: "from", value: "" }]).map(condRow));
+  const inbox = state.folders.find((x) => x.name.toUpperCase() === "INBOX");
+  f.folderId.replaceChildren(h("option", { value: "" }, "Ordner wählen …"),
+    ...sortFolders(state.folders).filter((x) => !x.noSelect && x.id !== inbox?.id)
+      .map((x) => h("option", { value: x.id, selected: x.id === rule.folderId }, "  ".repeat(x.depth) + folderLabel(x)[0])));
+  showErr("#rule-error", null);
+  $("#rule-preview").textContent = "";
+  $("#rule-dialog").showModal();
+  rulePreview();
+}
+
+let rulePreviewTimer = 0;
+function rulePreview() {
+  clearTimeout(rulePreviewTimer);
+  rulePreviewTimer = setTimeout(async () => {
+    const r = ruleFromForm();
+    if (!r.conds.some((c) => c.value.trim())) { $("#rule-preview").textContent = ""; return; }
+    try {
+      const p = await api("POST", "/api/rules/preview", r);
+      $("#rule-preview").textContent = p.count
+        ? `Passt im Moment auf ${p.count} Mail${p.count === 1 ? "" : "s"} im Posteingang, z. B. „${p.examples.slice(0, 3).join("“, „")}“.`
+        : "Passt im Moment auf keine Mail im Posteingang.";
+    } catch (_) { /* Vorschau ist nur eine Hilfe */ }
+  }, 300);
+}
+
+$("#rule-form").addEventListener("input", rulePreview);
+$("#rule-add-cond").addEventListener("click", () => {
+  if (document.querySelectorAll("#rule-conds .cond-row").length >= 5) return;
+  $("#rule-conds").append(condRow({ field: "subject", value: "" }));
+});
+$("#rule-cancel").addEventListener("click", () => $("#rule-dialog").close());
+$("#rule-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const r = ruleFromForm();
+  try {
+    const res = await api("POST", "/api/rules", r);
+    $("#rule-dialog").close();
+    let msg = "Regel gespeichert";
+    if (r.applyNow) msg += res.moved ? ` – ${res.moved} Mail${res.moved === 1 ? "" : "s"} verschoben` : " – keine vorhandene Mail passte";
+    if (res.error) msg += ". " + res.error;
+    if (res.moved) {
+      await refreshCounts();
+      await loadList();
+    }
+    status(msg, !!res.error);
+    if (!$("[data-panel=regeln]").hidden) openRules();
+  } catch (err) { showErr("#rule-error", err); }
+});
+
+async function openRules() {
+  const acc = state.accounts.find((a) => a.id === state.accountId);
+  $("#rules-account-name").textContent = acc ? `„${acc.name}“` : "";
+  let data;
+  try { data = await api("GET", `/api/rules?account=${state.accountId}`); } catch (err) { status(err.message, true); return; }
+  const rules = data.rules || [];
+  const list = $("#rule-list");
+  if (!rules.length) {
+    list.replaceChildren(h("li", { class: "hint" }, "Noch keine Regeln."));
+    return;
+  }
+  list.replaceChildren(...rules.map((r, i) => h("li", { class: "rule" + (r.enabled ? "" : " off") },
+    h("div", { class: "rule-main" },
+      h("strong", {}, r.name || "(ohne Namen)", r.enabled ? null : h("span", { class: "chip" }, "ausgeschaltet")),
+      h("div", {}, ruleSummary(r)),
+      h("small", { class: "hint" }, r.hits ? `${r.hits}× angewendet, zuletzt ${fmtDate(r.lastHit)}` : "noch nicht angewendet",
+        r.createdBy ? ` · angelegt von ${r.createdBy}` : "")),
+    h("div", { class: "rule-ctl" },
+      h("button", { class: "ghost", title: "nach oben", "aria-label": "nach oben", disabled: i === 0, onclick: () => moveRule(r.id, -1) }, icon("arrowUp")),
+      h("button", { class: "ghost", title: "nach unten", "aria-label": "nach unten", disabled: i === rules.length - 1, onclick: () => moveRule(r.id, 1) }, icon("arrowDown")),
+      h("button", { class: "ghost", onclick: () => runRule(r) }, "Jetzt anwenden"),
+      h("button", { class: "ghost", onclick: () => openRuleDialog(r) }, "Bearbeiten"),
+      h("button", { class: "ghost danger", onclick: () => deleteRule(r) }, "Löschen")))));
+}
+
+async function moveRule(id, dir) {
+  try { await api("POST", `/api/rules/${id}/move`, { dir }); openRules(); } catch (err) { status(err.message, true); }
+}
+async function runRule(r) {
+  try {
+    const res = await api("POST", `/api/rules/${r.id}/run`);
+    status(res.moved ? `${res.moved} Mail${res.moved === 1 ? "" : "s"} nach ${folderPath(r.folderId)} verschoben` : "Keine Mail im Posteingang passt zu dieser Regel");
+    refreshCounts();
+    openRules();
+  } catch (err) { status(err.message, true); }
+}
+async function deleteRule(r) {
+  if (!confirm(`Regel „${r.name || ruleSummary(r)}“ löschen?`)) return;
+  try { await api("DELETE", `/api/rules/${r.id}`); openRules(); } catch (err) { status(err.message, true); }
+}
+$("#rule-new").addEventListener("click", () => openRuleDialog({ id: 0, accountId: state.accountId, name: "", enabled: true, conds: [], folderId: 0, applyNow: true }));
 
 // Regelmäßig neue Mails anzeigen (nur wenn der Benutzer oben in der Liste ist)
 setInterval(async () => {

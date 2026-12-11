@@ -261,7 +261,7 @@ func TestHeaderInfo(t *testing.T) {
 		{"X-Priority: 3\r\nImportance: normal\r\n", "", 0},
 	}
 	for _, c := range cases {
-		refs, imp := headerInfo([]byte(c.raw))
+		refs, imp, _ := headerInfo([]byte(c.raw))
 		if refs != c.refs || imp != c.imp {
 			t.Errorf("%q: %q %d", c.raw, refs, imp)
 		}
@@ -293,5 +293,66 @@ func TestReceivedDate(t *testing.T) {
 	list, _, _ = e.st.ListFolder(ctx, f.ID, store.Sort{}, "", 10)
 	if list[0].Received != got.Unix() || e.st.NeedsReceived(ctx, f.ID) {
 		t.Fatalf("nachgeholt: %d", list[0].Received)
+	}
+}
+
+// Regeln greifen nur für neu eintreffende Mails im Posteingang.
+func TestRulesOnNewMail(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	appendMsg(t, e.admin, "INBOX", mailAttach) // schon vor der Regel da
+	e.sync(t)
+	inbox, _ := e.st.FolderByName(ctx, e.acc.ID, "INBOX")
+	archiv, _ := e.st.FolderByName(ctx, e.acc.ID, "Archiv")
+	if _, err := e.st.SaveRule(ctx, &store.Rule{AccountID: e.acc.ID, Name: "Lieferant", Enabled: true, MarkRead: true, FolderID: archiv.ID,
+		Conds: []store.RuleCond{{Field: "from", Value: "getraenke-mayer.de"}, {Field: "subject", Value: "rechnung"}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	// zweite Rechnung kommt neu an, dazu eine Mail, die nicht passt
+	appendMsg(t, e.admin, "INBOX", strings.Replace(mailAttach, "<c3@", "<c4@", 1))
+	appendMsg(t, e.admin, "INBOX", mailPlain)
+	e.sync(t)
+	inbox, _ = e.st.FolderByName(ctx, e.acc.ID, "INBOX")
+	archiv, _ = e.st.FolderByName(ctx, e.acc.ID, "Archiv")
+	if inbox.Total != 2 || archiv.Total != 1 || archiv.Unread != 0 {
+		t.Fatalf("Posteingang %d, Archiv %d/%d ungelesen", inbox.Total, archiv.Total, archiv.Unread)
+	}
+	list, _, _ := e.st.ListFolder(ctx, archiv.ID, store.Sort{}, "", 10)
+	if len(list) != 1 || list[0].MessageID != "c4@getraenke-mayer.de" || !list[0].Seen {
+		t.Fatalf("Archiv: %+v", list)
+	}
+	rules, _ := e.st.Rules(ctx, e.acc.ID)
+	if rules[0].Hits != 1 {
+		t.Fatalf("Treffer: %d", rules[0].Hits)
+	}
+	// Auf dem Server wirklich verschoben
+	if d, err := e.admin.Status("INBOX", &imap.StatusOptions{NumMessages: true}).Wait(); err != nil || *d.NumMessages != 2 {
+		t.Fatalf("Server-Posteingang: %v %v", d, err)
+	}
+}
+
+// Die Spam-/Phishing-Einschätzung entsteht schon beim Abruf.
+func TestRiskOnSync(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	phish := "From: Booking.com <service@booking-guest-verify.com>\r\nTo: info@hotel-test.de\r\nSubject: Reservierung\r\n" +
+		"Authentication-Results: mx.hotel-test.de; spf=fail smtp.mailfrom=booking-guest-verify.com; dmarc=fail\r\n" +
+		"X-Spam-Status: No, score=2.1\r\nMessage-ID: <p1@x>\r\nContent-Type: text/plain\r\n\r\nBitte bestaetigen.\r\n"
+	appendMsg(t, e.admin, "INBOX", phish)
+	appendMsg(t, e.admin, "INBOX", mailPlain)
+	e.sync(t)
+	inbox, _ := e.st.FolderByName(ctx, e.acc.ID, "INBOX")
+	list, _, _ := e.st.ListFolder(ctx, inbox.ID, store.Sort{}, "", 10)
+	for _, m := range list {
+		switch m.MessageID {
+		case "p1@x":
+			if m.Phish < 60 {
+				t.Errorf("Phishing nicht erkannt: %d", m.Phish)
+			}
+		default:
+			if m.Phish != 0 || m.Spam != 0 {
+				t.Errorf("echte Booking-Mail markiert: %d/%d", m.Phish, m.Spam)
+			}
+		}
 	}
 }

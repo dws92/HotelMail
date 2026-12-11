@@ -64,6 +64,33 @@ func (p *Pool) Move(ctx context.Context, accountID int64, folder string, uid uin
 	})
 }
 
+// MoveMany verschiebt mehrere Nachrichten in einem Befehl (für Regeln),
+// optional vorher als gelesen markiert.
+func (p *Pool) MoveMany(ctx context.Context, accountID int64, folder string, uids []uint32, dest string, markRead bool) error {
+	if len(uids) == 0 {
+		return nil
+	}
+	set := imap.UIDSet{}
+	for _, u := range uids {
+		set.AddNum(imap.UID(u))
+	}
+	return p.Do(ctx, accountID, folder, func(c *imapclient.Client) error {
+		if markRead {
+			if err := c.Store(set, &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagSeen}}, nil).Close(); err != nil {
+				return err
+			}
+		}
+		if c.Caps().Has(imap.CapMove) {
+			_, err := c.Move(set, dest).Wait()
+			return err
+		}
+		if _, err := c.Copy(set, dest).Wait(); err != nil {
+			return err
+		}
+		return expunge(c, set)
+	})
+}
+
 // Delete löscht eine Nachricht endgültig (nur im Papierkorb verwenden).
 func (p *Pool) Delete(ctx context.Context, accountID int64, folder string, uid uint32) error {
 	return p.Do(ctx, accountID, folder, func(c *imapclient.Client) error {

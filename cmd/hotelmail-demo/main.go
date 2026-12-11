@@ -41,11 +41,17 @@ type sample struct {
 }
 
 var samples = []sample{
+	// typische Phishing-Mail an Hotels: Name "Booking.com", aber fremde Domain und täuschender Link
+	{"INBOX", "Booking.com", "service@booking-guest-verify.com", "Dringend: Kreditkarte des Gastes ungültig – Reservierung 5521",
+		`<p>Sehr geehrter Partner,</p><p>die Kreditkarte des Gastes ist ungültig. Bitte bestätigen Sie Ihre Zahlungsdaten innerhalb von 24 Stunden, ` +
+			`sonst wird die Reservierung storniert.</p><p><a href="http://booking-guest-verify.com/extranet/login">https://admin.booking.com/hotel/hoteladmin</a></p>` +
+			`<p>Ihr Booking.com Partner Service</p>`, 0, false, false, "", true},
+	{"Spam", "Gewinnspiel-Team", "win@prize-center.example", "SIE HABEN GEWONNEN!!!", "Herzlichen Glückwunsch, Sie haben gewonnen! 100% kostenlos – jetzt Casino-Bonus sichern.", 1, false, false, "", false},
 	{"INBOX", "Booking.com", "noreply@booking.com", "Neue Buchung: 4711-2024 (Familie Müller)", "Neue Reservierung\n\nGast: Familie Müller\nAnreise: 24.12.2024\nAbreise: 27.12.2024\nZimmer: Doppelzimmer Seeblick + Zustellbett\nPreis: 642,00 EUR\n\nBemerkung: Wir reisen mit Hund an.", 0, false, false, "", false},
 	{"INBOX", "Jürgen Schröder", "j.schroeder@example.org", "Anfrage Hochzeitsfeier im Mai", "<p>Guten Tag,</p><p>wir möchten am <b>17. Mai 2025</b> unsere Hochzeit mit ca. <b>80 Gästen</b> bei Ihnen feiern. Haben Sie an diesem Tag den Festsaal frei? Wir benötigen außerdem 12 Doppelzimmer.</p><p>Bitte senden Sie uns ein Angebot inkl. Menüvorschlägen (davon 6 vegetarisch, 2 glutenfrei).</p><p>Viele Grüße<br>Jürgen Schröder</p><img src=\"https://tracker.example/pixel.gif\" width=1 height=1>", 0, false, true, "", true},
 	{"INBOX", "Getränke Mayer GmbH", "rechnung@getraenke-mayer.de", "Ihre Rechnung Nr. 2024-1188", "Sehr geehrte Damen und Herren,\n\nanbei erhalten Sie die Rechnung für die Lieferung vom 02.12.2024.\n\nMit freundlichen Grüßen\nBuchhaltung", 1, false, false, "Rechnung-2024-1188.pdf", false},
 	{"INBOX", "Sarah Klein", "sarah.klein@example.com", "Tischreservierung Samstag 19 Uhr", "Hallo,\n\nich würde gerne für Samstag um 19 Uhr einen Tisch für 6 Personen reservieren. Ein Gast hat eine Nussallergie.\n\nDanke!\nSarah Klein", 1, true, false, "", false},
-	{"INBOX", "Expedia Partner Central", "partner@expedia.example", "Stornierung Buchung 88213", "Die folgende Buchung wurde storniert:\n\nGast: Peter Weber\nAnreise: 10.01.2025\nStornogebühr: 0,00 EUR", 2, true, false, "", false},
+	{"INBOX", "Expedia Partner Central", "noreply@expediapartnercentral.com", "Stornierung Buchung 88213", "Die folgende Buchung wurde storniert:\n\nGast: Peter Weber\nAnreise: 10.01.2025\nStornogebühr: 0,00 EUR", 2, true, false, "", false},
 	{"INBOX", "Thomas Becker", "t.becker@firma-becker.de", "AW: AW: Tagung 3 Tage März – Angebot gewünscht", "Sehr geehrte Frau Rezeption,\n\nvielen Dank für das Angebot. Zwei Fragen noch: Ist ein zweiter Beamer möglich, und können wir die Zimmer bis 14 Uhr behalten? Wir müssen bis Freitag zusagen.\n\nThomas Becker\nFirma Becker\n\n> Gerne bieten wir Ihnen an: Seminarraum „Seeblick“, Vollpension, 189,00 EUR p. P./Tag …", 3, true, true, "", false},
 	{"Archiv/2024", "Thomas Becker", "t.becker@firma-becker.de", "Tagung 3 Tage März – Angebot gewünscht", "Sehr geehrte Damen und Herren,\n\nfür unsere Vertriebstagung (25 Personen) vom 11.–13. März suchen wir einen Seminarraum mit Beamer sowie Vollpension. Bitte senden Sie uns ein Angebot.\n\nThomas Becker\nFirma Becker", 12, true, false, "", false},
 	{"Gesendet", "Hotel Seeblick", "info@seeblick-demo.de", "AW: Tagung 3 Tage März – Angebot gewünscht", "Sehr geehrter Herr Becker,\n\ngerne bieten wir Ihnen an: Seminarraum „Seeblick“ mit Beamer und Flipchart, Vollpension inkl. Kaffeepausen, 189,00 EUR pro Person und Tag.\n\nHerzliche Grüße\nIhr Team vom Hotel Seeblick", 11, true, false, "", false},
@@ -66,7 +72,11 @@ var threads = map[string]struct{ id, refs, extra, to string }{
 	"AW: Tagung 3 Tage März – Angebot gewünscht":     {id: "tagung2@demo", refs: "<tagung1@demo>", to: "Thomas Becker <t.becker@firma-becker.de>"},
 	"AW: AW: Tagung 3 Tage März – Angebot gewünscht": {id: "tagung3@demo", refs: "<tagung1@demo> <tagung2@demo>", extra: "X-Priority: 1 (Highest)\r\nImportance: high\r\n"},
 	"Gutschein Wellness-Wochenende":                  {id: "gutschein1@demo"},
-	"AW: Gutschein Wellness-Wochenende":              {id: "gutschein2@demo", refs: "<gutschein1@demo>", to: "Anna Fischer <anna.fischer@example.com>"},
+	"Neue Buchung: 4711-2024 (Familie Müller)":       {id: "buchung4711@demo", extra: "Authentication-Results: mx.seeblick-demo.de; spf=pass smtp.mailfrom=booking.com; dkim=pass header.d=booking.com; dmarc=pass\r\n"},
+	"Dringend: Kreditkarte des Gastes ungültig – Reservierung 5521": {id: "phish5521@demo",
+		extra: "Authentication-Results: mx.seeblick-demo.de; spf=fail smtp.mailfrom=booking-guest-verify.com; dmarc=fail (p=none)\r\nReply-To: Booking Partner <booking.partner.service@gmail.com>\r\n"},
+	"SIE HABEN GEWONNEN!!!":             {id: "spam1@demo", extra: "X-Spam-Flag: YES\r\nX-Spam-Status: Yes, score=8.4 required=5.0\r\n"},
+	"AW: Gutschein Wellness-Wochenende": {id: "gutschein2@demo", refs: "<gutschein1@demo>", to: "Anna Fischer <anna.fischer@example.com>"},
 }
 
 func build(s sample, date time.Time) string {

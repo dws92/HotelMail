@@ -1,6 +1,8 @@
 package mailparse
 
 import (
+	"hotelmail/internal/risk"
+
 	"bytes"
 	"encoding/base64"
 	"fmt"
@@ -35,6 +37,7 @@ type Parsed struct {
 	Attachments []*Attachment
 	References  string
 	ListUnsub   string
+	RiskHeaders risk.Headers // für die Spam-/Phishing-Einschätzung
 }
 
 const maxParts = 200
@@ -48,6 +51,7 @@ func Parse(raw []byte) (*Parsed, error) {
 	p := &Parsed{}
 	p.References = mr.Header.Get("References")
 	p.ListUnsub = mr.Header.Get("List-Unsubscribe")
+	p.RiskHeaders = risk.HeadersFrom(func(k string) []string { return mr.Header.Values(k) })
 	idx := 0
 	for i := 0; i < maxParts; i++ {
 		part, err := mr.NextPart()

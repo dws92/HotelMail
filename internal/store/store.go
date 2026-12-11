@@ -246,6 +246,27 @@ CREATE INDEX messages_folder_to ON messages(folder_id, sort_to, received DESC, i
 ALTER TABLE folders ADD COLUMN need_received INTEGER NOT NULL DEFAULT 0;
 UPDATE folders SET need_received = 1 WHERE EXISTS (SELECT 1 FROM messages WHERE folder_id = folders.id);
 `,
+	// 8: Spam-/Phishing-Einschätzung und Regeln (Auto-Sortierer)
+	`
+ALTER TABLE messages ADD COLUMN phish INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN spam INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE rules (
+  id         INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL DEFAULT '',
+  conds      TEXT NOT NULL,              -- JSON: [{"field":"from","value":"booking.com"}]
+  folder_id  INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+  mark_read  INTEGER NOT NULL DEFAULT 0,
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  position   INTEGER NOT NULL DEFAULT 0,
+  hits       INTEGER NOT NULL DEFAULT 0,
+  last_hit   INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX rules_account ON rules(account_id, position, id);
+`,
 }
 
 func (s *Store) migrate() error {
