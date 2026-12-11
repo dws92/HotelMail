@@ -292,7 +292,11 @@ func cmdServe(cfg config, log *slog.Logger) error {
 			err = lst.Start(addr)
 		}
 		if err != nil {
-			return fmt.Errorf("Port nicht verfügbar (%s): %w – anderen Port mit HM_LISTEN=127.0.0.1:8090 wählen", addr, err)
+			hint := "HM_LISTEN=127.0.0.1:8090 ./hotelmail"
+			if runtime.GOOS == "windows" {
+				hint = "in der Eingabeaufforderung im Programmordner: set HM_LISTEN=127.0.0.1:8090 und danach das Programm erneut starten"
+			}
+			return fmt.Errorf("Port nicht verfügbar (%s): %w\nAnderen Port wählen, z. B. %s", addr, err, hint)
 		}
 	}
 
