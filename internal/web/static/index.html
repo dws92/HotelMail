@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HotelMail</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+
+<!-- Anmeldung -->
+<section id="login-view" class="login" hidden>
+  <form id="login-form" class="login-box" autocomplete="on" hidden>
+    <h1 id="login-brand" class="login-brand">HotelMail</h1>
+    <a id="sso-login" class="sso-button" href="/api/oidc/start" hidden>Mit Authelia anmelden</a>
+    <div id="sso-or" class="sso-or" hidden><span>oder mit HotelMail-Passwort</span></div>
+    <fieldset id="pw-fields" class="pw-fields">
+      <label>Benutzername<input name="username" autocomplete="username" required autofocus></label>
+      <label>Passwort<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary" id="pw-submit">Anmelden</button>
+    </fieldset>
+    <p id="login-error" class="error" hidden></p>
+    <p id="login-warning" class="warn" hidden></p>
+  </form>
+  <form id="setup-form" class="login-box" hidden>
+    <h1>HotelMail einrichten</h1>
+    <p class="hint">Willkommen! Legen Sie den ersten Administrator an. Den <b>Einrichtungscode</b> zeigt das Fenster, in dem HotelMail läuft.</p>
+    <label>Einrichtungscode<input name="code" required autocomplete="off" placeholder="XXXX-XXXX"></label>
+    <label>Benutzername<input name="username" required autocomplete="username" placeholder="z. B. chef"></label>
+    <label>Name<input name="displayName" placeholder="z. B. Anna Muster"></label>
+    <label>Passwort (mind. 10 Zeichen)<input name="password" type="password" minlength="10" required autocomplete="new-password"></label>
+    <label>Passwort wiederholen<input name="password2" type="password" minlength="10" required autocomplete="new-password"></label>
+    <p id="setup-error" class="error" hidden></p>
+    <button type="submit" class="primary">Einrichten und anmelden</button>
+  </form>
+</section>
+
+<!-- Hauptansicht -->
+<section id="app-view" class="app" hidden>
+  <header class="topbar">
+    <div class="brand" id="brand">HotelMail</div>
+    <select id="account-select" title="Postfach"></select>
+    <div class="search">
+      <input id="search" type="search" placeholder="Suchen … (z. B. von:booking.com anreise hat:anhang)" autocomplete="off">
+      <select id="search-scope" title="Suchbereich">
+        <option value="all">Alle Ordner</option>
+        <option value="folder">Dieser Ordner</option>
+      </select>
+      <button id="search-help-btn" class="icon" title="Suchhilfe">?</button>
+    </div>
+    <button id="compose-btn" class="primary">Neue E-Mail</button>
+    <button id="sync-btn" title="Neue Mails jetzt abrufen">Abrufen</button>
+    <button id="settings-btn">Einstellungen</button>
+    <div class="menu">
+      <button id="user-btn" class="ghost"></button>
+      <div id="user-menu" class="menu-pop" hidden>
+        <button data-open="profil">Mein Profil</button>
+        <button data-open="darstellung">Farben &amp; Darstellung</button>
+        <button data-open="vorlagen">Vorlagen</button>
+        <button data-open="sicher">Sichere Absender</button>
+        <button data-open="meinepostfaecher">Meine Postfächer</button>
+        <div class="menu-sep"></div>
+        <button id="logout-btn">Abmelden</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="panes">
+    <nav id="folders" class="folders" aria-label="Ordner"></nav>
+    <section class="list-pane">
+      <div id="list-head" class="list-head"></div>
+      <ul id="msg-list" class="msg-list" tabindex="0"></ul>
+      <button id="more-btn" class="ghost more" hidden>Weitere laden</button>
+    </section>
+    <article id="reader" class="reader">
+      <div class="empty">Keine Nachricht ausgewählt</div>
+    </article>
+  </div>
+
+  <!-- Einstellungen -->
+  <section id="settings-view" class="settings" hidden>
+    <nav class="set-nav" aria-label="Einstellungen">
+      <button id="settings-back" class="back">Zurück zur Post</button>
+      <button id="settings-compose-back" class="primary back" hidden>Zurück zur E-Mail</button>
+      <div class="set-nav-title">Persönlich</div>
+      <button data-tab="profil">Mein Profil</button>
+      <button data-tab="darstellung">Farben &amp; Darstellung</button>
+      <button data-tab="vorlagen">Vorlagen</button>
+      <button data-tab="sicher">Sichere Absender</button>
+      <button data-tab="regeln">Regeln (Auto-Sortierer)</button>
+      <button data-tab="meinepostfaecher">Meine Postfächer</button>
+      <div class="set-nav-title admin-only">Verwaltung</div>
+      <button data-tab="signaturen" class="admin-only">Absender &amp; Signaturen</button>
+      <button data-tab="benutzer" class="admin-only">Benutzer</button>
+      <button data-tab="postfaecher" class="admin-only">Postfächer</button>
+      <button data-tab="system" class="admin-only">System &amp; Port</button>
+      <button data-tab="absenderliste" class="admin-only">Bekannte Absender (Phishing-Schutz)</button>
+      <button data-tab="anmeldung" class="admin-only">Anmeldung (Authelia)</button>
+    </nav>
+    <div class="set-body">
+
+    <div class="set-panel" data-panel="profil" hidden>
+
+  <form id="profile-form" class="set-form">
+    <h2>Mein Profil</h2>
+    <p class="hint">Diese Angaben werden in die Signatur eingesetzt.</p>
+    <label>Name<input name="displayName" required></label>
+    <label>Position<input name="position" placeholder="z. B. Rezeption, Bankettleitung"></label>
+    <label>Telefon / Durchwahl<input name="phone"></label>
+    <label>Direkte E-Mail (optional)<input name="email" type="email"></label>
+    <p id="profile-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+
+      <form id="idle-form" class="set-form">
+        <h2>Automatisch abmelden</h2>
+        <p class="hint" id="idle-hint"></p>
+        <label>Abmelden nach … ohne Aktivität<select name="minutes"></select></label>
+        <p id="idle-error" class="error" hidden></p>
+        <div class="actions"><button type="submit" class="primary">Speichern</button></div>
+      </form>
+
+      <form id="password-form" class="set-form">
+        <h2>Passwort ändern</h2>
+        <p class="hint">Mindestens 10 Zeichen. Danach werden Sie auf allen anderen Geräten abgemeldet.</p>
+        <label>Bisheriges Passwort<input name="old" type="password" autocomplete="current-password" required></label>
+        <label>Neues Passwort<input name="new" type="password" autocomplete="new-password" minlength="10" required></label>
+        <label>Neues Passwort wiederholen<input name="new2" type="password" autocomplete="new-password" minlength="10" required></label>
+        <p id="password-error" class="error" hidden></p>
+        <div class="actions"><button type="submit" class="primary">Passwort ändern</button></div>
+      </form>
+    </div>
+
+    <div class="set-panel" data-panel="darstellung" hidden>
+      <h2>Farben &amp; Darstellung</h2>
+      <p class="hint">Änderungen sind sofort als Vorschau zu sehen und gelten nach dem Speichern auf allen Geräten, an denen Sie sich anmelden.</p>
+      <form id="theme-form" class="set-form">
+        <div class="theme-row"><span>Akzentfarbe</span>
+          <div class="swatches" id="theme-swatches"><input type="color" name="accent" title="Eigene Farbe wählen"></div>
+        </div>
+        <div class="theme-row"><span>Hintergrund</span>
+          <div class="seg"><label><input type="radio" name="mode" value="hell"><span>Hell</span></label><label><input type="radio" name="mode" value="dunkel"><span>Dunkel</span></label></div>
+        </div>
+        <div class="theme-row"><span>Kopfzeile</span>
+          <div class="seg"><label><input type="radio" name="header" value="neutral"><span>Neutral</span></label><label><input type="radio" name="header" value="farbig"><span>In Akzentfarbe</span></label></div>
+        </div>
+        <div class="theme-row"><span>Schriftgröße</span>
+          <div class="seg"><label><input type="radio" name="size" value="klein"><span>Klein</span></label><label><input type="radio" name="size" value="normal"><span>Normal</span></label><label><input type="radio" name="size" value="gross"><span>Groß</span></label></div>
+        </div>
+        <label class="check admin-only"><input type="checkbox" name="forAll"> Als Standard für alle Mitarbeiter speichern (wer nichts Eigenes gewählt hat)</label>
+        <p id="theme-source" class="hint"></p>
+        <p id="theme-error" class="error" hidden></p>
+        <div class="actions">
+          <button type="button" id="theme-reset" class="ghost">Auf Standard zurücksetzen</button>
+          <button type="submit" class="primary">Speichern</button>
+        </div>
+      </form>
+
+      <div class="admin-only">
+        <h2>Name &amp; Logo</h2>
+        <p class="hint">Ersetzt „HotelMail“ in der Kopfzeile, auf der Anmeldeseite und im Browser-Tab – für alle Mitarbeiter.</p>
+        <form id="brand-form" class="set-form">
+          <label>Name<input name="name" maxlength="40" placeholder="HotelMail"></label>
+          <div class="theme-row"><span>Logo</span>
+            <div class="brand-logo-row">
+              <div id="brand-preview" class="brand-preview"></div>
+              <label class="filebtn">Bild wählen …<input type="file" id="brand-file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden></label>
+              <button type="button" id="brand-remove" class="ghost">Logo entfernen</button>
+            </div>
+          </div>
+          <p class="hint">PNG, JPG, WebP, GIF oder SVG bis 512 KB. Am besten im Querformat mit transparentem Hintergrund – angezeigt wird es etwa 28 Pixel hoch. Das Logo wird sofort nach der Auswahl übernommen.</p>
+          <label class="check"><input type="checkbox" name="showName"> Name zusätzlich neben dem Logo anzeigen</label>
+          <p id="brand-error" class="error" hidden></p>
+          <div class="actions"><button type="submit" class="primary">Name speichern</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div class="set-panel" data-panel="vorlagen" hidden>
+
+  <h2>Vorlagen</h2>
+  <p class="hint">Vorlagen stehen allen Kollegen beim Schreiben zur Verfügung („Vorlage einfügen“).</p>
+  <div class="split">
+    <ul id="template-list" class="tpl-list"></ul>
+    <form id="template-form">
+      <input type="hidden" name="id">
+      <div class="grid2">
+        <label>Name<input name="name" required placeholder="z. B. Zimmerangebot Sommer"></label>
+        <label>Kategorie<input name="category" list="tpl-categories" placeholder="Reservierung, Bankett …"></label>
+      </div>
+      <datalist id="tpl-categories"></datalist>
+      <label>Betreff (optional)<input name="subject" placeholder="Ihr Angebot für {{anreise}}"></label>
+      <label>Text<textarea name="body" rows="12" required></textarea></label>
+      <p class="hint">Automatisch gefüllt: <code>{{gast}}</code> <code>{{gast_email}}</code> <code>{{name}}</code>
+        <code>{{position}}</code> <code>{{telefon}}</code> <code>{{datum}}</code> <code>{{betreff}}</code>.
+        Alle anderen, z. B. <code>{{anreise}}</code> oder <code>{{preis}}</code>, werden beim Einfügen abgefragt.</p>
+      <p id="template-error" class="error" hidden></p>
+      <div class="actions">
+        <button type="button" id="template-delete" class="ghost danger" hidden>Löschen</button>
+        <button type="button" id="template-new" class="ghost">Neu</button>
+        <button type="submit" class="primary">Speichern</button>
+      </div>
+    </form>
+  </div>
+
+    </div>
+
+    <div class="set-panel" data-panel="sicher" hidden>
+
+  <h2>Sichere Absender</h2>
+  <p class="hint">Bei diesen Absendern werden Bilder in HTML-Mails sofort angezeigt (wie in Outlook).
+    Eine ganze Firma mit <code>@firma.de</code> eintragen.</p>
+  <form id="safesender-form" class="row">
+    <input name="pattern" placeholder="name@firma.de oder @firma.de" required>
+    <button class="primary">Hinzufügen</button>
+  </form>
+  <p id="safesender-error" class="error" hidden></p>
+  <ul id="safesender-list" class="identity-list"></ul>
+
+    </div>
+
+    <div class="set-panel" data-panel="regeln" hidden>
+      <h2>Regeln (Auto-Sortierer)</h2>
+      <p class="hint">Neue Mails im Posteingang werden beim Abruf automatisch in den gewählten Ordner verschoben – wie die Regeln in Outlook.
+        Es gilt die erste passende Regel; die Reihenfolge lässt sich mit den Pfeilen ändern. Regeln gelten für das ganze Postfach
+        <b id="rules-account-name"></b> und damit für alle Kollegen. Am schnellsten legt man eine Regel direkt an einer Mail an
+        (Knopf „Regel …“ über der Mail).</p>
+      <div class="actions left"><button type="button" id="rule-new" class="primary">Neue Regel</button></div>
+      <ul id="rule-list" class="rule-list"></ul>
+    </div>
+
+    <div class="set-panel" data-panel="signaturen" hidden>
+
+  <h2>Absender &amp; Signaturen</h2>
+  <form id="company-sig-form" class="set-form wide">
+    <h3>Firmensignatur</h3>
+    <p class="hint">Gilt für alle Mitarbeiter und alle Absender ohne eigene Signatur – auch für die privaten Postfächer der Mitarbeiter.
+      Name, Position und Telefon kommen aus dem Profil des jeweiligen Mitarbeiters.</p>
+    <div id="company-sig-slot"></div>
+    <label class="check"><input type="checkbox" name="force"> Für alle Absender erzwingen (eigene Signaturen der Absender werden dann nicht verwendet)</label>
+    <p id="company-sig-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="company-sig-preview-btn" class="ghost">Vorschau mit meinen Angaben</button>
+      <button type="submit" class="primary">Firmensignatur speichern</button>
+    </div>
+    <iframe id="company-sig-preview" class="sig-preview" sandbox title="Vorschau der Firmensignatur" hidden></iframe>
+  </form>
+  <h3>Absender</h3>
+  <p class="hint">Jeder Absender gehört zu einem Postfach. Bleibt die Signatur eines Absenders leer, wird die Firmensignatur verwendet.</p>
+  <ul id="identity-list" class="identity-list"></ul>
+  <form id="identity-form">
+    <input type="hidden" name="id">
+    <div class="grid2">
+      <label>Postfach<select name="accountId"></select></label>
+      <label>Anzeigename<input name="name" required placeholder="Hotel Seeblick – Rezeption"></label>
+      <label>E-Mail<input name="email" type="email" required></label>
+      <label>Antwort an (optional)<input name="replyTo" type="email"></label>
+    </div>
+    <div class="sig-editor">
+      <div class="sig-label">Signatur – Platzhalter werden beim Senden mit den Angaben des Mitarbeiters gefüllt (Mein Profil). <span id="sig-company-hint">Leer lassen = Firmensignatur.</span></div>
+      <div class="toolbar" id="sig-toolbar">
+        <button type="button" data-cmd="bold" title="Fett"><b>F</b></button>
+        <button type="button" data-cmd="italic" title="Kursiv"><i>K</i></button>
+        <button type="button" data-cmd="underline" title="Unterstrichen"><u>U</u></button>
+        <select data-cmd="fontName" title="Schriftart">
+          <option value="">Schrift</option><option>Arial</option><option>Calibri</option><option>Georgia</option>
+          <option>Tahoma</option><option>Times New Roman</option><option>Verdana</option>
+        </select>
+        <select data-cmd="fontSize" title="Schriftgröße">
+          <option value="">Größe</option><option value="1">sehr klein</option><option value="2">klein</option>
+          <option value="3">normal</option><option value="4">groß</option><option value="5">sehr groß</option>
+        </select>
+        <label class="color" title="Schriftfarbe">A<input type="color" data-cmd="foreColor" value="#1f6f6b"></label>
+        <button type="button" data-cmd="justifyLeft" title="Linksbündig">Links</button>
+        <button type="button" data-cmd="justifyCenter" title="Zentriert">Mitte</button>
+        <button type="button" data-cmd="createLink" title="Link einfügen">Link</button>
+        <button type="button" data-cmd="insertImage" title="Bild/Logo einfügen">Bild</button>
+        <button type="button" data-cmd="insertHorizontalRule" title="Trennlinie">Linie</button>
+        <button type="button" data-cmd="removeFormat" title="Formatierung entfernen">Format löschen</button>
+        <select id="sig-placeholder" data-sig="placeholder" title="Platzhalter einfügen">
+          <option value="">Platzhalter …</option>
+          <option value="{{name}}">Name</option><option value="{{position}}">Position</option>
+          <option value="{{telefon}}">Telefon</option><option value="{{email}}">E-Mail</option>
+        </select>
+        <button type="button" id="sig-source-btn" data-sig="source" title="HTML-Quelltext bearbeiten">HTML</button>
+        <input type="file" id="sig-image-file" accept="image/png,image/jpeg,image/gif" hidden>
+      </div>
+      <div id="sig-editor" class="sig-area" contenteditable="true" spellcheck="true"></div>
+      <textarea id="sig-source" class="sig-area mono" rows="8" hidden></textarea>
+    </div>
+    <label class="check"><input type="checkbox" name="isDefault"> Standard-Absender</label>
+    <p id="identity-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="identity-new" class="ghost">Neu</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+
+    </div>
+
+    <div class="set-panel" data-panel="benutzer" hidden>
+      <h2>Benutzer</h2>
+      <p class="hint">Jeder Mitarbeiter bekommt eine eigene Anmeldung. Administratoren dürfen Postfächer, Signaturen, Benutzer und den Port verwalten.</p>
+      <table class="set-table">
+        <thead><tr><th>Name</th><th>Benutzername</th><th>Rolle</th><th>Zuletzt aktiv</th><th></th></tr></thead>
+        <tbody id="user-rows"></tbody>
+      </table>
+      <form id="user-form" class="set-form">
+        <h3 id="user-form-title">Neuer Benutzer</h3>
+        <input type="hidden" name="id">
+        <div class="grid2">
+          <label>Benutzername (für die Anmeldung)<input name="username" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{1,31}" autocomplete="off" placeholder="z. B. max"></label>
+          <label>Name<input name="displayName" required placeholder="Max Mustermann"></label>
+          <label>Position<input name="position" placeholder="Rezeption, Bankett, Küche …"></label>
+          <label>Telefon / Durchwahl<input name="phone"></label>
+          <label>Direkte E-Mail (optional)<input name="email" type="email"></label>
+          <label>Rolle<select name="role"><option value="user">Mitarbeiter</option><option value="admin">Administrator</option></select></label>
+        </div>
+        <label id="user-pw-row">Passwort (mind. 10 Zeichen)<input name="password" type="password" autocomplete="new-password" minlength="10"></label>
+        <label class="check" id="user-disabled-row" hidden><input type="checkbox" name="disabled"> Gesperrt (kann sich nicht mehr anmelden)</label>
+        <fieldset>
+          <legend>Zugriff auf Postfächer</legend>
+          <p class="hint" id="user-access-hint"></p>
+          <div id="user-access" class="checklist"></div>
+        </fieldset>
+        <p id="user-error" class="error" hidden></p>
+        <div class="actions">
+          <button type="button" id="user-new" class="ghost">Neu</button>
+          <button type="submit" class="primary">Speichern</button>
+        </div>
+      </form>
+      <form id="user-reset-form" class="set-form" hidden>
+        <h3>Passwort zurücksetzen</h3>
+        <div class="row">
+          <input name="password" type="password" autocomplete="new-password" minlength="10" required placeholder="Neues Passwort (mind. 10 Zeichen)">
+          <button class="primary">Setzen</button>
+        </div>
+        <p class="hint">Der Benutzer wird auf allen Geräten abgemeldet.</p>
+      </form>
+    </div>
+
+    <div class="set-panel" data-panel="postfaecher" hidden>
+      <h2>Postfächer</h2>
+      <p class="hint">Die E-Mails bleiben auf Ihrem Mailserver (z. B. Plesk). HotelMail legt nur einen Suchindex an. Passwörter werden verschlüsselt gespeichert.</p>
+      <ul id="account-list" class="identity-list"></ul>
+      <div id="account-slot-admin">
+      <form id="account-form" class="set-form">
+        <h3 id="account-form-title">Neues Postfach</h3>
+        <input type="hidden" name="id">
+        <div class="grid2">
+          <label>Name in der Oberfläche<input name="name" required placeholder="Hotel Seeblick – Info"></label>
+          <label>E-Mail-Adresse<input name="email" type="email" placeholder="info@hotel-seeblick.de"></label>
+        </div>
+        <fieldset>
+          <legend>Posteingang (IMAP)</legend>
+          <div class="grid4">
+            <label class="span2">Server<input name="imapHost" required placeholder="mail.hotel-seeblick.de"></label>
+            <label>Verschlüsselung<select name="imapSecurity"><option value="tls">SSL/TLS</option><option value="starttls">STARTTLS</option><option value="none">keine</option></select></label>
+            <label>Port<input name="imapPort" type="number" min="1" max="65535" value="993" required></label>
+            <label class="span2">Benutzername<input name="imapUser" required autocomplete="off" placeholder="meist die E-Mail-Adresse"></label>
+            <label class="span2">Passwort<input name="imapPass" type="password" autocomplete="new-password"></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Postausgang (SMTP)</legend>
+          <div class="grid4">
+            <label class="span2">Server<input name="smtpHost" placeholder="leer = nur lesen"></label>
+            <label>Verschlüsselung<select name="smtpSecurity"><option value="tls">SSL/TLS</option><option value="starttls">STARTTLS</option><option value="none">keine</option></select></label>
+            <label>Port<input name="smtpPort" type="number" min="1" max="65535" value="465" required></label>
+            <label class="span2">Benutzername<input name="smtpUser" autocomplete="off" placeholder="leer = wie IMAP"></label>
+            <label class="span2" id="smtp-pass-row" hidden>Passwort<input name="smtpPass" type="password" autocomplete="new-password"></label>
+          </div>
+          <label class="check"><input type="checkbox" name="smtpSamePass" checked> Gleiches Passwort wie beim Posteingang (bei Plesk üblich)</label>
+        </fieldset>
+        <fieldset id="account-access-set">
+          <legend>Zugriff für Mitarbeiter</legend>
+          <p class="hint">Administratoren sehen alle Firmenpostfächer. Neue Mitarbeiter (auch über Authelia) sehen erst etwas, wenn sie hier oder unter „Benutzer“ freigeschaltet werden.</p>
+          <div id="account-access" class="checklist"></div>
+        </fieldset>
+        <p id="account-result" class="hint" hidden></p>
+        <p id="account-error" class="error" hidden></p>
+        <div class="actions">
+          <button type="button" id="account-delete" class="ghost danger" hidden>Entfernen</button>
+          <button type="button" id="account-new" class="ghost">Neu</button>
+          <button type="button" id="account-test" class="ghost">Verbindung testen</button>
+          <button type="submit" class="primary">Speichern</button>
+        </div>
+      </form>
+      </div>
+      <form id="own-accounts-form" class="set-form">
+        <h3>Eigene Postfächer der Mitarbeiter</h3>
+        <label class="check"><input type="checkbox" name="allowed"> Mitarbeiter dürfen eigene Postfächer anlegen (unter „Meine Postfächer“)</label>
+        <p class="hint">Eigene Postfächer sieht nur der jeweilige Mitarbeiter – auch Administratoren nicht. Interne Notizen und Zuweisungen gibt es dort nicht.</p>
+      </form>
+    </div>
+
+    <div class="set-panel" data-panel="meinepostfaecher" hidden>
+      <h2>Meine Postfächer</h2>
+      <p class="hint">Hier können Sie zusätzlich eigene Postfächer hinterlegen (z. B. eine persönliche Adresse). Nur Sie sehen diese Postfächer –
+        auch Administratoren nicht. Interne Notizen und Zuweisungen gibt es dort nicht. Die Firmenpostfächer schaltet ein Administrator frei.</p>
+      <p id="my-accounts-off" class="warn" hidden>Ihr Administrator hat das Anlegen eigener Postfächer abgeschaltet.</p>
+      <ul id="my-account-list" class="identity-list"></ul>
+      <div id="account-slot-own"></div>
+    </div>
+
+    <div class="set-panel" data-panel="absenderliste" hidden>
+      <h2>Bekannte Absender (Phishing-Schutz)</h2>
+      <p class="hint">Steht einer dieser Namen im Absender einer Mail, muss die Mail von einer der eingetragenen echten Domains kommen –
+        sonst warnt HotelMail vor Phishing („gibt sich als … aus“). Nachgemachte Domains wie <code>firma-zahlung.de</code> oder
+        <code>flrma.de</code> fallen ebenfalls auf. Tragen Sie hier ein, wessen Namen Betrüger bei Ihnen missbrauchen könnten:
+        Channel-Manager, Hotelsoftware, Kassensystem, Bank, Lieferanten. Ein Eintrag mit dem Namen einer eingebauten Marke
+        (z. B. „Booking.com“) ergänzt diese um weitere echte Domains.</p>
+
+      <form id="sender-form" class="set-form">
+        <h3 id="sender-form-title">Neuer Eintrag</h3>
+        <div class="grid2">
+          <label>Name<input name="name" maxlength="60" placeholder="z. B. Hotelsoftware Muster" required></label>
+          <label>Echte Domains (mit Komma trennen)<input name="domains" placeholder="z. B. muster-software.de, muster.cloud" required></label>
+        </div>
+        <label>Weitere Namen, die im Absender stehen können (optional, mit Komma trennen)
+          <input name="keywords" placeholder="z. B. Muster PMS, Muster Support"></label>
+        <p class="hint">Gesucht wird nach dem Namen und den weiteren Namen im Absender (ganze Wörter, Groß-/Kleinschreibung egal).
+          Domains dürfen auch als Adresse eingegeben werden (<code>info@firma.de</code>); Unterdomains wie <code>mail.firma.de</code> gehören automatisch dazu.</p>
+        <p id="sender-error" class="error" hidden></p>
+        <div class="actions left">
+          <button class="primary" id="sender-save">Hinzufügen</button>
+          <button type="button" id="sender-cancel" hidden>Abbrechen</button>
+        </div>
+      </form>
+
+      <h3>Eigene Einträge</h3>
+      <ul id="sender-list" class="identity-list sender-list"></ul>
+
+      <h3>Ausprobieren</h3>
+      <form id="sender-check" class="row">
+        <input name="from" placeholder="z. B. Booking.com &lt;service@booking-verify.com&gt;" required>
+        <button>Prüfen</button>
+      </form>
+      <div id="sender-check-result"></div>
+
+      <details class="builtin-senders">
+        <summary id="sender-builtin-title">Eingebaute Liste</summary>
+        <ul id="sender-builtin" class="identity-list sender-list"></ul>
+      </details>
+    </div>
+
+    <div class="set-panel" data-panel="anmeldung" hidden>
+      <h2>Anmeldung über Authelia</h2>
+      <p class="hint">Mit Authelia melden sich alle Mitarbeiter zentral an – mit zweitem Faktor (App-Code, Sicherheitsschlüssel)
+        und Sperre nach Fehlversuchen. So lässt sich HotelMail sicher über das Internet erreichen.
+        HotelMail ist dabei ein „OpenID Connect“-Client von Authelia. Andere Anbieter wie Authentik oder Keycloak funktionieren genauso.</p>
+
+      <form id="oidc-form" class="set-form">
+        <label class="check"><input type="checkbox" name="enabled"> Anmeldung über Authelia einschalten</label>
+        <div class="grid2">
+          <label>Adresse von Authelia<input name="issuer" placeholder="https://auth.hotel.de" autocomplete="off"></label>
+          <label>Adresse von HotelMail (wie im Browser)<input name="publicUrl" placeholder="https://mail.hotel.de" autocomplete="off"></label>
+          <label>Client-ID<input name="clientId" placeholder="hotelmail" autocomplete="off"></label>
+          <label>Client-Secret<input name="secret" type="password" autocomplete="new-password" placeholder="bleibt unverändert, wenn leer"></label>
+        </div>
+        <p class="hint" id="oidc-secret-state"></p>
+        <div class="actions left"><button type="button" id="oidc-test">Verbindung zu Authelia testen</button> <span id="oidc-test-result" class="hint"></span></div>
+
+        <h3>Benutzer</h3>
+        <p class="hint">Mitarbeiter werden über ihren Authelia-Benutzernamen zugeordnet (z. B. „max“ in Authelia = „max“ in HotelMail)
+          und danach fest mit ihrem Authelia-Konto verknüpft.</p>
+        <label class="check"><input type="checkbox" name="autoCreate"> Unbekannte Mitarbeiter beim ersten Anmelden automatisch anlegen</label>
+        <div class="grid2">
+          <label>Nur Mitglieder dieser Authelia-Gruppe (leer = alle)<input name="requiredGroup" placeholder="z. B. hotelmail"></label>
+          <label>Mitglieder dieser Gruppe sind Administratoren (leer = in HotelMail festlegen)<input name="adminGroup" placeholder="z. B. hotelmail-admins"></label>
+          <label>Beschriftung des Knopfes<input name="button" placeholder="Mit Authelia anmelden" maxlength="100"></label>
+        </div>
+
+        <h3>Anmeldung mit HotelMail-Passwort</h3>
+        <label class="check"><input type="checkbox" name="passwordLogin"> Weiterhin erlauben (zusätzlich zu Authelia)</label>
+        <p class="hint">Für den Zugang aus dem Internet sollte diese Option aus sein, damit niemand Authelia umgehen kann. Ausschalten lässt sie sich
+          erst, nachdem Sie sich selbst einmal über Authelia angemeldet haben. Notzugang, falls Authelia ausfällt: HotelMail mit
+          <code>HM_PASSWORD_LOGIN=1</code> starten.<span id="oidc-forced"></span></p>
+        <p id="oidc-error" class="error" hidden></p>
+        <div class="actions left"><button class="primary">Speichern</button></div>
+      </form>
+
+      <h3>Eintrag für die Authelia-Konfiguration</h3>
+      <p class="hint">In Authelias <code>configuration.yml</code> unter <code>identity_providers.oidc.clients</code> einfügen. Das Secret dort nur als
+        Hash eintragen, das erzeugen Sie mit <code>authelia crypto hash generate pbkdf2 --password '…'</code>. Das gleiche Secret im Klartext gehört oben in „Client-Secret“.</p>
+      <pre id="oidc-snippet" class="code-snippet"></pre>
+    </div>
+
+    <div class="set-panel" data-panel="system" hidden>
+      <h2>System &amp; Port</h2>
+      <form id="system-form" class="set-form">
+        <h3>Webserver</h3>
+        <div class="grid2">
+          <label>Erreichbar von
+            <select name="host">
+              <option value="127.0.0.1">nur diesem Rechner (127.0.0.1)</option>
+              <option value="0.0.0.0">allen Rechnern im Netzwerk (0.0.0.0)</option>
+            </select>
+          </label>
+          <label>Port<input name="port" type="number" min="1" max="65535" required></label>
+        </div>
+        <p id="system-current" class="hint"></p>
+        <p id="system-warning" class="warn" hidden></p>
+        <h3>Abgleich mit dem Mailserver</h3>
+        <label>Neue Mails abrufen alle … Minuten<input name="syncMinutes" type="number" min="1" max="1440" required></label>
+        <p id="system-locked" class="hint" hidden></p>
+        <p id="system-error" class="error" hidden></p>
+        <div class="actions"><button type="submit" class="primary">Übernehmen</button></div>
+      </form>
+      <form id="idle-admin-form" class="set-form">
+        <h3>Automatische Abmeldung</h3>
+        <p class="hint">Wer so lange nichts tut (keine Maus, keine Tastatur), wird abgemeldet. Eine Minute vorher erscheint ein Hinweis mit „Angemeldet bleiben“.
+          Mitarbeiter können unter „Mein Profil“ eine kürzere Zeit wählen.</p>
+        <label>Abmelden nach … Minuten ohne Aktivität<input name="minutes" type="number" min="1" max="1440" required></label>
+        <label class="check"><input type="checkbox" name="allowLonger"> Mitarbeiter dürfen auch eine <b>längere</b> Zeit einstellen</label>
+        <p id="idle-admin-error" class="error" hidden></p>
+        <div class="actions"><button type="submit" class="primary">Speichern</button></div>
+      </form>
+    </div>
+
+    </div>
+  </section>
+  <footer id="status" class="status"></footer>
+  <div id="idle-warning" class="idle-warning" role="alertdialog" aria-live="assertive" hidden>
+    <span id="idle-warning-text"></span>
+    <button type="button" id="idle-stay" class="primary">Angemeldet bleiben</button>
+  </div>
+</section>
+
+<!-- Suchhilfe -->
+<dialog id="search-help">
+  <h2>Suche</h2>
+  <table class="help">
+    <tr><td><code>rechnung mayer</code></td><td>alle Wörter (Wortanfang genügt)</td></tr>
+    <tr><td><code>"familie müller"</code></td><td>genaue Wortfolge</td></tr>
+    <tr><td><code>-newsletter</code></td><td>Wort ausschließen</td></tr>
+    <tr><td><code>von:booking.com</code></td><td>Absender</td></tr>
+    <tr><td><code>an:max@hotel.de</code></td><td>Empfänger (An/CC)</td></tr>
+    <tr><td><code>betreff:angebot</code></td><td>nur im Betreff</td></tr>
+    <tr><td><code>anhang:pdf</code></td><td>Dateiname eines Anhangs</td></tr>
+    <tr><td><code>hat:anhang</code></td><td>nur Mails mit Anhang</td></tr>
+    <tr><td><code>ist:ungelesen</code> / <code>ist:markiert</code></td><td>Status</td></tr>
+    <tr><td><code>prio:dringend</code> / <code>prio:hoch</code> / <code>prio:niedrig</code></td><td>Priorität (hoch schließt dringend ein)</td></tr>
+    <tr><td><code>nach:01.03.2024</code> / <code>vor:2024-12-31</code></td><td>Zeitraum</td></tr>
+  </table>
+  <p>Umlaute sind egal: <code>muller</code> findet auch „Müller“.</p>
+  <form method="dialog"><button class="primary">Schließen</button></form>
+</dialog>
+
+<!-- Verfassen -->
+<dialog id="compose" class="compose">
+  <form id="compose-form">
+    <h2 id="compose-title">Neue E-Mail</h2>
+    <label>Von<select name="identityId" required></select></label>
+    <label>An<input name="to" required placeholder="name@beispiel.de, …"></label>
+    <label>CC<input name="cc"></label>
+    <label>BCC<input name="bcc"></label>
+    <label>Betreff<input name="subject"></label>
+    <div class="tpl-bar">
+      <select id="tpl-select" title="Vorlage einfügen"><option value="">Vorlage einfügen …</option></select>
+      <button type="button" id="tpl-save-from-compose" class="ghost">Als Vorlage speichern</button>
+      <span id="compose-warning" class="warn" hidden></span>
+    </div>
+    <textarea name="body" rows="14"></textarea>
+    <div class="sig-label">Signatur</div>
+    <iframe id="sig-preview" class="sig-preview" sandbox title="Signatur"></iframe>
+    <p id="compose-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="compose-cancel" class="ghost">Verwerfen</button>
+      <button type="submit" class="primary">Senden</button>
+    </div>
+  </form>
+</dialog>
+
+
+<!-- Platzhalter beim Einfügen einer Vorlage ausfüllen -->
+<dialog id="rule-dialog" class="rule-dialog">
+  <form id="rule-form">
+    <h2 id="rule-title">Neue Regel</h2>
+    <label>Name der Regel<input name="name" maxlength="80" placeholder="z. B. Rechnungen Getränke Mayer"></label>
+    <fieldset class="rule-conds">
+      <legend>Wenn eine neue Mail im Posteingang …</legend>
+      <div id="rule-conds"></div>
+      <button type="button" id="rule-add-cond" class="ghost">+ weitere Bedingung</button>
+    </fieldset>
+    <label>… dann verschieben nach<select name="folderId" required></select></label>
+    <label class="check"><input type="checkbox" name="markRead"> und als gelesen markieren</label>
+    <label class="check"><input type="checkbox" name="enabled"> Regel ist eingeschaltet</label>
+    <label class="check" id="rule-apply-row"><input type="checkbox" name="applyNow"> Auch auf die Mails anwenden, die schon im Posteingang liegen</label>
+    <p class="hint" id="rule-preview"></p>
+    <p id="rule-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="rule-cancel" class="ghost">Abbrechen</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="placeholders-dlg">
+  <form id="placeholders-form">
+    <h2>Vorlage ausfüllen</h2>
+    <div id="placeholder-fields" class="grid2"></div>
+    <div class="actions">
+      <button type="button" id="placeholders-cancel" class="ghost">Abbrechen</button>
+      <button type="submit" class="primary">Einfügen</button>
+    </div>
+  </form>
+</dialog>
+
+
+
+
+</body>
+</html>

@@ -1,2 +1,133 @@
 # HotelMail
-IMAP-Reader
+
+**Schlanker, sicherer E-Mail-Client im Browser – gemacht für Hotels und Restaurants.**
+
+HotelMail verbindet sich mit Ihrem vorhandenen Mailserver (IMAP/SMTP, z. B. Plesk) und
+macht daraus ein gemeinsames Postfach für das ganze Team: mit Suche in Millisekunden,
+internen Notizen, Zuständigkeiten, Vorlagen und Phishing-Warnungen. Kein Ticketsystem –
+ein klassisches Mailprogramm, das sich anfühlt wie Outlook, aber im Browser läuft.
+
+Ein einziges Programm ohne Abhängigkeiten: kein PHP, keine Datenbank-Installation,
+kein Node.js. Starten, im Browser einrichten, fertig.
+
+![Posteingang](docs/bilder/posteingang.png)
+
+---
+
+## Funktionen
+
+**E-Mail**
+- Alle IMAP-Ordner, Lesen als Text oder HTML (sicher abgeschottet), Antworten, Weiterleiten, Anhänge herunterladen
+- **Volltextsuche** über alle Ordner – auch bei Postfächern mit 13 GB und mehr in Millisekunden
+  (`von:booking.com anreise hat:anhang`, Umlaute egal)
+- **Gesprächsverlauf** über Ordnergrenzen hinweg (Anfrage im Archiv, Antwort in „Gesendet“)
+- Sortieren nach Eingang, Priorität, Absender, Empfänger; Schnellaktionen beim Überfahren
+- Mails bleiben auf dem Mailserver – Outlook und Handy sehen weiterhin alles
+
+**Team**
+- **Interne Notizen** mit @Erwähnung – werden nie an den Gast gesendet
+- **Zuständigkeit und Status** („erledigt“), Ansicht „Für mich“, Priorität und Ansicht „Wichtig“
+- **Kollisionswarnung**: „Max antwortet gerade auf diese Mail“
+- **Vorlagen** mit Platzhaltern (Gast, Anreise, Zimmer …)
+- **Absender und HTML-Signaturen** mit Editor, zentrale **Firmensignatur** für alle
+
+**Schutz**
+- **Spam- und Phishing-Einschätzung** jeder Mail mit Begründung, erweiterbare Liste bekannter
+  Absender (Booking.com, Expedia, Banken, Lieferanten …)
+- **Regeln (Auto-Sortierer)**: Mails nach Absender, Betreff usw. automatisch einsortieren
+- Externe Bilder (Tracking-Pixel) blockiert, bis man sie ausdrücklich lädt
+
+**Verwaltung**
+- Mehrere Postfächer und Mitarbeiter, Rollen Administrator/Mitarbeiter
+- **Freischaltung**: Neue Mitarbeiter sehen Firmenpostfächer erst nach Freigabe durch einen Administrator
+- **Eigene Postfächer** je Mitarbeiter – nur für den Besitzer sichtbar
+- **Anmeldung über Authelia** (OpenID Connect, Zwei-Faktor) für den sicheren Zugriff aus dem Internet
+- **Automatische Abmeldung** nach Inaktivität: zentral vorgegeben, pro Mitarbeiter kürzer einstellbar
+- Eigener Name, Logo und Farben; hell/dunkel; Port und Abruf-Intervall in der Oberfläche änderbar
+
+| Phishing-Warnung | Gesprächsverlauf |
+|---|---|
+| ![Phishing-Warnung](docs/bilder/phishing-warnung.png) | ![Gesprächsverlauf](docs/bilder/gespraechsverlauf.png) |
+| **Firmensignatur** | **Automatische Abmeldung** |
+| ![Firmensignatur](docs/bilder/firmensignatur.png) | ![Abmelde-Warnung](docs/bilder/abmelde-warnung.png) |
+
+---
+
+## Schnellstart
+
+### Ausprobieren ohne echtes Postfach
+
+Voraussetzung: [Go](https://go.dev/dl/) ab Version 1.26.
+
+```bash
+git clone https://github.com/dws92/HotelMail.git
+cd HotelMail
+make demo        # oder: go run ./cmd/hotelmail-demo
+```
+
+Dann <http://127.0.0.1:8080> öffnen und mit `demo` / `demo-passwort` anmelden.
+Kollegen zum Ausprobieren der Team-Funktionen: `max` und `lena` (gleiches Passwort).
+Die Demo bringt eigene Test-Mailserver mit Beispielmails mit – gesendete Mails gehen nirgendwohin.
+
+### Für den echten Betrieb
+
+```bash
+make build                 # erzeugt bin/hotelmail (eine einzige Datei)
+./bin/hotelmail            # legt beim ersten Start Datenbank und Schlüssel an
+```
+
+Beim ersten Start zeigt das Konsolenfenster einen **Einrichtungscode**. Damit legt man im Browser
+den ersten Administrator an und trägt unter *Einstellungen → Postfächer* das Postfach ein.
+
+Für mehrere Rechner oder den Zugriff aus dem Internet gehört HotelMail hinter einen Reverse-Proxy
+mit HTTPS (nginx, Plesk) und idealerweise hinter Authelia. Programme für Windows, macOS und Linux
+lassen sich mit `GOOS`/`GOARCH` ohne Weiteres erzeugen; ein Dockerfile liegt bei.
+
+➡ **Alle Schritte, Umgebungsvariablen, Docker, Plesk und Authelia: [Handbuch](docs/HANDBUCH.md)**
+
+---
+
+## Sicherheit und Datenschutz
+
+- **Go statt PHP**: speichersicher, statisch gebaut, wenige gut gepflegte Abhängigkeiten
+- Passwörter mit **Argon2id**; Postfach-Passwörter, **interne Notizen und Vorschautexte** mit
+  **AES-256-GCM** verschlüsselt – der Schlüssel liegt getrennt von der Datenbank (`master.key`)
+- Vollständige Mailtexte und Anhänge werden **nicht** gespeichert, sondern bei Bedarf vom
+  Mailserver geholt – lokal liegt nur ein Suchindex
+- HTML-Mails: Bereinigung + `<iframe sandbox>` + strenge Content-Security-Policy
+- Cookies `__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`; CSRF-Schutz; Login-Bremse
+- Rechte pro Postfach, Protokoll aller Anmeldungen und Änderungen
+- Unverschlüsselte Verbindungen zum Mailserver sind standardmäßig verboten
+
+Empfehlung für den Betrieb: Festplatte des Servers verschlüsseln (BitLocker/LUKS),
+`master.key` getrennt von der Datensicherung aufbewahren und vor jedem Update `make vuln`
+ausführen (prüft alle Abhängigkeiten auf bekannte Sicherheitslücken).
+
+---
+
+## Entwicklung
+
+```bash
+make test    # alle Tests (IMAP/SMTP-Testserver, Sicherheit, Suche, Rechte …)
+make perf    # Leistungstest mit 150.000 Mails
+make vuln    # bekannte Sicherheitslücken in Abhängigkeiten prüfen
+```
+
+```
+cmd/hotelmail/        Programm + Verwaltungsbefehle (user, account, sync …)
+cmd/hotelmail-demo/   Demo mit eingebauten Test-Mailservern
+internal/imapx/       IMAP: Verbindung, Abgleich, Aktionen
+internal/store/       SQLite: Schema, Volltextsuche (FTS5), Rechte, Verschlüsselung
+internal/mailparse/   MIME, HTML→Text, HTML-Bereinigung
+internal/risk/        Spam-/Phishing-Einschätzung
+internal/smtpx/       Nachrichten bauen und senden
+internal/web/         HTTP-Server, API, Oberfläche (static/)
+deploy/               systemd-Dienst, nginx-Beispiel
+```
+
+Technik: Go, SQLite (rein in Go, ohne C-Compiler), Oberfläche in reinem JavaScript ohne
+Frameworks und ohne externe Server (kein CDN).
+
+## Lizenz
+
+[GNU General Public License v3.0](LICENSE)

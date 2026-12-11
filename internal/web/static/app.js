@@ -1,0 +1,2711 @@
+// HotelMail – Oberfläche ohne externe Bibliotheken.
+// Sicherheitsregel: Inhalte aus Mails werden NIE per innerHTML eingefügt,
+// sondern nur als Text (textContent). Mail-HTML läuft im <iframe sandbox>.
+"use strict";
+
+const $ = (sel) => document.querySelector(sel);
+
+// Kleiner DOM-Helfer: h("div", {class: "x", onclick: fn}, "Text", kind)
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+// Schlichte Strich-Icons statt Emojis (SVG, keine externen Dateien)
+const iconPaths = {
+  clip: "M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5",
+  flag: "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z M4 22v-7",
+  reply: "M9 17l-5-5 5-5 M20 18v-2a4 4 0 0 0-4-4H4",
+  chev: "M6 9l6 6 6-6",
+  user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  note: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+  check: "M20 6L9 17l-5-5",
+  arrowDown: "M12 5v14 M6 13l6 6 6-6",
+  arrowUp: "M12 19V5 M6 11l6-6 6 6",
+  trash: "M3 6h18 M8 6V4h8v2 M19 6l-1 14H6L5 6 M10 11v6 M14 11v6",
+  spam: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M4.9 4.9l14.2 14.2",
+  inbox: "M22 12h-6l-2 3h-4l-2-3H2 M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z",
+};
+function icon(name, cls) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "i" + (cls ? " " + cls : ""));
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", iconPaths[name]);
+  svg.append(p);
+  return svg;
+}
+
+// --- API --------------------------------------------------------------------------
+class ApiError extends Error {}
+
+// Alle Anfragen gelten für den Server als „Hintergrund“ und verlängern die
+// Anmeldung nicht – sonst würde das automatische Aktualisieren alle 15 s die
+// automatische Abmeldung aushebeln. Echte Aktivität (Maus, Tastatur) meldet
+// der Abmelde-Timer über /api/ping (siehe unten, „Automatische Abmeldung“).
+async function api(method, path, body, active) {
+  const opts = { method, headers: { "X-Requested-With": "hotelmail" }, credentials: "same-origin" };
+  if (!active) opts.headers["X-HM-Background"] = "1";
+  if (body !== undefined) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  if (res.status === 401 && path !== "/api/login") {
+    // Abgelaufen, während die Oberfläche offen war: neu laden, damit keine
+    // Mailinhalte versteckt im Fenster zurückbleiben
+    if (!$("#app-view").hidden) {
+      location.replace(location.pathname + "#anmeldung=sitzung");
+      location.reload();
+    } else showLogin();
+    throw new ApiError("Bitte erneut anmelden");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error || `Fehler ${res.status}`);
+  return data;
+}
+
+// --- Zustand ------------------------------------------------------------------------
+const state = {
+  me: null, accounts: [], accountId: 0, folders: [], folderId: 0,
+  query: "", messages: [], more: false, selectedId: 0, current: null, identities: [],
+  view: "folder", // "folder" | "forme"
+  users: [], templates: [], notes: {}, team: null, counts: { unread: 0, open: 0 },
+};
+
+function status(msg, isError) {
+  const el = $("#status");
+  el.textContent = msg || "";
+  el.classList.toggle("error", !!isError);
+}
+
+// --- Anmeldung ----------------------------------------------------------------------
+async function showLogin() {
+  $("#app-view").hidden = true;
+  $("#login-view").hidden = false;
+  const info = await fetch("/api/info").then((r) => r.json()).catch(() => ({}));
+  let stored = null;
+  try { stored = localStorage.getItem("hm-theme"); } catch (_) { /* egal */ }
+  const houseTheme = parseTheme(info.theme);
+  if (houseTheme && !stored) applyTheme(houseTheme);
+  applyBrand(info.brand);
+  $("#setup-form").hidden = !info.setup;
+  $("#login-form").hidden = !!info.setup;
+  const login = info.login || { password: true };
+  $("#sso-login").hidden = !login.oidc;
+  $("#sso-login").textContent = login.oidcButton || "Mit Authelia anmelden";
+  $("#sso-or").hidden = !(login.oidc && login.password);
+  $("#pw-fields").hidden = $("#pw-fields").disabled = !login.password;
+  const failed = location.hash.match(/^#anmeldung=([\w-]+)/);
+  if (failed) {
+    $("#login-error").textContent = ssoErrors[failed[1]] || ssoErrors.fehler;
+    $("#login-error").hidden = false;
+    history.replaceState(null, "", location.pathname);
+  }
+  // Secure-Cookies funktionieren nur über HTTPS (oder localhost)
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  if (info.secureCookies && location.protocol === "http:" && !local) {
+    $("#login-warning").textContent = "Achtung: Über http:// im Netzwerk kann sich niemand anmelden – dafür wird HTTPS benötigt " +
+      "(Reverse-Proxy, siehe Anleitung). Am HotelMail-Rechner selbst funktioniert http://127.0.0.1.";
+    $("#login-warning").hidden = false;
+  }
+  if (info.setup) $("#setup-form").code.focus();
+  else if (login.password) $("#login-form").username.focus();
+  else $("#sso-login").focus();
+}
+
+// Kürzel aus /api/oidc/callback – feste Texte, nichts aus der Adresse wird angezeigt
+const ssoErrors = {
+  aus: "Die Anmeldung über Authelia ist nicht eingerichtet.",
+  "nicht-erreichbar": "Authelia ist im Moment nicht erreichbar. Bitte später noch einmal versuchen oder die IT fragen.",
+  abgelaufen: "Die Anmeldung hat zu lange gedauert oder wurde in einem anderen Fenster begonnen. Bitte noch einmal anmelden.",
+  abgelehnt: "Die Anmeldung wurde bei Authelia abgebrochen.",
+  gruppe: "Ihr Authelia-Konto ist für HotelMail nicht freigeschaltet (fehlende Gruppe). Bitte an die Verwaltung wenden.",
+  unbekannt: "Zu Ihrem Authelia-Konto gibt es keinen HotelMail-Benutzer mit gleichem Namen. Bitte an die Verwaltung wenden.",
+  konflikt: "Der HotelMail-Benutzer mit Ihrem Namen ist bereits mit einem anderen Authelia-Konto verknüpft. Bitte an die Verwaltung wenden.",
+  gesperrt: "Ihr HotelMail-Zugang ist gesperrt.",
+  sitzung: "Ihre Anmeldung ist abgelaufen. Bitte melden Sie sich erneut an.",
+  zeit: "Sie wurden automatisch abgemeldet, weil Sie eine Weile nichts getan haben.",
+  fehler: "Die Anmeldung über Authelia ist fehlgeschlagen. Bitte noch einmal versuchen – die Verwaltung findet Details im Protokoll.",
+};
+
+$("#setup-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  $("#setup-error").hidden = true;
+  try {
+    if (f.password.value !== f.password2.value) throw new Error("Die Passwörter stimmen nicht überein");
+    await api("POST", "/api/setup", { code: f.code.value, username: f.username.value, displayName: f.displayName.value, password: f.password.value });
+    f.reset();
+    $("#setup-form").hidden = true;
+    await start();
+  } catch (err) {
+    $("#setup-error").textContent = err.message;
+    $("#setup-error").hidden = false;
+  }
+});
+
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  $("#login-error").hidden = true;
+  try {
+    await api("POST", "/api/login", { username: f.username.value, password: f.password.value });
+    f.password.value = "";
+    await start();
+  } catch (err) {
+    $("#login-error").textContent = err.message;
+    $("#login-error").hidden = false;
+  }
+});
+
+$("#logout-btn").addEventListener("click", async () => {
+  await api("POST", "/api/logout").catch(() => {});
+  location.reload();
+});
+
+// --- Automatische Abmeldung -------------------------------------------------------
+// Der Server misst die Zeit seit der letzten *echten* Aktivität. Anfragen, die die
+// Oberfläche von selbst stellt (Aktualisieren), zählen nicht – Maus und Tastatur
+// melden wir gebündelt über /api/ping. Vor dem Abmelden wird beim Server
+// nachgefragt, damit Arbeit in einem anderen Browser-Tab mitzählt.
+const idle = { info: null, lastPing: 0, deadline: 0, timer: 0, checking: false };
+
+function setupIdle(info) {
+  if (!info || !info.minutes) return;
+  idle.info = info;
+  idle.lastPing = Date.now();
+  idle.deadline = Date.now() + info.minutes * 60000;
+  hideIdleWarning();
+  if (!idle.timer) idle.timer = setInterval(idleTick, 5000);
+}
+
+// Warnung je nach eingestellter Zeit 15–60 s vorher
+const idleWarnMs = () => Math.min(60, idle.info.minutes * 15) * 1000;
+
+function idleActivity() {
+  if (!idle.info || $("#app-view").hidden) return;
+  const throttle = Math.min(60, Math.max(10, idle.info.minutes * 10)) * 1000;
+  if (!$("#idle-warning").hidden || Date.now() - idle.lastPing >= throttle) idlePing();
+}
+
+async function idlePing() {
+  idle.lastPing = Date.now();
+  idle.deadline = Date.now() + idle.info.minutes * 60000;
+  hideIdleWarning();
+  await api("POST", "/api/ping", undefined, true).catch(() => {});
+}
+
+for (const ev of ["mousedown", "keydown", "wheel", "touchstart", "mousemove", "scroll"]) {
+  addEventListener(ev, idleActivity, { passive: true, capture: true });
+}
+$("#idle-stay").addEventListener("click", idlePing);
+
+async function idleTick() {
+  if (!idle.info || $("#app-view").hidden || idle.checking) return;
+  if (idle.deadline - Date.now() > idleWarnMs()) return;
+  idle.checking = true;
+  try {
+    const r = await api("GET", "/api/session"); // zählt nicht als Aktivität
+    idle.deadline = Date.now() + r.remaining * 1000;
+    if (r.remaining <= 2) return idleLogout();
+    if (r.remaining * 1000 > idleWarnMs()) return hideIdleWarning(); // in einem anderen Tab gearbeitet
+    showIdleWarning();
+  } catch (_) { /* abgelaufen → api() zeigt die Anmeldung */ }
+  finally { idle.checking = false; }
+}
+
+function showIdleWarning() {
+  const sec = Math.max(0, Math.round((idle.deadline - Date.now()) / 1000));
+  $("#idle-warning-text").textContent = `Sie werden in ${sec} Sekunden automatisch abgemeldet, weil Sie nichts getan haben.`;
+  $("#idle-warning").hidden = false;
+  clearTimeout(idle.countdown);
+  idle.countdown = setTimeout(() => !$("#idle-warning").hidden && showIdleWarning(), 1000);
+}
+
+function hideIdleWarning() {
+  clearTimeout(idle.countdown);
+  $("#idle-warning").hidden = true;
+}
+
+async function idleLogout() {
+  hideIdleWarning();
+  clearInterval(idle.timer);
+  idle.timer = 0;
+  await api("POST", "/api/logout", undefined, true).catch(() => {});
+  // Neu laden, damit keine Mailinhalte im Speicher der Seite bleiben
+  location.replace(location.pathname + "#anmeldung=zeit");
+  location.reload();
+}
+
+// --- Start ------------------------------------------------------------------------
+async function start() {
+  const me = await api("GET", "/api/me");
+  state.me = me.user;
+  state.accounts = me.accounts || [];
+  $("#login-view").hidden = true;
+  $("#app-view").hidden = false;
+  setUserBtn();
+  document.documentElement.classList.toggle("is-admin", state.me.role === "admin");
+  state.defaultTheme = me.defaultTheme || "";
+  applyTheme(effectiveTheme());
+  applyBrand(me.brand);
+  setupIdle(me.idle);
+  await initAccounts();
+  const tab = location.hash.match(/^#einstellungen(?:\/(\w+))?/);
+  if (tab) openSettings(tab[1] || "");
+  else if (!state.accounts.length && state.me.role === "admin") openSettings("postfaecher");
+}
+
+// --- Name & Logo des Hauses -------------------------------------------------------
+let brand = { name: "HotelMail", logo: "", showName: false };
+
+function applyBrand(b) {
+  if (b && b.name) brand = b;
+  document.title = brand.name;
+  const parts = () => [
+    brand.logo ? h("img", { class: "brand-logo", src: brand.logo, alt: brand.name }) : null,
+    !brand.logo || brand.showName ? h("span", { class: "brand-name" }, brand.name) : null,
+  ].filter(Boolean);
+  $("#brand").replaceChildren(...parts());
+  $("#login-brand").replaceChildren(...parts());
+}
+
+function fillBrandForm() {
+  const f = $("#brand-form");
+  f.name.value = brand.name === "HotelMail" ? "" : brand.name;
+  f.showName.checked = brand.showName;
+  $("#brand-preview").replaceChildren(brand.logo
+    ? h("img", { src: brand.logo, alt: "Logo" })
+    : h("span", { class: "hint" }, "kein Logo"));
+  $("#brand-remove").hidden = !brand.logo;
+  showErr("#brand-error", null);
+}
+
+$("#brand-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    applyBrand(await api("POST", "/api/admin/brand", { name: f.name.value, showName: f.showName.checked }));
+    fillBrandForm();
+    status("Name gespeichert");
+  } catch (err) { showErr("#brand-error", err); }
+});
+
+$("#brand-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (file.size > 512 * 1024) { showErr("#brand-error", "Das Logo darf höchstens 512 KB groß sein."); return; }
+  try {
+    const res = await fetch("/api/admin/brand/logo", {
+      method: "POST", credentials: "same-origin", body: file,
+      headers: { "X-Requested-With": "hotelmail", "Content-Type": file.type || "application/octet-stream" },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
+    applyBrand(data);
+    fillBrandForm();
+    status("Logo übernommen");
+  } catch (err) { showErr("#brand-error", err); }
+});
+
+$("#brand-remove").addEventListener("click", async () => {
+  if (!confirm("Logo entfernen? Danach wird wieder der Name angezeigt.")) return;
+  try {
+    applyBrand(await api("DELETE", "/api/admin/brand/logo"));
+    fillBrandForm();
+    status("Logo entfernt");
+  } catch (err) { showErr("#brand-error", err); }
+});
+
+function setUserBtn() {
+  $("#user-btn").replaceChildren(state.me.displayName, icon("chev"));
+}
+
+// initAccounts lädt Postfächer und alles, was davon abhängt (auch nach Änderungen
+// in den Einstellungen).
+async function initAccounts() {
+  const me = await api("GET", "/api/me");
+  state.accounts = me.accounts || [];
+  state.ownAccounts = !!me.ownAccounts;
+  const sel = $("#account-select");
+  sel.replaceChildren(...state.accounts.map((a) => h("option", { value: a.id }, a.personal ? `${a.name} (eigenes)` : a.name)));
+  sel.hidden = state.accounts.length < 2;
+  if (!state.accounts.length) {
+    state.accountId = 0;
+    state.messages = [];
+    $("#folders").replaceChildren();
+    $("#reader").replaceChildren();
+    const admin = state.me.role === "admin";
+    $("#msg-list").replaceChildren(h("div", { class: "empty-access" },
+      h("p", {}, h("b", {}, admin ? "Noch kein Postfach eingerichtet." : "Noch kein Postfach freigeschaltet.")),
+      h("p", {}, admin ? "Legen Sie unter Einstellungen → Postfächer das erste Postfach an."
+        : "Ein Administrator muss Ihnen unter Einstellungen → Benutzer die Postfächer zuweisen, mit denen Sie arbeiten sollen."),
+      admin ? h("button", { class: "primary", onclick: () => openSettings("postfaecher") }, "Postfach anlegen")
+        : state.ownAccounts ? h("p", {}, "Sie können auch ein eigenes Postfach hinterlegen: ",
+          h("button", { class: "linkish", onclick: () => openSettings("meinepostfaecher") }, "Meine Postfächer")) : null));
+    status("");
+    return;
+  }
+  if (!state.accounts.some((a) => a.id === state.accountId)) state.accountId = state.accounts[0].id;
+  sel.value = state.accountId;
+  [state.identities, state.users, state.templates] = await Promise.all([
+    api("GET", "/api/identities"), api("GET", "/api/users"), api("GET", "/api/templates")]);
+  await refreshMyCounts();
+  await loadFolders(true);
+}
+
+// --- Ordner -------------------------------------------------------------------------
+const specialNames = {
+  "\\Sent": ["Gesendet"], "\\Trash": ["Papierkorb"], "\\Drafts": ["Entwürfe"],
+  "\\Junk": ["Spam"], "\\Archive": ["Archiv"],
+};
+const specialOrder = ["", "\\Drafts", "\\Sent", "\\Archive", "\\Junk", "\\Trash"];
+
+// Plesk/Dovecot legt Ordner oft als "INBOX.Gesendet" an – für die Anzeige
+// wird das "INBOX."-Präfix entfernt, damit alle Ordner oben stehen.
+function pathParts(f) {
+  const p = f.name.split(f.delim || "/");
+  return p.length > 1 && p[0].toUpperCase() === "INBOX" ? p.slice(1) : p;
+}
+
+function folderLabel(f) {
+  if (f.name.toUpperCase() === "INBOX") return ["Posteingang"];
+  const parts = pathParts(f);
+  if (f.specialUse && specialNames[f.specialUse] && parts.length === 1) return specialNames[f.specialUse];
+  return [parts[parts.length - 1]];
+}
+
+// sortFolders liefert die Ordner in Baumreihenfolge (Eltern vor Kindern) und
+// setzt f.depth für die Einrückung.
+function sortFolders(list) {
+  const key = (f) => f.name.toUpperCase() === "INBOX" ? "" : pathParts(f).join("\u0000");
+  const byKey = new Map(list.map((f) => [key(f), f]));
+  const children = new Map();
+  const roots = [];
+  for (const f of list) {
+    const parts = pathParts(f);
+    const parentKey = parts.slice(0, -1).join("\u0000");
+    if (f.name.toUpperCase() !== "INBOX" && parts.length > 1 && byKey.has(parentKey)) {
+      if (!children.has(parentKey)) children.set(parentKey, []);
+      children.get(parentKey).push(f);
+    } else {
+      roots.push(f);
+    }
+  }
+  const rank = (f) => {
+    if (f.name.toUpperCase() === "INBOX") return 0;
+    const sp = specialOrder.indexOf(f.specialUse);
+    return sp > 0 && pathParts(f).length === 1 ? sp : 10;
+  };
+  const cmp = (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "de", { sensitivity: "base" });
+  const out = [];
+  const walk = (arr, depth) => {
+    arr.sort(cmp);
+    for (const f of arr) {
+      f.depth = depth;
+      out.push(f);
+      walk(children.get(key(f)) || [], depth + 1);
+    }
+  };
+  walk(roots, 0);
+  return out;
+}
+
+async function loadFolders(selectInbox) {
+  state.folders = await api("GET", `/api/accounts/${state.accountId}/folders`);
+  if (selectInbox || !state.folders.find((f) => f.id === state.folderId)) {
+    const inbox = state.folders.find((f) => f.name.toUpperCase() === "INBOX") || state.folders[0];
+    if (inbox) {
+      state.folderId = inbox.id;
+      if (!state.query) await loadList();
+    } else {
+      status("Postfach wird gerade zum ersten Mal abgeglichen …");
+    }
+  }
+  renderFolders();
+  const acc = state.accounts.find((a) => a.id === state.accountId);
+  if (acc && acc.lastError) status("Abgleich-Fehler: " + acc.lastError, true);
+}
+
+function renderFolders() {
+  const nav = $("#folders");
+  const items = sortFolders(state.folders).map((f) => {
+    const [label] = folderLabel(f);
+    const depth = f.depth || 0;
+    const el = h("div", {
+      class: "folder" + (f.id === state.folderId && !state.query ? " active" : "") + (f.noSelect ? " noselect" : ""),
+      title: f.name, role: "button", tabindex: f.noSelect ? null : "0",
+      onclick: () => !f.noSelect && openFolder(f.id),
+      onkeydown: (e) => e.key === "Enter" && !f.noSelect && openFolder(f.id),
+    }, h("span", { class: "name" }, label),
+      f.unread > 0 && f.specialUse !== "\\Trash" && f.specialUse !== "\\Junk" ? h("span", { class: "count" }, f.unread) : null);
+    el.style.paddingLeft = 8 + depth * 14 + "px";
+    return el;
+  });
+  const c = state.counts.unread + state.counts.open;
+  const forMe = h("div", {
+    class: "folder forme" + (state.view === "forme" && !state.query ? " active" : ""), role: "button", tabindex: "0",
+    title: "Mir zugewiesene Mails und Erwähnungen", onclick: openForMe, onkeydown: (e) => e.key === "Enter" && openForMe(),
+  }, h("span", { class: "name" }, "Für mich"), c > 0 ? h("span", { class: "count hot" }, c) : null);
+  const imp = state.counts.important || 0;
+  const important = h("div", {
+    class: "folder forme" + (state.view === "important" && !state.query ? " active" : ""), role: "button", tabindex: "0",
+    title: "Mails mit Priorität dringend oder hoch, die noch nicht erledigt sind", onclick: openImportant,
+    onkeydown: (e) => e.key === "Enter" && openImportant(),
+  }, h("span", { class: "name" }, "Wichtig"), imp > 0 ? h("span", { class: "count" }, imp) : null);
+  nav.replaceChildren(forMe, important, h("div", { class: "folder-sep" }), ...items);
+}
+
+async function openImportant() {
+  state.view = "important";
+  state.query = "";
+  $("#search").value = "";
+  renderFolders();
+  await loadList();
+}
+
+async function openForMe() {
+  state.view = "forme";
+  state.query = "";
+  $("#search").value = "";
+  renderFolders();
+  await loadList();
+}
+
+async function openFolder(id) {
+  state.view = "folder";
+  state.folderId = id;
+  state.query = "";
+  $("#search").value = "";
+  renderFolders();
+  await loadList();
+}
+
+// --- Nachrichtenliste ----------------------------------------------------------------
+function fmtDate(ts, long) {
+  const d = new Date(ts * 1000), now = new Date();
+  if (long) return d.toLocaleString("de-DE", { dateStyle: "full", timeStyle: "short" });
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+  return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" });
+}
+
+// "14:05" (heute), "gestern 14:05" oder "08.12. 14:05"
+function fmtStamp(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const time = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "gestern " + time;
+  return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }) + " " + time;
+}
+
+// --- Sortierung ------------------------------------------------------------------
+// Pro Ordner gemerkt (z. B. „Gesendet“ nach Empfänger), die Suche hat eine eigene.
+const sortKeys = { eingang: "Eingang", prio: "Priorität", absender: "Absender", empfaenger: "Empfänger" };
+const sortDefaults = { eingang: "ab", prio: "auf", absender: "auf", empfaenger: "auf" };
+const sortDirNames = {
+  eingang: { ab: "neueste zuerst", auf: "älteste zuerst" },
+  prio: { auf: "wichtigste zuerst", ab: "unwichtigste zuerst" },
+  absender: { auf: "A–Z", ab: "Z–A" },
+  empfaenger: { auf: "A–Z", ab: "Z–A" },
+};
+let sortPrefs = {};
+try { sortPrefs = JSON.parse(localStorage.getItem("hm-sort") || "{}") || {}; } catch (_) { sortPrefs = {}; }
+
+function sortSlot() { return state.query ? "suche" : "f" + state.folderId; }
+function currentSort() {
+  const p = sortPrefs[sortSlot()];
+  if (p && sortKeys[p.key] && (p.dir === "auf" || p.dir === "ab")) return p;
+  return { key: "eingang", dir: "ab" };
+}
+function setSort(key, dir) {
+  sortPrefs[sortSlot()] = { key, dir: dir || sortDefaults[key] };
+  try { localStorage.setItem("hm-sort", JSON.stringify(sortPrefs)); } catch (_) { /* privat */ }
+  $("#msg-list").scrollTop = 0;
+  loadList();
+}
+
+function sortControls() {
+  const so = currentSort();
+  const sel = h("select", { class: "sort-select", title: "Sortieren nach", "aria-label": "Sortieren nach", onchange: (e) => setSort(e.target.value) },
+    ...Object.entries(sortKeys).map(([k, label]) => h("option", { value: k, selected: k === so.key }, label)));
+  const dirBtn = h("button", { class: "sort-dir", type: "button", title: "Reihenfolge umkehren",
+    onclick: () => setSort(so.key, so.dir === "auf" ? "ab" : "auf") },
+  icon(so.dir === "auf" ? "arrowUp" : "arrowDown"), sortDirNames[so.key][so.dir]);
+  return h("span", { class: "sort" }, sel, dirBtn);
+}
+
+async function loadList(append) {
+  const after = append ? state.next || "" : "";
+  const so = currentSort();
+  let data;
+  try {
+    if (state.query) {
+      const params = new URLSearchParams({ q: state.query, account: state.accountId, after, sort: so.key, dir: so.dir });
+      if ($("#search-scope").value === "folder") params.set("folder", state.folderId);
+      data = await api("GET", "/api/search?" + params);
+    } else if (state.view === "forme") {
+      data = await api("GET", "/api/forme");
+      state.notes = data.notes || {};
+    } else if (state.view === "important") {
+      data = await api("GET", "/api/important");
+    } else {
+      const params = new URLSearchParams({ after, sort: so.key, dir: so.dir });
+      data = await api("GET", `/api/folders/${state.folderId}/messages?` + params);
+    }
+  } catch (err) {
+    status(err.message, true);
+    return;
+  }
+  state.messages = append ? state.messages.concat(data.messages) : data.messages;
+  state.more = data.more;
+  state.next = data.next || "";
+  renderList();
+  if (state.view === "forme" && !state.query) {
+    status(`${state.counts.open} offen zugewiesen, ${state.counts.unread} ungelesene Hinweise`);
+  } else if (state.view === "important" && !state.query) {
+    status(`${state.messages.length} wichtige Mails, die noch nicht erledigt sind`);
+  } else if (state.query) {
+    status(`${state.messages.length}${state.more ? "+" : ""} Treffer` + (data.ms !== undefined ? ` in ${data.ms} ms` : ""));
+  } else {
+    const f = state.folders.find((x) => x.id === state.folderId);
+    status(f ? `${f.total} Nachrichten, ${f.unread} ungelesen` : "");
+  }
+}
+
+function folderName(id) {
+  const f = state.folders.find((x) => x.id === id);
+  return f ? folderLabel(f)[0] : "";
+}
+
+function folderPath(id) {
+  const f = state.folders.find((x) => x.id === id);
+  if (!f) return "";
+  if (f.name.toUpperCase() === "INBOX") return "Posteingang";
+  const parts = pathParts(f);
+  parts[parts.length - 1] = folderLabel(f)[0];
+  return parts.join(" / ");
+}
+
+function renderList() {
+  const forMe = (state.view === "forme" || state.view === "important") && !state.query;
+  const title = state.query ? `Suche: ${state.query}`
+    : state.view === "forme" ? "Für mich – zugewiesen & erwähnt"
+      : state.view === "important" ? "Wichtig – dringend und hoch, nicht erledigt"
+        : folderName(state.folderId);
+  $("#list-head").replaceChildren(h("span", { class: "list-title" }, title), forMe ? null : sortControls());
+  const so = currentSort();
+  const items = [];
+  let lastGroup = null;
+  for (const m of state.messages) {
+    // Bei Sortierung nach Priorität: Zwischenüberschriften wie in Outlook
+    if (so.key === "prio" && !forMe) {
+      const g = m.priority || 3;
+      if (g !== lastGroup) {
+        items.push(h("li", { class: "group-head" }, { 1: "Dringend", 2: "Hoch", 3: "Normal", 4: "Niedrig" }[g]));
+        lastGroup = g;
+      }
+    }
+    items.push(msgItem(m, forMe));
+  }
+  if (!items.length) items.push(h("li", { class: "msg" }, h("div", { class: "snippet" },
+    state.query ? "Keine Treffer" : forMe ? "Nichts zu tun – keine Zuweisungen oder Erwähnungen." : "Keine Nachrichten")));
+  $("#msg-list").replaceChildren(...items);
+  $("#more-btn").hidden = !state.more;
+}
+
+function specialFolder(use, ...names) {
+  return state.folders.find((f) => f.specialUse === use)
+    || state.folders.find((f) => names.includes(f.name.replace(/^INBOX[./]/i, "").toLowerCase()));
+}
+
+// Schnellaktionen beim Überfahren: rot = Papierkorb, orange = Spam
+function quickActions(m) {
+  const here = state.folders.find((f) => f.id === m.folderId);
+  const inTrash = here?.specialUse === "\\Trash";
+  const spam = specialFolder("\\Junk", "spam", "junk", "junk-e-mail");
+  const inSpam = spam && spam.id === m.folderId;
+  const inbox = state.folders.find((f) => f.name.toUpperCase() === "INBOX");
+  const btn = (cls, ic, label, fn) => h("button", {
+    type: "button", class: "qa " + cls, title: label, "aria-label": label,
+    onclick: (e) => { e.stopPropagation(); fn(); },
+  }, icon(ic));
+  return h("div", { class: "quick-actions" },
+    btn("qa-trash", "trash", inTrash ? "Endgültig löschen" : "In den Papierkorb", () => deleteMessage(m.id)),
+    inSpam
+      ? (inbox ? btn("qa-spam", "inbox", "Kein Spam – zurück in den Posteingang", () => moveMessage(m.id, inbox.id)) : null)
+      : (spam && !inTrash ? btn("qa-spam", "spam", "In den Spam-Ordner", () => moveMessage(m.id, spam.id)) : null));
+}
+
+function msgItem(m, forMe) {
+  const sent = state.folders.find((f) => f.id === m.folderId && f.specialUse === "\\Sent");
+  const who = sent ? "An: " + (m.to || "") : (m.fromName || m.fromAddr);
+  return h("li", {
+    class: "msg" + (m.seen ? "" : " unread") + (m.id === state.selectedId ? " selected" : ""),
+    "data-id": m.id, onclick: () => openMessage(m.id),
+  },
+  quickActions(m),
+  h("div", { class: "row1" }, h("span", { class: "from" }, who),
+    h("span", { class: "date", title: "Eingang: " + new Date((m.received || m.date) * 1000).toLocaleString("de-DE") }, fmtDate(m.received || m.date))),
+  h("div", { class: "subject" },
+    h("span", { class: "badges" },
+      m.flagged ? h("span", { class: "flag", title: "Markiert" }, icon("flag")) : null,
+      m.answered ? h("span", { title: "Beantwortet" }, icon("reply")) : null,
+      m.hasAttach ? h("span", { title: "Anhang" }, icon("clip")) : null),
+    prioTag(m.priority),
+    riskTag(m),
+    state.query || forMe ? h("span", { class: "folderchip" }, folderPath(m.folderId)) : null,
+    m.subject || "(kein Betreff)"),
+  forMe && state.notes[m.id]?.text
+    ? h("div", { class: "snippet note" + (state.notes[m.id].read ? "" : " fresh") },
+      `${noteLabel(state.notes[m.id].kind)}${state.notes[m.id].from ? state.notes[m.id].from + ": " : ""}${state.notes[m.id].text}`)
+    : h("div", { class: "snippet" }, m.snippet),
+  m.comments || m.assignee || m.threadSize > 1 ? h("div", { class: "teamline" },
+    m.assignee ? h("span", { class: "chip" + (m.status === "erledigt" ? " done" : "") },
+      m.status === "erledigt" ? "Erledigt: " : "Zuständig: ", h("b", {}, m.assignee)) : null,
+    m.comments ? h("span", { class: "chip" }, m.comments === 1 ? "1 interne Notiz" : `${m.comments} interne Notizen`) : null,
+    m.threadSize > 1 ? h("span", { class: "chip" }, `${m.threadSize} Mails im Verlauf`) : null) : null);
+}
+
+$("#more-btn").addEventListener("click", () => loadList(true));
+
+// --- Priorität ---------------------------------------------------------------------
+const prioNames = { 1: "Dringend", 2: "Hoch", 4: "Niedrig" };
+function prioTag(level) {
+  return prioNames[level] ? h("span", { class: "prio prio-" + level }, prioNames[level]) : null;
+}
+
+async function setPriority(m, level) {
+  try {
+    await api("POST", `/api/messages/${m.id}/priority`, { level });
+    m.priority = level;
+    for (const x of state.messages) if (x.id === m.id || (m.messageId && x.messageId === m.messageId)) x.priority = level;
+    if (state.view === "important" && !state.query) await loadList();
+    else renderList();
+    refreshMyCounts().then(renderFolders);
+    status(level ? `Priorität: ${prioNames[level]}` : "Priorität: normal");
+  } catch (err) { status(err.message, true); }
+}
+
+// --- Suche --------------------------------------------------------------------------
+let searchTimer;
+$("#search").addEventListener("input", (e) => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    state.query = e.target.value.trim();
+    renderFolders();
+    loadList();
+  }, 250);
+});
+$("#search-scope").addEventListener("change", () => state.query && loadList());
+$("#search-help-btn").addEventListener("click", () => $("#search-help").showModal());
+
+// --- Nachricht anzeigen -------------------------------------------------------------
+async function openMessage(id) {
+  state.selectedId = id;
+  for (const li of document.querySelectorAll(".msg")) li.classList.toggle("selected", li.dataset.id == id);
+  const reader = $("#reader");
+  reader.classList.remove("closed");
+  reader.replaceChildren(h("div", { class: "empty" }, "Wird geladen …"));
+  let data;
+  try {
+    data = await api("GET", `/api/messages/${id}`);
+  } catch (err) {
+    reader.replaceChildren(h("div", { class: "empty error" }, err.message));
+    return;
+  }
+  if (state.selectedId !== id) return;
+  // Bei starkem Phishing-Verdacht zuerst nur als Text (ohne anklickbare Links)
+  if ((data.risk?.phish || 0) >= RISK_LIKELY) data.textMode = true;
+  const listed = state.messages.find((x) => x.id === id);
+  if (listed && (listed.phish !== data.message.phish || listed.spam !== data.message.spam)) {
+    listed.phish = data.message.phish; listed.spam = data.message.spam;
+    renderList();
+  }
+  state.current = data;
+  state.team = null;
+  renderReader(data, false);
+  if (!data.personal) loadTeam(id);
+  const m = state.messages.find((x) => x.id === id);
+  if (m && !m.seen) {
+    m.seen = true;
+    renderList();
+    api("POST", `/api/messages/${id}/flag`, { flag: "seen", value: true }).then(refreshCounts).catch(() => {});
+  }
+}
+
+function renderReader(data, images) {
+  const m = data.message;
+  const textMode = !!data.textMode;
+  const q = new URLSearchParams();
+  if (images) q.set("images", "1");
+  if (textMode) q.set("mode", "text");
+  const iframe = h("iframe", {
+    class: "rd-body", title: "Nachricht",
+    sandbox: "allow-popups allow-popups-to-escape-sandbox",
+    src: `/api/messages/${m.id}/body${q.toString() ? "?" + q : ""}`,
+  });
+  const meta = h("dl", { class: "rd-meta" },
+    h("dt", {}, "Von"), h("dd", {}, m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr),
+    h("dt", {}, "An"), h("dd", {}, m.to || "–"),
+    m.cc ? [h("dt", {}, "CC"), h("dd", {}, m.cc)] : null,
+    h("dt", {}, "Datum"), h("dd", {}, fmtDate(m.date, true)),
+    // Eingang nur zeigen, wenn er deutlich abweicht (verzögerte oder rückdatierte Mails)
+    m.received && Math.abs(m.received - m.date) > 3600 ? [h("dt", {}, "Eingang"), h("dd", {}, fmtDate(m.received, true))] : null);
+
+  const moveSel = h("select", { title: "Verschieben nach", onchange: (e) => e.target.value && moveMessage(m.id, +e.target.value) },
+    h("option", { value: "" }, "Verschieben nach …"),
+    sortFolders(state.folders).filter((f) => !f.noSelect && f.id !== m.folderId)
+      .map((f) => h("option", { value: f.id }, "\u00a0\u00a0".repeat(f.depth) + folderLabel(f)[0])));
+
+  const actions = h("div", { class: "rd-actions" },
+    h("button", { class: "primary", onclick: () => openCompose("reply") }, "Antworten"),
+    h("button", { onclick: () => openCompose("replyAll") }, "Allen antworten"),
+    h("button", { onclick: () => openCompose("forward") }, "Weiterleiten"),
+    h("button", { onclick: () => toggleFlag(m, "seen") }, m.seen ? "Als ungelesen" : "Als gelesen"),
+    h("button", { onclick: () => toggleFlag(m, "flagged") }, m.flagged ? "Markierung entfernen" : "Markieren"),
+    moveSel,
+    prioSelect(m),
+    h("button", { title: "Mails wie diese künftig automatisch einsortieren", onclick: () => openRuleDialog(ruleFromMail(m)) }, "Regel …"),
+    h("button", { class: "danger", onclick: () => deleteMessage(m.id) }, "Löschen"));
+
+  const parts = [h("div", { class: "rd-head" }, h("h2", {}, prioTag(m.priority), m.subject || "(kein Betreff)"), meta, actions),
+    h("div", { id: "collision", class: "rd-collision", hidden: true })];
+  const rb = riskBanner(data);
+  if (rb) parts.push(rb);
+  if (m.importance > 0 && !m.priority) {
+    parts.push(h("div", { class: "rd-notice" }, "Der Absender hat diese Mail als wichtig gekennzeichnet.",
+      h("button", { onclick: () => setPriority(m, 2).then(() => renderReader(data, images)) }, "Priorität „Hoch“ setzen")));
+  }
+  if (data.attachments.length) {
+    parts.push(h("div", { class: "rd-attach" }, data.attachments.map((a) =>
+      h("a", { href: `/api/messages/${m.id}/attachments/${a.index}`, download: a.filename },
+        icon("clip"), a.filename, h("small", {}, fmtSize(a.size))))));
+  }
+  // Bildleiste wie in Outlook
+  if (data.hasHtml) {
+    const domain = "@" + (m.fromAddr.split("@")[1] || "");
+    const viewBtn = h("button", { class: "ghost", onclick: () => { data.textMode = !textMode; renderReader(data, images); } },
+      textMode ? "Als HTML anzeigen" : "Als Text anzeigen");
+    if (textMode) {
+      parts.push(h("div", { class: "rd-notice" }, "Nur-Text-Ansicht.", viewBtn));
+    } else if (data.trusted && (m.phish || 0) < RISK_SUSPICIOUS) {
+      parts.push(h("div", { class: "rd-notice ok" }, "Sicherer Absender – Bilder werden angezeigt.", viewBtn));
+    } else if ((m.phish || 0) >= RISK_SUSPICIOUS && !images) {
+      // kein „Absender vertrauen“ anbieten – der Name kann gefälscht sein
+      parts.push(h("div", { class: "rd-notice" }, h("span", {}, "Externe Bilder wurden blockiert."),
+        h("button", { class: "ghost", onclick: () => renderReader(data, true) }, "Bilder trotzdem laden"), viewBtn));
+    } else if (!images) {
+      parts.push(h("div", { class: "rd-notice" },
+        h("span", {}, "Externe Bilder wurden zum Schutz vor Tracking blockiert."),
+        h("button", { class: "ghost", onclick: () => renderReader(data, true) }, "Bilder laden"),
+        h("button", { class: "ghost", onclick: () => trustSender(data, m.fromAddr) }, "Absender immer vertrauen"),
+        domain.length > 3 ? h("button", { class: "ghost", onclick: () => trustSender(data, domain) }, `${domain} immer vertrauen`) : null,
+        viewBtn));
+    } else {
+      parts.push(h("div", { class: "rd-notice" }, "Bilder geladen.",
+        h("button", { class: "ghost", onclick: () => trustSender(data, m.fromAddr) }, "Absender immer vertrauen"), viewBtn));
+    }
+  }
+  // beim Neuzeichnen (z. B. „Bilder laden“) bleibt das Notiz-Feld so offen/zu wie es war
+  const old = $("#team-panel");
+  const wasOpen = old && teamShownFor === m.id ? !old.classList.contains("collapsed") : null;
+  parts.push(iframe, threadPanel(m), data.personal ? null : teamPanel(m));
+  $("#reader").replaceChildren(...parts.filter(Boolean));
+  if (state.team && state.team.msgId === m.id) renderTeam(state.team);
+  if (wasOpen !== null) toggleTeam(wasOpen);
+  loadThread(m);
+}
+
+function prioSelect(m) {
+  const sel = h("select", { title: "Priorität", class: "prio-select", onchange: async (e) => {
+    await setPriority(m, +e.target.value);
+    if (state.current?.message.id === m.id) renderReader(state.current, false);
+  } },
+  h("option", { value: "0" }, "Priorität: normal"),
+  h("option", { value: "1" }, "Priorität: dringend"),
+  h("option", { value: "2" }, "Priorität: hoch"),
+  h("option", { value: "4" }, "Priorität: niedrig"));
+  sel.value = String(m.priority || 0);
+  return sel;
+}
+
+// --- Gesprächsverlauf: alle Mails des Gesprächs, egal in welchem Ordner ----------------
+function threadPanel(m) {
+  return h("section", { class: "thread", id: "thread-panel", hidden: true },
+    h("div", {
+      class: "team-head", role: "button", tabindex: "0", title: "Ein-/ausklappen",
+      onclick: () => $("#thread-panel").classList.toggle("collapsed"),
+      onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), $("#thread-panel").classList.toggle("collapsed")),
+    }, icon("chev", "chev"), h("span", { class: "team-title" }, "Gesprächsverlauf"), h("span", { id: "thread-sum", class: "team-sum" })),
+    h("ol", { id: "thread-list", class: "thread-list" }));
+}
+
+let threadOpen = true; // zuletzt gewählter Zustand gilt auch für die nächste Mail
+async function loadThread(m) {
+  let data;
+  try { data = await api("GET", `/api/messages/${m.id}/thread`); } catch (_) { return; }
+  const panel = $("#thread-panel");
+  if (!panel || state.current?.message.id !== m.id) return;
+  const list = data.messages || [];
+  if (list.length < 2) return; // keine Vorgeschichte
+  const folders = new Set(list.filter((x) => x.id !== m.id).map((x) => folderPath(x.folderId) || "anderes Postfach"));
+  $("#thread-sum").textContent = `· ${list.length} Mails · ${[...folders].join(", ")}`;
+  $("#thread-list").replaceChildren(...list.map((x) => {
+    const sent = state.folders.find((f) => f.id === x.folderId && f.specialUse === "\\Sent");
+    const cur = x.id === m.id;
+    return h("li", {
+      class: "thread-item" + (cur ? " current" : ""), tabindex: cur ? null : "0", role: cur ? null : "button",
+      onclick: () => !cur && openMessage(x.id), onkeydown: (e) => !cur && e.key === "Enter" && openMessage(x.id),
+    },
+    h("div", { class: "row1" },
+      h("span", { class: "from" }, sent ? "Wir an " + (x.to || "") : (x.fromName || x.fromAddr)),
+      h("span", { class: "folderchip" }, folderPath(x.folderId) || "anderes Postfach"),
+      x.comments ? h("span", { class: "chip" }, x.comments === 1 ? "1 Notiz" : `${x.comments} Notizen`) : null,
+      prioTag(x.priority),
+      h("span", { class: "date" }, fmtDate(x.date, false) + (cur ? " · diese Mail" : ""))),
+    h("div", { class: "snippet" }, x.snippet || x.subject));
+  }));
+  panel.classList.toggle("collapsed", !threadOpen);
+  panel.hidden = false;
+  panel.querySelector(".team-head").addEventListener("click", () => { threadOpen = !panel.classList.contains("collapsed"); });
+}
+
+async function trustSender(data, pattern) {
+  try {
+    await api("POST", "/api/safesenders", { pattern });
+    data.trusted = true;
+    status(`${pattern} ist jetzt ein sicherer Absender`);
+    renderReader(data, true);
+  } catch (err) { status(err.message, true); }
+}
+
+function fmtSize(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return Math.round(n / 1024) + " KB";
+  return (n / 1024 / 1024).toFixed(1) + " MB";
+}
+
+async function toggleFlag(m, flag) {
+  const value = !m[flag];
+  try {
+    await api("POST", `/api/messages/${m.id}/flag`, { flag, value });
+    m[flag] = value;
+    const lm = state.messages.find((x) => x.id === m.id);
+    if (lm) lm[flag] = value;
+    renderList();
+    renderReader(state.current, false);
+    refreshCounts();
+  } catch (err) { status(err.message, true); }
+}
+
+function removeFromList(id) {
+  const idx = state.messages.findIndex((x) => x.id === id);
+  state.messages = state.messages.filter((x) => x.id !== id);
+  renderList();
+  const next = state.messages[Math.min(idx, state.messages.length - 1)];
+  if (next) openMessage(next.id);
+  else $("#reader").replaceChildren(h("div", { class: "empty" }, "Keine Nachricht ausgewählt"));
+}
+
+async function moveMessage(id, folderId) {
+  try {
+    await api("POST", `/api/messages/${id}/move`, { folderId });
+    status("Verschoben nach " + folderName(folderId));
+    removeFromList(id);
+    refreshCounts();
+  } catch (err) { status(err.message, true); }
+}
+
+async function deleteMessage(id) {
+  const m = state.messages.find((x) => x.id === id) || state.current?.message;
+  const f = state.folders.find((x) => x.id === m?.folderId);
+  if (f && f.specialUse === "\\Trash" && !confirm("Endgültig löschen?")) return;
+  try {
+    await api("POST", `/api/messages/${id}/delete`);
+    status(f && f.specialUse === "\\Trash" ? "Endgültig gelöscht" : "In den Papierkorb verschoben");
+    removeFromList(id);
+    refreshCounts();
+  } catch (err) { status(err.message, true); }
+}
+
+async function refreshCounts() {
+  try {
+    state.folders = await api("GET", `/api/accounts/${state.accountId}/folders`);
+    await refreshMyCounts();
+    renderFolders();
+  } catch (_) { /* ignorieren */ }
+}
+
+// --- Verfassen ----------------------------------------------------------------------
+let composeReplyTo = 0;
+
+function quote(text) {
+  return text.split("\n").map((l) => "> " + l).join("\n");
+}
+
+function prefixSubject(prefix, subj) {
+  const s = subj || "";
+  return /^(aw|re|wg|fw|fwd):/i.test(s) && prefix !== "WG: " ? s : prefix + s;
+}
+
+function openCompose(mode) {
+  const f = $("#compose-form");
+  f.reset();
+  composeReplyTo = 0;
+  const ids = state.identities.filter((i) => i.accountId === state.accountId);
+  f.identityId.replaceChildren(...(ids.length ? ids : state.identities).map((i) => h("option", { value: i.id }, `${i.name} <${i.email}>`)));
+  if (!state.identities.length) {
+    alert("Es ist noch kein Absender eingerichtet. Ein Administrator kann das unter „Absender & Signaturen“ tun.");
+    return;
+  }
+  $("#compose-title").textContent = { reply: "Antworten", replyAll: "Allen antworten", forward: "Weiterleiten" }[mode] || "Neue E-Mail";
+  const cur = state.current;
+  if (mode && cur) {
+    const m = cur.message;
+    const header = `Am ${fmtDate(m.date, true)} schrieb ${m.fromName || m.fromAddr}:`;
+    if (mode === "forward") {
+      f.subject.value = prefixSubject("WG: ", m.subject);
+      f.body.value = `\n\n---------- Weitergeleitete Nachricht ----------\nVon: ${m.fromName} <${m.fromAddr}>\nDatum: ${fmtDate(m.date, true)}\nBetreff: ${m.subject}\nAn: ${m.to}\n\n${cur.text}`;
+    } else {
+      composeReplyTo = m.id;
+      f.subject.value = prefixSubject("AW: ", m.subject);
+      f.to.value = m.fromName ? `"${m.fromName.replace(/"/g, "")}" <${m.fromAddr}>` : m.fromAddr;
+      if (mode === "replyAll") {
+        const own = new Set(state.identities.map((i) => i.email.toLowerCase()));
+        own.add(m.fromAddr.toLowerCase());
+        const others = [m.to, m.cc].filter(Boolean).join(", ").split(/,(?![^<]*>)/).map((s) => s.trim())
+          .filter((s) => s && !own.has((s.match(/<([^>]+)>/)?.[1] || s).toLowerCase()));
+        f.cc.value = others.join(", ");
+      }
+      f.body.value = `\n\n${header}\n${quote(cur.text)}`;
+    }
+    const match = ids.find((i) => (m.to + " " + m.cc).toLowerCase().includes(i.email.toLowerCase()));
+    if (match) f.identityId.value = match.id;
+  }
+  updateSigPreview();
+  fillTemplateSelect();
+  $("#compose-error").hidden = true;
+  $("#compose-warning").hidden = true;
+  $("#compose").showModal();
+  if (composeReplyTo) startPresence(composeReplyTo);
+  (mode && mode !== "forward" ? f.body : f.to).focus();
+  if (mode && mode !== "forward") f.body.setSelectionRange(0, 0);
+}
+
+function updateSigPreview() {
+  const id = +$("#compose-form").identityId.value;
+  const ident = state.identities.find((i) => i.id === id);
+  // Vorschau kommt vom Server (bereinigt, eigene CSP, sandbox-iframe).
+  $("#sig-preview").src = ident ? `/api/identities/${ident.id}/preview` : "about:blank";
+}
+
+$("#compose-btn").addEventListener("click", () => openCompose(null));
+$("#compose-cancel").addEventListener("click", () => {
+  const f = $("#compose-form");
+  if (f.body.value.trim().length > 20 && !confirm("Entwurf verwerfen?")) return;
+  $("#compose").close();
+});
+$("#compose-form").identityId.addEventListener("change", updateSigPreview);
+$("#compose").addEventListener("close", stopPresence);
+$("#compose-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const btn = f.querySelector("button[type=submit]");
+  btn.disabled = true;
+  btn.textContent = "Wird gesendet …";
+  try {
+    const res = await api("POST", "/api/send", {
+      identityId: +f.identityId.value, to: f.to.value, cc: f.cc.value, bcc: f.bcc.value,
+      subject: f.subject.value, body: f.body.value, replyToId: composeReplyTo,
+    });
+    $("#compose").close();
+    status(res.warning || "Nachricht gesendet", !!res.warning);
+    if (composeReplyTo) {
+      const m = state.messages.find((x) => x.id === composeReplyTo);
+      if (m) { m.answered = true; renderList(); }
+    }
+  } catch (err) {
+    $("#compose-error").textContent = err.message;
+    $("#compose-error").hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Senden";
+  }
+});
+
+// --- Identitäten (Admin) --------------------------------------------------------------
+let companySigForce = false;
+async function openIdentities() {
+  const [all, company, accounts] = await Promise.all([
+    api("GET", "/api/identities?all=1"), api("GET", "/api/admin/signature"), api("GET", "/api/admin/accounts")]);
+  fillCompanySig(company);
+  const f = $("#identity-form");
+  // Absender gibt es hier nur für Firmenpostfächer – eigene Postfächer verwaltet jeder selbst
+  f.accountId.replaceChildren(...accounts.accounts.map((a) => h("option", { value: a.id }, a.name)));
+  $("#identity-list").replaceChildren(...all.map((i) => h("li", {},
+    h("span", {}, `${i.name} <${i.email}>`, i.isDefault ? " – Standard" : ""),
+    h("button", { class: "ghost", onclick: () => fillIdentity(i) }, "Bearbeiten"),
+    h("button", { class: "ghost danger", onclick: () => deleteIdentity(i) }, "Löschen"))));
+  if (!all.length) $("#identity-list").append(h("li", {}, h("span", {}, "Noch keine Absender angelegt.")));
+  fillIdentity(null);
+  if (!accounts.accounts.length) $("#identity-list").replaceChildren(h("li", {}, h("span", { class: "hint" }, "Zuerst unter „Postfächer“ ein Postfach anlegen.")));
+}
+
+function fillCompanySig(c) {
+  const f = $("#company-sig-form");
+  companySig.set(c.html);
+  f.force.checked = c.force;
+  companySigForce = c.force;
+  $("#sig-company-hint").textContent = c.force
+    ? "Achtung: Die Firmensignatur ist erzwungen – diese Signatur wird im Moment nicht verwendet."
+    : c.html ? "Leer lassen = Firmensignatur." : "";
+  $("#company-sig-preview").hidden = true;
+  showErr("#company-sig-error", null);
+}
+
+async function saveCompanySig() {
+  showErr("#company-sig-error", null);
+  try {
+    const c = await api("POST", "/api/admin/signature", { html: companySig.get(), force: $("#company-sig-form").force.checked });
+    fillCompanySig(c);
+    return c;
+  } catch (err) { showErr("#company-sig-error", err); return null; }
+}
+$("#company-sig-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const c = await saveCompanySig();
+  if (c) status(c.html ? "Firmensignatur gespeichert" : "Firmensignatur entfernt");
+});
+// Die Vorschau zeigt den gespeicherten Stand – daher vorher speichern
+$("#company-sig-preview-btn").addEventListener("click", async () => {
+  if (!(await saveCompanySig())) return;
+  const fr = $("#company-sig-preview");
+  fr.hidden = false;
+  fr.src = "/api/admin/signature/preview?t=" + Date.now();
+});
+
+function fillIdentity(i) {
+  const f = $("#identity-form");
+  f.reset();
+  f.id.value = i ? i.id : "";
+  if (i) {
+    f.accountId.value = i.accountId;
+    f.name.value = i.name;
+    f.email.value = i.email;
+    f.replyTo.value = i.replyTo;
+    f.isDefault.checked = i.isDefault;
+  }
+  // Neue Absender ohne eigene Signatur – dann gilt die Firmensignatur
+  setSigHTML(i ? i.signatureHtml : "");
+  $("#identity-error").hidden = true;
+}
+
+async function deleteIdentity(i) {
+  if (!confirm(`Absender „${i.name}“ löschen?`)) return;
+  await api("DELETE", `/api/identities/${i.id}`);
+  state.identities = await api("GET", "/api/identities");
+  openIdentities();
+}
+
+$("#identity-new").addEventListener("click", () => fillIdentity(null));
+$("#identity-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api("POST", "/api/identities", {
+      id: +f.id.value || 0, accountId: +f.accountId.value, name: f.name.value, email: f.email.value,
+      replyTo: f.replyTo.value, signatureHtml: getSigHTML(), isDefault: f.isDefault.checked,
+    });
+    state.identities = await api("GET", "/api/identities");
+    openIdentities();
+    status("Absender gespeichert");
+  } catch (err) {
+    $("#identity-error").textContent = err.message;
+    $("#identity-error").hidden = false;
+  }
+});
+
+
+// --- Interne Kommunikation (Team-Chat pro Mail) --------------------------------------------
+// Kommentare sind nur für Kollegen sichtbar und werden NIE an den Gast gesendet.
+
+function noteLabel(kind) {
+  return { mention: "Erwähnt – ", assign: "Zugewiesen – " }[kind] || "";
+}
+
+async function refreshMyCounts() {
+  try { state.counts = await api("GET", "/api/counts"); } catch (_) { /* egal */ }
+}
+
+function teamPanel(m) {
+  const input = h("textarea", {
+    id: "team-input", rows: "2", maxlength: "5000",
+    placeholder: "Interne Notiz an Kollegen … (@name erwähnt jemanden · Enter = senden, Umschalt+Enter = neue Zeile)",
+    onkeydown: (e) => {
+      if (mentionKeys(e)) return;
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendComment(m.id); }
+    },
+    oninput: () => updateMentionPopup(),
+  });
+  const assignSel = h("select", { id: "team-assign", title: "Zuständig", onchange: (e) => assign(m.id, +e.target.value, "offen") },
+    h("option", { value: "0" }, "– niemand zuständig –"),
+    state.users.map((u) => h("option", { value: u.id }, u.id === state.me.id ? `${u.displayName} (ich)` : u.displayName)));
+  // Eingeklappt, bis feststeht, ob es Notizen gibt (siehe renderTeam)
+  return h("section", { class: "team collapsed", id: "team-panel" },
+    h("div", {
+      class: "team-head", role: "button", tabindex: "0", "aria-expanded": "false", title: "Ein-/ausklappen",
+      onclick: () => toggleTeam(), onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggleTeam()),
+    },
+      icon("chev", "chev"),
+      h("span", { class: "team-title" }, "Interne Notizen"),
+      h("span", { id: "team-sum", class: "team-sum" }),
+      h("span", { class: "spacer" })),
+    h("div", { class: "team-tools" },
+      h("label", { class: "inline" }, "Zuständig", assignSel),
+      h("button", { id: "team-status", onclick: () => toggleDone(m.id) }, "Erledigt"),
+      h("span", { class: "hint" }, "Nur für Mitarbeiter sichtbar – wird nie an den Gast gesendet")),
+    h("ul", { id: "team-comments", class: "team-comments" }, h("li", { class: "hint" }, "Wird geladen …")),
+    h("div", { class: "team-input" }, input, h("ul", { id: "mention-popup", class: "mention-popup", hidden: true }),
+      h("button", { class: "primary", onclick: () => sendComment(m.id) }, "Senden")));
+}
+
+async function loadTeam(msgId) {
+  try {
+    const t = await api("GET", `/api/messages/${msgId}/team`);
+    if (state.selectedId !== msgId || t.personal) return;
+    t.msgId = msgId;
+    state.team = t;
+    renderTeam(t);
+    refreshMyCounts().then(renderFolders);
+  } catch (_) { /* Panel bleibt leer */ }
+}
+
+function toggleTeam(open) {
+  const p = $("#team-panel");
+  if (!p) return;
+  const collapsed = open === undefined ? !p.classList.contains("collapsed") : !open;
+  p.classList.toggle("collapsed", collapsed);
+  p.querySelector(".team-head").setAttribute("aria-expanded", String(!collapsed));
+  if (!collapsed) {
+    const list = $("#team-comments");
+    list.scrollTop = list.scrollHeight;
+  }
+}
+
+// Aufgeklappt wird automatisch nur, wenn es zu dieser Mail Notizen gibt –
+// danach entscheidet der Benutzer (auch beim Aktualisieren alle 15 s).
+let teamShownFor = 0, teamShownCount = 0;
+
+function renderTeam(t) {
+  const list = $("#team-comments");
+  if (!list) return;
+  const older = t.threadComments || [];
+  const total = t.comments.length + older.length;
+  if (teamShownFor !== t.msgId) {
+    teamShownFor = t.msgId;
+    toggleTeam(total > 0);
+  } else if (total > teamShownCount) {
+    toggleTeam(true); // neue Notiz eines Kollegen
+  }
+  teamShownCount = total;
+  const sum = [];
+  if (t.comments.length) sum.push(t.comments.length === 1 ? "1 Notiz" : `${t.comments.length} Notizen`);
+  if (older.length) sum.push(`${older.length} aus dem Verlauf`);
+  if (t.assignment?.name) sum.push((t.assignment.status === "erledigt" ? "erledigt von " : "zuständig: ") + t.assignment.name);
+  $("#team-sum").textContent = sum.length ? "· " + sum.join(" · ") : "· keine";
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  const items = t.comments.map((c) => h("li", { class: "bubble" + (c.userId === state.me.id ? " mine" : "") },
+    h("div", { class: "bubble-head" }, h("b", {}, c.author), " · ", fmtStamp(c.createdAt),
+      c.userId === state.me.id || state.me.role === "admin"
+        ? h("button", { class: "linkish", title: "Löschen", onclick: () => deleteComment(c.id) }, "×") : null),
+    h("div", { class: "bubble-body" }, renderMentions(c.body))));
+  // Notizen zu früheren/späteren Mails desselben Gesprächs (auch aus anderen Ordnern) oben, als Kontext
+  if (older.length) {
+    items.unshift(...older.map((c) => h("li", { class: "bubble older" + (c.userId === state.me.id ? " mine" : "") },
+      h("div", { class: "bubble-head" }, h("b", {}, c.author), " · ", fmtStamp(c.createdAt), " · zu ",
+        h("button", { class: "linkish ref", title: "Diese Mail öffnen", onclick: () => openMessage(c.messageId) },
+          `„${c.subject || "(kein Betreff)"}“ vom ${fmtDate(c.mailDate, false)}`)),
+      h("div", { class: "bubble-body" }, renderMentions(c.body)))),
+    h("li", { class: "older-sep" }, t.comments.length ? "Zu dieser Mail" : "Zu dieser Mail noch keine Notiz"));
+  }
+  if (!items.length) items.push(h("li", { class: "hint" }, "Noch keine internen Notizen. Schreib z. B. „@max kannst du das Angebot übernehmen?“"));
+  list.replaceChildren(...items);
+  if (atBottom || t._fresh) list.scrollTop = list.scrollHeight;
+  const a = t.assignment;
+  $("#team-assign").value = a && a.userId ? a.userId : 0;
+  const done = a && a.status === "erledigt";
+  const btn = $("#team-status");
+  btn.textContent = done ? "Wieder öffnen" : "Erledigt";
+  btn.classList.toggle("done", !!done);
+  const col = $("#collision");
+  if (col) {
+    col.hidden = !t.replying.length;
+    col.textContent = t.replying.length ? `${t.replying.join(", ")} ${t.replying.length > 1 ? "antworten" : "antwortet"} gerade auf diese Mail` : "";
+  }
+}
+
+// @erwähnungen hervorheben – ohne innerHTML
+function renderMentions(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(/@([\p{L}0-9._-]+)/gu)) {
+    out.push(text.slice(last, m.index));
+    const known = state.users.some((u) => u.username === m[1].toLowerCase());
+    out.push(known ? h("span", { class: "mention" }, m[0]) : m[0]);
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+async function sendComment(msgId) {
+  const input = $("#team-input");
+  const body = input.value.trim();
+  if (!body) return;
+  input.disabled = true;
+  try {
+    const t = await api("POST", `/api/messages/${msgId}/comments`, { body });
+    input.value = "";
+    t.msgId = msgId;
+    t._fresh = true;
+    state.team = t;
+    renderTeam(t);
+    bumpListTeam(msgId, t);
+  } catch (err) { status(err.message, true); }
+  input.disabled = false;
+  input.focus();
+}
+
+async function deleteComment(id) {
+  if (!confirm("Notiz löschen?")) return;
+  try {
+    await api("DELETE", `/api/comments/${id}`);
+    loadTeam(state.selectedId);
+  } catch (err) { status(err.message, true); }
+}
+
+async function assign(msgId, userId, statusValue) {
+  try {
+    const t = await api("POST", `/api/messages/${msgId}/assign`, { userId, status: statusValue });
+    t.msgId = msgId;
+    state.team = t;
+    renderTeam(t);
+    bumpListTeam(msgId, t);
+    const u = state.users.find((x) => x.id === userId);
+    status(statusValue === "erledigt" ? "Als erledigt markiert" : u ? `Zugewiesen an ${u.displayName}` : "Zuweisung entfernt");
+    refreshMyCounts().then(renderFolders);
+  } catch (err) { status(err.message, true); }
+}
+
+function toggleDone(msgId) {
+  const a = state.team?.assignment;
+  const done = a && a.status === "erledigt";
+  assign(msgId, a?.userId || 0, done ? "offen" : "erledigt");
+}
+
+// Liste sofort aktualisieren (Notiz-Zähler, Zuständiger)
+function bumpListTeam(msgId, t) {
+  const m = state.messages.find((x) => x.id === msgId);
+  if (!m) return;
+  m.comments = t.comments.length;
+  m.assignee = t.assignment?.name || "";
+  m.assigneeId = t.assignment?.userId || 0;
+  m.status = t.assignment?.status || "";
+  renderList();
+}
+
+// --- @-Vorschläge beim Tippen ---
+let mentionIdx = 0;
+function currentMention() {
+  const input = $("#team-input");
+  const before = input.value.slice(0, input.selectionStart);
+  const m = before.match(/@([\p{L}0-9._-]*)$/u);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function updateMentionPopup() {
+  const pop = $("#mention-popup");
+  const q = currentMention();
+  const hits = q === null ? [] : state.users.filter((u) => u.id !== state.me.id &&
+    (u.username.startsWith(q) || u.displayName.toLowerCase().includes(q))).slice(0, 6);
+  pop.hidden = !hits.length;
+  mentionIdx = Math.min(mentionIdx, Math.max(0, hits.length - 1));
+  pop.replaceChildren(...hits.map((u, i) => h("li", {
+    class: i === mentionIdx ? "active" : "", "data-user": u.username,
+    onmousedown: (e) => { e.preventDefault(); insertMention(u.username); },
+  }, h("b", {}, u.displayName), ` @${u.username}`, u.position ? ` · ${u.position}` : "")));
+}
+
+function mentionKeys(e) {
+  const pop = $("#mention-popup");
+  if (pop.hidden) return false;
+  const items = pop.querySelectorAll("li");
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    mentionIdx = (mentionIdx + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+    updateMentionPopup();
+  } else if (e.key === "Enter" || e.key === "Tab") {
+    insertMention(items[mentionIdx].dataset.user);
+  } else if (e.key === "Escape") {
+    pop.hidden = true;
+  } else {
+    return false;
+  }
+  e.preventDefault();
+  return true;
+}
+
+function insertMention(username) {
+  const input = $("#team-input");
+  const pos = input.selectionStart;
+  const before = input.value.slice(0, pos).replace(/@([\p{L}0-9._-]*)$/u, "@" + username + " ");
+  input.value = before + input.value.slice(pos);
+  input.setSelectionRange(before.length, before.length);
+  $("#mention-popup").hidden = true;
+  mentionIdx = 0;
+  input.focus();
+}
+
+// --- Kollisionswarnung: „Anna antwortet gerade“ ---
+let presenceTimer = null, presenceMsg = 0;
+async function pingPresence() {
+  try {
+    const r = await api("POST", `/api/messages/${presenceMsg}/presence`, { replying: true });
+    const w = $("#compose-warning");
+    w.hidden = !r.replying.length;
+    w.textContent = r.replying.length ? `${r.replying.join(", ")} antwortet ebenfalls gerade!` : "";
+  } catch (_) { /* egal */ }
+}
+function startPresence(msgId) {
+  stopPresence();
+  presenceMsg = msgId;
+  pingPresence();
+  presenceTimer = setInterval(pingPresence, 60000);
+}
+function stopPresence() {
+  if (!presenceMsg) return;
+  clearInterval(presenceTimer);
+  api("POST", `/api/messages/${presenceMsg}/presence`, { replying: false }).catch(() => {});
+  presenceMsg = 0;
+}
+
+// --- Vorlagen --------------------------------------------------------------------------------
+function fillTemplateSelect() {
+  const sel = $("#tpl-select");
+  const groups = new Map();
+  for (const t of state.templates) {
+    const c = t.category || "Allgemein";
+    if (!groups.has(c)) groups.set(c, []);
+    groups.get(c).push(t);
+  }
+  sel.replaceChildren(h("option", { value: "" }, "Vorlage einfügen …"),
+    ...[...groups].map(([c, ts]) => h("optgroup", { label: c }, ts.map((t) => h("option", { value: t.id }, t.name)))));
+}
+
+function autoPlaceholders() {
+  const m = state.current?.message;
+  const replying = composeReplyTo && m;
+  const gast = replying ? (m.fromName || "") : "";
+  return {
+    gast, gast_email: replying ? m.fromAddr : "",
+    gast_vorname: gast.split(/\s+/)[0] || "", gast_nachname: gast.split(/\s+/).slice(1).join(" "),
+    name: state.me.displayName, position: state.me.position || "", telefon: state.me.phone || "",
+    datum: deDate(new Date()), betreff: replying ? m.subject : "",
+  };
+}
+
+const placeholderLabels = {
+  anreise: "Anreise", abreise: "Abreise", personen: "Personen", zimmer: "Zimmer", zimmerkategorie: "Zimmerkategorie",
+  preis: "Preis", naechte: "Nächte", anlass: "Anlass", uhrzeit: "Uhrzeit", option_bis: "Option bis",
+};
+
+function deDate(d) {
+  return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+function fillTemplate(text, values) {
+  return text.replace(/\{\{\s*([\p{L}0-9_]+)\s*\}\}/gu, (all, k) => (k in values ? values[k] : all));
+}
+
+// Fragt alle Platzhalter ab, die nicht automatisch gefüllt werden können.
+function askPlaceholders(names) {
+  return new Promise((resolve) => {
+    const dlg = $("#placeholders-dlg");
+    const fields = $("#placeholder-fields");
+    fields.replaceChildren(...names.map((n) => h("label", {}, placeholderLabels[n] || n.replace(/_/g, " "),
+      h("input", { name: n, type: /datum|anreise|abreise|option_bis/.test(n) ? "date" : "text" }))));
+    const form = $("#placeholders-form");
+    const done = (vals) => { form.onsubmit = null; $("#placeholders-cancel").onclick = null; dlg.close(); resolve(vals); };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const vals = {};
+      for (const n of names) {
+        let v = form.elements[n].value;
+        if (form.elements[n].type === "date" && v) v = deDate(new Date(v + "T00:00"));
+        vals[n] = v;
+      }
+      done(vals);
+    };
+    $("#placeholders-cancel").onclick = () => done(null);
+    dlg.showModal();
+    fields.querySelector("input")?.focus();
+  });
+}
+
+async function insertTemplate(id) {
+  const t = state.templates.find((x) => x.id === id);
+  if (!t) return;
+  const values = autoPlaceholders();
+  const missing = [...new Set([...(t.subject + " " + t.body).matchAll(/\{\{\s*([\p{L}0-9_]+)\s*\}\}/gu)].map((m) => m[1]))]
+    .filter((k) => !(k in values) || values[k] === "");
+  if (missing.length) {
+    const extra = await askPlaceholders(missing);
+    if (!extra) return;
+    Object.assign(values, extra);
+  }
+  const f = $("#compose-form");
+  const text = fillTemplate(t.body, values);
+  const pos = f.body.selectionStart ?? 0;
+  f.body.value = f.body.value.slice(0, pos) + text + f.body.value.slice(pos);
+  f.body.setSelectionRange(pos + text.length, pos + text.length);
+  if (t.subject && (!f.subject.value || /^(AW|WG): *$/.test(f.subject.value))) f.subject.value = fillTemplate(t.subject, values);
+  f.body.focus();
+  api("POST", `/api/templates/${id}/used`).catch(() => {});
+}
+
+$("#tpl-select").addEventListener("change", (e) => {
+  const id = +e.target.value;
+  e.target.value = "";
+  if (id) insertTemplate(id);
+});
+
+$("#tpl-save-from-compose").addEventListener("click", () => {
+  const f = $("#compose-form");
+  const body = f.body.value.split(/\n\nAm .* schrieb .*:\n/)[0].trim();
+  // Entwurf bleibt erhalten: Dialog nur ausblenden, über „Zurück zur E-Mail“ geht es weiter
+  $("#compose").close();
+  state.composeSuspended = true;
+  openSettings("vorlagen", { id: 0, name: "", category: "", subject: f.subject.value.replace(/^(AW|WG): */, ""), body });
+});
+
+async function openTemplates(prefill) {
+  state.templates = await api("GET", "/api/templates");
+  renderTemplateList();
+  fillTemplateForm(prefill || null);
+}
+
+function canEditTemplate(t) {
+  return !t.createdBy || t.createdBy === state.me.id || state.me.role === "admin";
+}
+
+function renderTemplateList() {
+  const groups = new Map();
+  for (const t of state.templates) {
+    const c = t.category || "Allgemein";
+    if (!groups.has(c)) groups.set(c, []);
+    groups.get(c).push(t);
+  }
+  const items = [];
+  for (const [c, ts] of groups) {
+    items.push(h("li", { class: "tpl-cat" }, c));
+    for (const t of ts) {
+      items.push(h("li", { class: "tpl-item", onclick: () => fillTemplateForm(t) },
+        h("span", {}, t.name), h("small", {}, t.author ? `von ${t.author}` : "")));
+    }
+  }
+  if (!items.length) items.push(h("li", { class: "hint" }, "Noch keine Vorlagen. Rechts eine neue anlegen."));
+  $("#template-list").replaceChildren(...items);
+  $("#tpl-categories").replaceChildren(...[...groups.keys()].map((c) => h("option", { value: c })));
+}
+
+function fillTemplateForm(t) {
+  const f = $("#template-form");
+  f.reset();
+  f.id.value = t?.id || "";
+  if (t) {
+    f.name.value = t.name;
+    f.category.value = t.category;
+    f.subject.value = t.subject;
+    f.body.value = t.body;
+  }
+  const editable = !t || !t.id || canEditTemplate(t);
+  for (const el of f.elements) if (el.name) el.readOnly = !editable;
+  f.querySelector("button[type=submit]").disabled = !editable;
+  $("#template-delete").hidden = !(t && t.id && editable);
+  $("#template-error").hidden = true;
+}
+
+$("#template-new").addEventListener("click", () => fillTemplateForm(null));
+$("#template-delete").addEventListener("click", async () => {
+  const f = $("#template-form");
+  if (!confirm(`Vorlage „${f.name.value}“ löschen?`)) return;
+  try {
+    await api("DELETE", `/api/templates/${f.id.value}`);
+    await openTemplates();
+    status("Vorlage gelöscht");
+  } catch (err) { status(err.message, true); }
+});
+$("#template-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    const t = await api("POST", "/api/templates", {
+      id: +f.id.value || 0, name: f.name.value, category: f.category.value, subject: f.subject.value, body: f.body.value,
+    });
+    await openTemplates(t);
+    fillTemplateSelect();
+    status("Vorlage gespeichert");
+  } catch (err) {
+    $("#template-error").textContent = err.message;
+    $("#template-error").hidden = false;
+  }
+});
+
+// --- Sichere Absender ------------------------------------------------------------------------
+async function openSafeSenders() {
+  const list = await api("GET", "/api/safesenders");
+  $("#safesender-list").replaceChildren(...list.map((x) => h("li", {},
+    h("span", {}, x.pattern, h("small", {}, x.addedBy ? `  – ${x.addedBy}` : "")),
+    h("button", { class: "ghost danger", onclick: async () => { await api("DELETE", `/api/safesenders/${x.id}`); openSafeSenders(); } }, "Entfernen"))));
+  if (!list.length) $("#safesender-list").append(h("li", {}, h("span", { class: "hint" }, "Noch keine sicheren Absender.")));
+}
+$("#safesender-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#safesender-error").hidden = true;
+  try {
+    await api("POST", "/api/safesenders", { pattern: e.target.pattern.value });
+    e.target.reset();
+    openSafeSenders();
+  } catch (err) {
+    $("#safesender-error").textContent = err.message;
+    $("#safesender-error").hidden = false;
+  }
+});
+
+// --- Bekannte Absender (Phishing-Schutz) ----------------------------------------------------
+// Die ganze Liste wird bei jeder Änderung gespeichert; der Server prüft jeden Eintrag.
+const senderList = { custom: [], editing: -1 };
+const splitList = (v) => v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+
+async function openSenderList() {
+  const data = await api("GET", "/api/admin/senderlist");
+  senderList.custom = data.custom;
+  resetSenderForm();
+  renderSenderList();
+  $("#sender-builtin-title").textContent = `Eingebaute Liste (${data.builtin.length} Absender, nicht änderbar)`;
+  $("#sender-builtin").replaceChildren(...data.builtin.map((b) => senderItem(b)));
+  $("#sender-check-result").replaceChildren();
+}
+
+function senderItem(b, buttons) {
+  const extra = b.keywords && b.keywords.length && !(b.keywords.length === 1 && b.keywords[0] === b.name.toLowerCase())
+    ? ` · Namen: ${b.keywords.join(", ")}` : "";
+  return h("li", {},
+    h("span", {}, h("b", {}, b.name), h("small", {}, `  ${b.domains.join(", ")}${extra}`)),
+    ...(buttons || []));
+}
+
+function renderSenderList() {
+  const list = senderList.custom;
+  $("#sender-list").replaceChildren(...list.map((b, i) => senderItem(b, [
+    h("button", { class: "ghost", onclick: () => editSender(i) }, "Bearbeiten"),
+    h("button", { class: "ghost danger", onclick: () => removeSender(i) }, "Entfernen"),
+  ])));
+  if (!list.length) $("#sender-list").append(h("li", {}, h("span", { class: "hint" }, "Noch keine eigenen Einträge – es gilt nur die eingebaute Liste.")));
+}
+
+function resetSenderForm() {
+  senderList.editing = -1;
+  $("#sender-form").reset();
+  $("#sender-form-title").textContent = "Neuer Eintrag";
+  $("#sender-save").textContent = "Hinzufügen";
+  $("#sender-cancel").hidden = true;
+  $("#sender-error").hidden = true;
+}
+
+function editSender(i) {
+  const b = senderList.custom[i];
+  const f = $("#sender-form");
+  senderList.editing = i;
+  f.name.value = b.name;
+  f.domains.value = b.domains.join(", ");
+  f.keywords.value = (b.keywords || []).join(", ");
+  $("#sender-form-title").textContent = `„${b.name}“ bearbeiten`;
+  $("#sender-save").textContent = "Speichern";
+  $("#sender-cancel").hidden = false;
+  $("#sender-error").hidden = true;
+  f.name.focus();
+}
+
+async function saveSenderList(list, msg) {
+  const data = await api("POST", "/api/admin/senderlist", { custom: list });
+  senderList.custom = data.custom;
+  renderSenderList();
+  status(msg);
+}
+
+async function removeSender(i) {
+  const b = senderList.custom[i];
+  if (!confirm(`„${b.name}“ aus der Liste entfernen?`)) return;
+  try {
+    await saveSenderList(senderList.custom.filter((_, j) => j !== i), "Eintrag entfernt");
+    resetSenderForm();
+  } catch (err) { status(err.message, true); }
+}
+
+$("#sender-cancel").addEventListener("click", resetSenderForm);
+$("#sender-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const entry = { name: f.name.value.trim(), domains: splitList(f.domains.value), keywords: splitList(f.keywords.value) };
+  const list = senderList.custom.slice();
+  if (senderList.editing >= 0) list[senderList.editing] = entry; else list.push(entry);
+  $("#sender-error").hidden = true;
+  try {
+    await saveSenderList(list, senderList.editing >= 0 ? "Eintrag gespeichert" : "Eintrag hinzugefügt");
+    resetSenderForm();
+  } catch (err) { showErr("#sender-error", err); }
+});
+
+$("#sender-check").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const out = $("#sender-check-result");
+  try {
+    const r = await api("POST", "/api/admin/senderlist/check", { from: e.target.from.value });
+    const bad = r.phish >= RISK_SUSPICIOUS;
+    out.replaceChildren(h("div", { class: "risk-banner " + (bad ? (r.phish >= RISK_LIKELY ? "high" : "mid") : "ok") },
+      h("strong", {}, bad ? `Würde gewarnt: Phishing-Risiko ${r.phish} %` : `Unauffällig (Phishing-Risiko ${r.phish} %)`),
+      (r.reasons || []).length ? h("ul", {}, r.reasons.map((x) => h("li", {}, x))) : null,
+      h("p", { class: "hint" }, "Geprüft werden hier nur Name und Adresse. Bei echten Mails kommen Links, Anhänge, Text und das Urteil des Mailservers hinzu.")));
+  } catch (err) {
+    out.replaceChildren(h("p", { class: "error" }, err.message));
+  }
+});
+
+// --- Anmeldung über Authelia (OpenID Connect) ----------------------------------------------
+async function openOIDC() {
+  const v = await api("GET", "/api/admin/oidc");
+  const f = $("#oidc-form");
+  const c = v.config;
+  for (const k of ["issuer", "publicUrl", "clientId", "button", "requiredGroup", "adminGroup"]) f[k].value = c[k] || "";
+  for (const k of ["enabled", "autoCreate", "passwordLogin"]) f[k].checked = !!c[k];
+  if (!f.publicUrl.value && location.protocol === "https:") f.publicUrl.value = location.origin;
+  if (!f.clientId.value) f.clientId.value = "hotelmail";
+  f.secret.value = "";
+  $("#oidc-secret-state").textContent = v.hasSecret ? "Ein Client-Secret ist gespeichert (verschlüsselt)." : "Noch kein Client-Secret gespeichert.";
+  $("#oidc-forced").textContent = v.forcedPasswordLogin ? " Im Moment ist der Notzugang aktiv: die Passwort-Anmeldung ist erlaubt." : "";
+  $("#oidc-test-result").textContent = "";
+  showErr("#oidc-error", null);
+  oidcSnippet();
+}
+
+function oidcSnippet() {
+  const f = $("#oidc-form");
+  const base = (f.publicUrl.value.trim() || "https://mail.hotel.de").replace(/\/+$/, "");
+  const id = f.clientId.value.trim() || "hotelmail";
+  $("#oidc-snippet").textContent = [
+    "identity_providers:",
+    "  oidc:",
+    "    clients:",
+    `      - client_id: '${id}'`,
+    "        client_name: 'HotelMail'",
+    "        client_secret: '$pbkdf2-sha512$310000$…'   # Hash des Secrets",
+    "        public: false",
+    "        authorization_policy: 'two_factor'",
+    "        require_pkce: true",
+    "        pkce_challenge_method: 'S256'",
+    "        redirect_uris:",
+    `          - '${base}/api/oidc/callback'`,
+    "        scopes: ['openid', 'profile', 'email', 'groups']",
+    "        response_types: ['code']",
+    "        grant_types: ['authorization_code']",
+    "        token_endpoint_auth_method: 'client_secret_basic'",
+  ].join("\n");
+}
+for (const n of ["publicUrl", "clientId"]) $("#oidc-form")[n].addEventListener("input", oidcSnippet);
+
+$("#oidc-test").addEventListener("click", async () => {
+  const out = $("#oidc-test-result");
+  out.textContent = "Prüfe …";
+  out.classList.remove("error");
+  try {
+    await api("POST", "/api/admin/oidc/test", { issuer: $("#oidc-form").issuer.value });
+    out.textContent = "Authelia antwortet – Adresse stimmt.";
+  } catch (err) {
+    out.textContent = err.message;
+    out.classList.add("error");
+  }
+});
+
+$("#oidc-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { secret: f.secret.value };
+  for (const k of ["issuer", "publicUrl", "clientId", "button", "requiredGroup", "adminGroup"]) body[k] = f[k].value;
+  for (const k of ["enabled", "autoCreate", "passwordLogin"]) body[k] = f[k].checked;
+  showErr("#oidc-error", null);
+  try {
+    await api("POST", "/api/admin/oidc", body);
+    await openOIDC();
+    status("Anmelde-Einstellungen gespeichert");
+  } catch (err) { showErr("#oidc-error", err); }
+});
+
+// --- Mein Profil -----------------------------------------------------------------------------
+function openProfile() {
+  const f = $("#profile-form");
+  f.displayName.value = state.me.displayName;
+  f.position.value = state.me.position || "";
+  f.phone.value = state.me.phone || "";
+  f.email.value = state.me.email || "";
+  $("#profile-error").hidden = true;
+  $("#password-form").reset();
+  $("#password-error").hidden = true;
+  fillIdleForm();
+}
+
+// --- Automatische Abmeldung: eigene Einstellung ---
+const IDLE_CHOICES = [2, 5, 10, 15, 30, 60, 120, 240, 480];
+const fmtMin = (n) => (n % 60 === 0 && n >= 60 ? (n === 60 ? "1 Stunde" : `${n / 60} Stunden`) : n === 1 ? "1 Minute" : `${n} Minuten`);
+
+function fillIdleForm() {
+  const f = $("#idle-form");
+  const info = idle.info;
+  if (!info) return;
+  const opts = [h("option", { value: "0" }, `Firmenvorgabe (${fmtMin(info.company)})`)];
+  const choices = [...new Set([...IDLE_CHOICES, info.own].filter((n) => n > 0))].sort((a, b) => a - b);
+  for (const n of choices) {
+    const tooLong = n > info.company && !info.allowLonger;
+    opts.push(h("option", { value: n, disabled: tooLong }, fmtMin(n) + (tooLong ? " – von der Firma nicht erlaubt" : "")));
+  }
+  f.minutes.replaceChildren(...opts);
+  f.minutes.value = info.own && (info.own <= info.company || info.allowLonger) ? info.own : 0;
+  $("#idle-hint").textContent = `Die Firma meldet nach ${fmtMin(info.company)} ohne Aktivität ab. ` +
+    (info.allowLonger ? "Sie dürfen eine kürzere oder längere Zeit wählen." : "Sie dürfen eine kürzere Zeit wählen, aber keine längere.") +
+    ` Für Sie gilt im Moment: ${fmtMin(info.minutes)}.`;
+  showErr("#idle-error", null);
+}
+
+$("#idle-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showErr("#idle-error", null);
+  try {
+    setupIdle(await api("POST", "/api/idle", { minutes: +e.target.minutes.value }, true));
+    fillIdleForm();
+    status(`Automatische Abmeldung nach ${fmtMin(idle.info.minutes)}`);
+  } catch (err) { showErr("#idle-error", err); }
+});
+$("#profile-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    const p = { displayName: f.displayName.value, position: f.position.value, phone: f.phone.value, email: f.email.value };
+    await api("POST", "/api/profile", p);
+    Object.assign(state.me, p);
+    setUserBtn();
+    status("Profil gespeichert");
+  } catch (err) {
+    $("#profile-error").textContent = err.message;
+    $("#profile-error").hidden = false;
+  }
+});
+
+// --- HTML-Signatur-Editor --------------------------------------------------------------------
+// Bearbeitet wird in einem contenteditable-Bereich. Gespeichertes HTML wird vom
+// Server bereinigt; Skripte sind durch die Content-Security-Policy ohnehin gesperrt.
+// Derselbe Editor wird zweimal verwendet: für Absender und für die Firmensignatur.
+const companySigEl = $("#identity-form .sig-editor").cloneNode(true);
+for (const el of companySigEl.querySelectorAll("[id]")) el.removeAttribute("id");
+companySigEl.querySelector(".sig-label").textContent =
+  "Firmensignatur – Platzhalter werden beim Senden mit den Angaben des Mitarbeiters gefüllt (Mein Profil)";
+$("#company-sig-slot").append(companySigEl);
+
+function makeSigEditor(root) {
+  const area = root.querySelector("div.sig-area");
+  const source = root.querySelector("textarea.sig-area");
+  const toolbar = root.querySelector(".toolbar");
+  const sourceBtn = toolbar.querySelector("[data-sig=source]");
+  const file = toolbar.querySelector("input[type=file]");
+
+  const cmd = (name, value) => {
+    area.focus();
+    document.execCommand("styleWithCSS", false, name === "foreColor" || name === "fontName");
+    document.execCommand(name, false, value);
+  };
+  const insertImage = (blob) => {
+    const reader = new FileReader();
+    reader.onload = () => cmd("insertImage", reader.result);
+    reader.readAsDataURL(blob);
+  };
+
+  toolbar.addEventListener("mousedown", (e) => {
+    if (e.target.closest("button[data-cmd]")) e.preventDefault(); // Markierung im Editor behalten
+  });
+  toolbar.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-cmd]");
+    if (!b) return;
+    if (b.dataset.cmd === "createLink") {
+      const url = prompt("Adresse (https://…, mailto:… oder tel:…):", "https://");
+      if (url && /^(https?:|mailto:|tel:)/i.test(url)) cmd("createLink", url);
+    } else if (b.dataset.cmd === "insertImage") {
+      file.click();
+    } else {
+      cmd(b.dataset.cmd);
+    }
+  });
+  for (const sel of toolbar.querySelectorAll("select[data-cmd]")) {
+    sel.addEventListener("change", () => { if (sel.value) cmd(sel.dataset.cmd, sel.value); sel.value = ""; });
+  }
+  toolbar.querySelector("input[type=color]").addEventListener("input", (e) => cmd("foreColor", e.target.value));
+  toolbar.querySelector("[data-sig=placeholder]").addEventListener("change", (e) => {
+    if (e.target.value) cmd("insertText", e.target.value);
+    e.target.value = "";
+  });
+  file.addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > 400 * 1024) {
+      alert("Bild ist zu groß (max. 400 KB). Bitte vorher verkleinern – für ein Logo reichen meist 300 Pixel Breite.");
+      return;
+    }
+    insertImage(f);
+  });
+  sourceBtn.addEventListener("click", () => {
+    if (source.hidden) source.value = area.innerHTML;
+    else area.innerHTML = source.value;
+    source.hidden = !source.hidden;
+    area.hidden = !area.hidden;
+    sourceBtn.classList.toggle("active", !source.hidden);
+  });
+  // Eingefügter Text aus Word & Co.: Bilder als Datei einfügen, sonst normal
+  area.addEventListener("paste", (e) => {
+    const img = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
+    if (!img) return;
+    e.preventDefault();
+    insertImage(img.getAsFile());
+  });
+
+  return {
+    set(html) {
+      area.innerHTML = html || "";
+      source.value = html || "";
+      source.hidden = true;
+      area.hidden = false;
+      sourceBtn.classList.remove("active");
+    },
+    get() { return source.hidden ? area.innerHTML : source.value; },
+  };
+}
+
+const identitySig = makeSigEditor($("#identity-form .sig-editor"));
+const companySig = makeSigEditor(companySigEl);
+const setSigHTML = (html) => identitySig.set(html);
+const getSigHTML = () => identitySig.get();
+
+// Team-Panel der offenen Mail alle 15 s aktualisieren, Zähler alle 30 s
+setInterval(() => {
+  if (!$("#app-view").hidden && state.selectedId && document.visibilityState === "visible") loadTeam(state.selectedId);
+}, 15000);
+setInterval(async () => {
+  if ($("#app-view").hidden || document.visibilityState !== "visible") return;
+  const before = state.counts.unread + state.counts.open;
+  await refreshMyCounts();
+  renderFolders();
+  if (state.counts.unread + state.counts.open > before) status("Neue interne Nachricht für dich – siehe „Für mich“");
+}, 30000);
+
+// --- Farben & Darstellung ---------------------------------------------------------------------
+// Gespeichert pro Benutzer auf dem Server; der Admin kann einen Standard für alle festlegen.
+// Aus der Akzentfarbe werden Textfarbe, helle Auswahlfarbe und Linienfarbe berechnet.
+const THEME_BUILTIN = { accent: "#2f5d8a", mode: "hell", header: "neutral", size: "normal" };
+const THEME_PRESETS = [
+  ["#2f5d8a", "Blau"], ["#1f6f6b", "Petrol"], ["#2e7d4f", "Grün"], ["#8a2846", "Bordeaux"],
+  ["#a3542a", "Terrakotta"], ["#8a6a2f", "Gold"], ["#5b4a9b", "Violett"], ["#3c4650", "Anthrazit"],
+];
+
+function parseTheme(str) {
+  try {
+    const t = JSON.parse(str);
+    if (t && /^#[0-9a-f]{6}$/i.test(t.accent)) return { ...THEME_BUILTIN, ...t };
+  } catch (_) { /* leer oder ungültig */ }
+  return null;
+}
+
+function effectiveTheme() {
+  return parseTheme(state.me?.theme) || parseTheme(state.defaultTheme) || THEME_BUILTIN;
+}
+
+function hexRGB(hex) { return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); }
+function rgbHex(c) { return "#" + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join(""); }
+function mixRGB(a, b, t) { return a.map((v, i) => v + (b[i] - v) * t); }
+function luminance(c) {
+  const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function applyTheme(t) {
+  const root = document.documentElement;
+  const dark = t.mode === "dunkel";
+  root.classList.toggle("dark", dark);
+  root.classList.toggle("head-color", t.header === "farbig");
+  root.classList.remove("size-klein", "size-gross");
+  if (t.size !== "normal") root.classList.add("size-" + t.size);
+  const acc = hexRGB(t.accent);
+  const lum = luminance(acc);
+  const base = dark ? [30, 33, 37] : [255, 255, 255];
+  // Text in Akzentfarbe muss auf dem Hintergrund lesbar bleiben
+  let ink = acc;
+  if (!dark && lum > 0.3) ink = mixRGB(acc, [0, 0, 0], 0.45);
+  if (dark && lum < 0.25) ink = mixRGB(acc, [255, 255, 255], 0.5);
+  const props = {
+    "--accent": t.accent,
+    "--accent-fg": lum > 0.45 ? "#1d2125" : "#ffffff",
+    "--accent-ink": rgbHex(ink),
+    "--accent-soft": rgbHex(mixRGB(acc, base, dark ? 0.78 : 0.88)),
+    "--accent-line": rgbHex(mixRGB(acc, base, dark ? 0.5 : 0.62)),
+  };
+  for (const [k, v] of Object.entries(props)) root.style.setProperty(k, v);
+  try { localStorage.setItem("hm-theme", JSON.stringify(t)); } catch (_) { /* privat */ }
+}
+
+// Sofort beim Laden die zuletzt genutzten Farben anwenden (kein Aufblitzen)
+{
+  let t = null;
+  try { t = parseTheme(localStorage.getItem("hm-theme")); } catch (_) { /* egal */ }
+  if (t) applyTheme(t);
+}
+
+function themeFromForm() {
+  const f = $("#theme-form");
+  return { accent: f.accent.value, mode: f.mode.value, header: f.header.value, size: f.size.value };
+}
+
+function fillThemeForm(t) {
+  const f = $("#theme-form");
+  f.accent.value = t.accent;
+  f.mode.value = t.mode;
+  f.header.value = t.header;
+  f.size.value = t.size;
+  for (const b of document.querySelectorAll("#theme-swatches .swatch")) b.classList.toggle("active", b.dataset.color === t.accent.toLowerCase());
+}
+
+function openDarstellung() {
+  const box = $("#theme-swatches");
+  if (!box.querySelector(".swatch")) {
+    for (const [c, name] of THEME_PRESETS) {
+      const b = h("button", { type: "button", class: "swatch", title: name, "data-color": c, onclick: () => { $("#theme-form").accent.value = c; previewTheme(); } });
+      b.style.background = c;
+      box.insertBefore(b, box.lastElementChild);
+    }
+  }
+  const f = $("#theme-form");
+  f.forAll.checked = false;
+  fillThemeForm(effectiveTheme());
+  $("#theme-source").textContent = parseTheme(state.me.theme) ? "Sie verwenden eigene Farben."
+    : parseTheme(state.defaultTheme) ? "Sie verwenden den Standard Ihres Hauses." : "Sie verwenden die Grundeinstellung.";
+  showErr("#theme-error", null);
+  if (state.me.role === "admin") fillBrandForm();
+}
+
+function previewTheme() {
+  const t = themeFromForm();
+  fillThemeForm(t);
+  applyTheme(t);
+}
+$("#theme-form").addEventListener("input", previewTheme);
+
+$("#theme-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const t = themeFromForm();
+  const forAll = e.target.forAll.checked;
+  try {
+    await api("POST", "/api/theme", { theme: t, forAll });
+    if (forAll) { state.defaultTheme = JSON.stringify(t); state.me.theme = ""; }
+    else state.me.theme = JSON.stringify(t);
+    applyTheme(effectiveTheme());
+    openDarstellung();
+    status(forAll ? "Farben als Standard für alle gespeichert" : "Farben gespeichert");
+  } catch (err) { showErr("#theme-error", err); }
+});
+
+$("#theme-reset").addEventListener("click", async () => {
+  const admin = state.me.role === "admin";
+  const all = admin && parseTheme(state.defaultTheme) && confirm("Auch den Standard für alle Mitarbeiter entfernen?\n\nOK = ja, Abbrechen = nur meine eigenen Farben zurücksetzen");
+  try {
+    await api("POST", "/api/theme", { reset: true, resetDefault: !!all });
+    state.me.theme = "";
+    if (all) state.defaultTheme = "";
+    applyTheme(effectiveTheme());
+    openDarstellung();
+    status("Farben zurückgesetzt");
+  } catch (err) { showErr("#theme-error", err); }
+});
+
+// --- Einstellungen ----------------------------------------------------------------------------
+// Eigene Seite mit Reitern. Adresse #einstellungen/<reiter>, damit Neuladen und
+// „Zurück“ im Browser funktionieren.
+const adminTabs = ["signaturen", "benutzer", "postfaecher", "system", "absenderliste", "anmeldung"];
+const tabLoaders = {
+  regeln: openRules,
+  profil: openProfile,
+  darstellung: openDarstellung,
+  vorlagen: openTemplates,
+  sicher: openSafeSenders,
+  signaturen: openIdentities,
+  benutzer: openUsers,
+  postfaecher: openAccounts,
+  meinepostfaecher: openMyAccounts,
+  system: openSystem,
+  absenderliste: openSenderList,
+  anmeldung: openOIDC,
+};
+
+async function openSettings(tab, arg) {
+  $("#user-menu").hidden = true;
+  applyTheme(effectiveTheme()); // ungespeicherte Farbvorschau verwerfen
+  if (!tab || !tabLoaders[tab] || (adminTabs.includes(tab) && state.me.role !== "admin")) tab = "profil";
+  $(".panes").hidden = true;
+  $("#settings-view").hidden = false;
+  $("#settings-compose-back").hidden = !state.composeSuspended;
+  for (const b of document.querySelectorAll(".set-nav [data-tab]")) b.classList.toggle("active", b.dataset.tab === tab);
+  for (const p of document.querySelectorAll(".set-panel")) p.hidden = p.dataset.panel !== tab;
+  if (location.hash !== "#einstellungen/" + tab) history.replaceState(null, "", "#einstellungen/" + tab);
+  try { await tabLoaders[tab](arg); } catch (err) { status(err.message, true); }
+}
+
+function closeSettings() {
+  if ($("#settings-view").hidden) return;
+  applyTheme(effectiveTheme());
+  $("#settings-view").hidden = true;
+  $(".panes").hidden = false;
+  history.replaceState(null, "", location.pathname);
+  fillTemplateSelect();
+  // Bilder sicherer Absender, geänderte Signaturen usw. sofort berücksichtigen
+  if (state.current) openMessage(state.current.message.id);
+}
+
+$("#settings-btn").addEventListener("click", () => ($("#settings-view").hidden ? openSettings("") : closeSettings()));
+$("#settings-back").addEventListener("click", closeSettings);
+$("#settings-compose-back").addEventListener("click", () => {
+  state.composeSuspended = false;
+  closeSettings();
+  $("#compose").showModal();
+});
+for (const b of document.querySelectorAll(".set-nav [data-tab]")) b.addEventListener("click", () => openSettings(b.dataset.tab));
+for (const b of document.querySelectorAll("#user-menu [data-open]")) b.addEventListener("click", () => openSettings(b.dataset.open));
+
+$("#password-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  $("#password-error").hidden = true;
+  try {
+    if (f.new.value !== f.new2.value) throw new Error("Die neuen Passwörter stimmen nicht überein");
+    await api("POST", "/api/password", { old: f.old.value, new: f.new.value });
+    f.reset();
+    status("Passwort geändert – andere Geräte wurden abgemeldet");
+  } catch (err) {
+    $("#password-error").textContent = err.message;
+    $("#password-error").hidden = false;
+  }
+});
+
+function fmtAgo(ts) {
+  if (!ts) return "nie";
+  return fmtStamp(ts);
+}
+
+function showErr(id, err) {
+  $(id).textContent = err ? err.message || err : "";
+  $(id).hidden = !err;
+}
+
+// --- Benutzer (Admin) ---
+// Neue Benutzer – auch automatisch über Authelia angelegte – sehen erst Postfächer,
+// wenn ein Administrator sie hier oder beim Postfach freischaltet.
+let adminUsers = [];
+async function openUsers() {
+  const [users, acc] = await Promise.all([api("GET", "/api/admin/users"), api("GET", "/api/admin/accounts")]);
+  adminUsers = users;
+  adminAccounts = acc.accounts;
+  $("#user-rows").replaceChildren(...users.map((u) => h("tr", { class: u.disabled ? "disabled" : "" },
+    h("td", {}, u.displayName, u.position ? h("small", {}, " · " + u.position) : ""),
+    h("td", {}, u.username),
+    h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "tag" }, "gesperrt") : "",
+      u.oidcLinked ? h("span", { class: "tag", title: "Mit Authelia-Konto verknüpft" }, "Authelia") : "",
+      u.role !== "admin" && !u.accounts && adminAccounts.length
+        ? h("span", { class: "tag waiting", title: "Sieht noch kein Firmenpostfach" }, "wartet auf Freischaltung") : ""),
+    h("td", {}, fmtAgo(u.lastSeen)),
+    h("td", {}, h("button", { class: "ghost", onclick: () => fillUser(u) }, "Bearbeiten"),
+      u.oidcLinked ? h("button", { class: "ghost", title: "Z. B. wenn das Authelia-Konto neu angelegt wurde. Beim nächsten Anmelden wird neu über den Benutzernamen verknüpft.",
+        onclick: async () => {
+          if (!confirm(`Verknüpfung von „${u.displayName}“ mit Authelia lösen?`)) return;
+          try { await api("POST", `/api/admin/users/${u.id}/unlink`); status("Verknüpfung gelöst"); openUsers(); } catch (err) { status(err.message, true); }
+        } }, "Verknüpfung lösen") : null))));
+  fillUser(null);
+}
+
+// Checkbox-Liste; values = Liste der angehakten IDs
+function checklist(el, items, values) {
+  const on = new Set(values);
+  el.replaceChildren(...items.map((x) => h("label", {},
+    h("input", { type: "checkbox", value: x.id, checked: on.has(x.id) }), h("span", {}, x.label))));
+  if (!items.length) el.append(h("span", { class: "hint" }, el.dataset.empty || "–"));
+}
+const checkedIds = (el) => [...el.querySelectorAll("input:checked")].map((c) => +c.value);
+
+let userAccessSeq = 0;
+function userAccessState() {
+  const f = $("#user-form");
+  const admin = f.role.value === "admin";
+  for (const c of $("#user-access").querySelectorAll("input")) c.disabled = admin;
+  $("#user-access-hint").textContent = admin
+    ? "Administratoren sehen alle Firmenpostfächer."
+    : "Nur angehakte Postfächer sind für diesen Mitarbeiter sichtbar. Eigene Postfächer kann jeder unter „Meine Postfächer“ anlegen.";
+}
+
+function fillUser(u) {
+  const f = $("#user-form");
+  f.reset();
+  f.id.value = u ? u.id : "";
+  f.username.readOnly = !!u;
+  if (u) {
+    for (const k of ["username", "displayName", "position", "phone", "email", "role"]) f[k].value = u[k] || "";
+    f.disabled.checked = u.disabled;
+  }
+  const self = u && u.id === state.me.id;
+  f.role.disabled = self;
+  f.disabled.disabled = self;
+  $("#user-form-title").textContent = u ? `Benutzer bearbeiten: ${u.displayName}` : "Neuer Benutzer";
+  $("#user-pw-row").hidden = !!u;
+  f.password.required = !u;
+  $("#user-disabled-row").hidden = !u;
+  $("#user-reset-form").hidden = !u;
+  $("#user-reset-form").reset();
+  showErr("#user-error", null);
+  const items = adminAccounts.map((a) => ({ id: a.id, label: a.name }));
+  $("#user-access").dataset.empty = "Noch keine Firmenpostfächer angelegt.";
+  // Neu angelegte Benutzer: standardmäßig alle Firmenpostfächer
+  checklist($("#user-access"), items, u ? [] : items.map((x) => x.id));
+  userAccessState();
+  if (u) {
+    const seq = ++userAccessSeq;
+    api("GET", `/api/admin/users/${u.id}/accounts`).then((r) => {
+      if (seq === userAccessSeq) { checklist($("#user-access"), items, r.accountIds || []); userAccessState(); }
+    }).catch(() => {});
+    f.displayName.focus();
+  }
+}
+$("#user-form").role.addEventListener("change", userAccessState);
+
+$("#user-new").addEventListener("click", () => fillUser(null));
+$("#user-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const id = +f.id.value || 0;
+  const body = {
+    displayName: f.displayName.value, position: f.position.value, phone: f.phone.value, email: f.email.value,
+    role: f.role.value, disabled: f.disabled.checked, accountIds: checkedIds($("#user-access")),
+  };
+  try {
+    if (id) await api("POST", `/api/admin/users/${id}`, body);
+    else await api("POST", "/api/admin/users", { ...body, username: f.username.value, password: f.password.value });
+    state.users = await api("GET", "/api/users");
+    await openUsers();
+    status(id ? "Benutzer gespeichert" : "Benutzer angelegt");
+  } catch (err) { showErr("#user-error", err); }
+});
+$("#user-reset-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = +$("#user-form").id.value;
+  try {
+    await api("POST", `/api/admin/users/${id}/password`, { password: e.target.password.value });
+    e.target.reset();
+    status("Passwort gesetzt");
+  } catch (err) { showErr("#user-error", err); }
+});
+
+// --- Postfächer ---
+// Dasselbe Formular dient für Firmenpostfächer (Admin) und für die eigenen
+// Postfächer jedes Mitarbeiters („Meine Postfächer“). Eigene Postfächer sieht
+// nur der Besitzer; der Server erlaubt dort keine unverschlüsselten Verbindungen.
+let adminAccounts = [];
+let accountMode = "admin"; // "admin" | "own"
+let ownAllowed = true;
+const accountBase = () => (accountMode === "own" ? "/api/my/accounts" : "/api/admin/accounts");
+
+function useAccountForm(mode) {
+  accountMode = mode;
+  $(mode === "own" ? "#account-slot-own" : "#account-slot-admin").append($("#account-form"));
+  const f = $("#account-form");
+  for (const sel of [f.imapSecurity, f.smtpSecurity]) {
+    const none = sel.querySelector("option[value=none]");
+    none.hidden = none.disabled = mode === "own";
+  }
+  $("#account-access-set").hidden = mode === "own";
+}
+
+function accountItem(a) {
+  return h("li", {},
+    h("span", {}, h("b", {}, a.name), ` ${a.imapUser} @ ${a.imapHost}`,
+      h("small", { class: a.lastError ? "error" : "" }, a.lastError ? ` – Fehler: ${a.lastError}` : ` – letzter Abgleich: ${fmtAgo(a.lastSync)}`)),
+    h("button", { class: "ghost", onclick: () => fillAccount(a) }, "Bearbeiten"));
+}
+
+async function openAccounts() {
+  useAccountForm("admin");
+  const [data, users] = await Promise.all([api("GET", "/api/admin/accounts"), api("GET", "/api/admin/users")]);
+  adminAccounts = data.accounts;
+  adminUsers = users;
+  $("#own-accounts-form").allowed.checked = data.ownAccounts;
+  $("#account-list").replaceChildren(...adminAccounts.map(accountItem));
+  if (!adminAccounts.length) {
+    $("#account-list").append(h("li", {}, h("span", { class: "hint" },
+      "Noch kein Postfach. Tragen Sie unten die Zugangsdaten ein – dieselben wie in Outlook oder bei Plesk unter „E-Mail-Konten“.")));
+  }
+  fillAccount(null);
+}
+
+async function openMyAccounts() {
+  useAccountForm("own");
+  const data = await api("GET", "/api/my/accounts");
+  ownAllowed = data.allowed;
+  $("#my-accounts-off").hidden = ownAllowed;
+  $("#my-account-list").replaceChildren(...data.accounts.map(accountItem));
+  if (!data.accounts.length) {
+    $("#my-account-list").append(h("li", {}, h("span", { class: "hint" },
+      ownAllowed ? "Noch kein eigenes Postfach. Tragen Sie unten die Zugangsdaten ein." : "Kein eigenes Postfach.")));
+  }
+  fillAccount(null);
+}
+
+$("#own-accounts-form").allowed.addEventListener("change", async (e) => {
+  try {
+    await api("POST", "/api/admin/ownaccounts", { allowed: e.target.checked });
+    status(e.target.checked ? "Mitarbeiter dürfen eigene Postfächer anlegen" : "Eigene Postfächer abgeschaltet (bestehende bleiben erhalten)");
+  } catch (err) { status(err.message, true); e.target.checked = !e.target.checked; }
+});
+
+function fillAccount(a) {
+  const f = $("#account-form");
+  f.reset();
+  f.id.value = a ? a.id : "";
+  if (a) {
+    for (const k of ["name", "email", "imapHost", "imapPort", "imapSecurity", "imapUser", "smtpHost", "smtpPort", "smtpSecurity", "smtpUser"]) f[k].value = a[k] ?? "";
+    f.smtpSamePass.checked = a.smtpSamePass;
+  }
+  f.imapPass.required = !a;
+  f.imapPass.placeholder = a ? "unverändert lassen" : "";
+  f.smtpPass.placeholder = a ? "unverändert lassen" : "";
+  $("#smtp-pass-row").hidden = f.smtpSamePass.checked;
+  $("#account-form-title").textContent = a ? `Postfach bearbeiten: ${a.name}` : accountMode === "own" ? "Eigenes Postfach hinzufügen" : "Neues Postfach";
+  $("#account-delete").hidden = !a;
+  showErr("#account-error", null);
+  $("#account-result").hidden = true;
+  if (accountMode === "own") {
+    // Abgeschaltet: bestehende eigene Postfächer bleiben bearbeitbar, neue gibt es nicht
+    f.hidden = !a && !ownAllowed;
+    $("#account-new").hidden = !ownAllowed;
+  } else {
+    f.hidden = false;
+    $("#account-new").hidden = false;
+    // Neues Firmenpostfach: vorbelegt mit allen Mitarbeitern, die schon Postfächer sehen
+    const staff = adminUsers.filter((u) => u.role !== "admin");
+    $("#account-access").dataset.empty = "Es gibt noch keine Mitarbeiter ohne Administratorrechte.";
+    checklist($("#account-access"), staff.map((u) => ({ id: u.id, label: u.displayName + (u.disabled ? " (gesperrt)" : "") })),
+      a ? a.userIds || [] : staff.filter((u) => u.accounts > 0).map((u) => u.id));
+  }
+}
+
+function accountBody() {
+  const f = $("#account-form");
+  const b = {
+    id: +f.id.value || 0, name: f.name.value, email: f.email.value,
+    imapHost: f.imapHost.value, imapPort: +f.imapPort.value, imapSecurity: f.imapSecurity.value, imapUser: f.imapUser.value, imapPass: f.imapPass.value,
+    smtpHost: f.smtpHost.value, smtpPort: +f.smtpPort.value, smtpSecurity: f.smtpSecurity.value, smtpUser: f.smtpUser.value,
+    smtpPass: f.smtpSamePass.checked ? "" : f.smtpPass.value, smtpSamePass: f.smtpSamePass.checked,
+  };
+  if (accountMode === "admin") b.userIds = checkedIds($("#account-access"));
+  return b;
+}
+
+{
+  const f = $("#account-form");
+  // Standard-Ports passend zur Verschlüsselung
+  const ports = { imap: { tls: 993, starttls: 143, none: 143 }, smtp: { tls: 465, starttls: 587, none: 25 } };
+  for (const kind of ["imap", "smtp"]) {
+    f[kind + "Security"].addEventListener("change", () => {
+      const p = f[kind + "Port"];
+      if (Object.values(ports[kind]).includes(+p.value)) p.value = ports[kind][f[kind + "Security"].value];
+    });
+  }
+  // Bei Plesk sind Ein- und Ausgangsserver fast immer gleich
+  f.imapHost.addEventListener("change", () => { if (!f.smtpHost.value) f.smtpHost.value = f.imapHost.value; });
+  f.email.addEventListener("change", () => { if (!f.imapUser.value) f.imapUser.value = f.email.value; });
+  f.smtpSamePass.addEventListener("change", () => { $("#smtp-pass-row").hidden = f.smtpSamePass.checked; });
+}
+
+const reloadAccountTab = () => (accountMode === "own" ? openMyAccounts() : openAccounts());
+
+$("#account-new").addEventListener("click", () => fillAccount(null));
+$("#account-test").addEventListener("click", async () => {
+  const btn = $("#account-test");
+  showErr("#account-error", null);
+  $("#account-result").hidden = true;
+  btn.disabled = true;
+  btn.textContent = "Teste …";
+  try {
+    const r = await api("POST", accountBase() + "/test", accountBody());
+    const lines = [r.imap ? `Posteingang: Fehler – ${r.imap}` : "Posteingang (IMAP): in Ordnung"];
+    if (r.smtpConfigured) lines.push(r.smtp ? `Postausgang: Fehler – ${r.smtp}` : "Postausgang (SMTP): in Ordnung");
+    $("#account-result").textContent = lines.join("  ·  ");
+    $("#account-result").className = r.imap || r.smtp ? "error" : "ok";
+    $("#account-result").hidden = false;
+  } catch (err) { showErr("#account-error", err); }
+  finally { btn.disabled = false; btn.textContent = "Verbindung testen"; }
+});
+$("#account-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = e.target.querySelector("button[type=submit]");
+  showErr("#account-error", null);
+  btn.disabled = true;
+  btn.textContent = "Prüfe Verbindung …";
+  try {
+    const r = await api("POST", accountBase(), accountBody());
+    await reloadAccountTab();
+    await initAccounts();
+    status(r.smtp ? `Postfach gespeichert, aber Versand klappt noch nicht: ${r.smtp}` : "Postfach gespeichert – Mails werden jetzt abgerufen (beim ersten Mal kann das dauern).", !!r.smtp);
+  } catch (err) { showErr("#account-error", err); }
+  finally { btn.disabled = false; btn.textContent = "Speichern"; }
+});
+$("#account-delete").addEventListener("click", async () => {
+  const f = $("#account-form");
+  if (!confirm(`Postfach „${f.name.value}“ aus HotelMail entfernen?\n\nDie E-Mails auf dem Mailserver bleiben erhalten, nur der Suchindex wird gelöscht.`)) return;
+  try {
+    await api("DELETE", `${accountBase()}/${f.id.value}`);
+    state.current = null;
+    await reloadAccountTab();
+    await initAccounts();
+    status("Postfach entfernt");
+  } catch (err) { showErr("#account-error", err); }
+});
+
+// --- System & Port (Admin) ---
+let systemInfo = null;
+function splitAddr(addr) {
+  const i = addr.lastIndexOf(":");
+  return [addr.slice(0, i).replace(/^\[|\]$/g, ""), addr.slice(i + 1)];
+}
+
+async function openSystem() {
+  const [sys, idleCfg] = await Promise.all([api("GET", "/api/admin/system"), api("GET", "/api/admin/idle")]);
+  systemInfo = sys;
+  const fi = $("#idle-admin-form");
+  fi.minutes.value = idleCfg.minutes;
+  fi.allowLonger.checked = idleCfg.allowLonger;
+  showErr("#idle-admin-error", null);
+  const f = $("#system-form");
+  const [host, port] = splitAddr(systemInfo.listen || "127.0.0.1:8080");
+  const sel = f.host;
+  for (const o of [...sel.options]) if (o.dataset.custom) o.remove();
+  if (![...sel.options].some((o) => o.value === host)) sel.append(h("option", { value: host, "data-custom": "1" }, host));
+  sel.value = host;
+  f.port.value = port;
+  f.syncMinutes.value = systemInfo.syncMinutes;
+  sel.disabled = f.port.disabled = systemInfo.listenLocked;
+  f.syncMinutes.disabled = systemInfo.syncLocked;
+  $("#system-current").textContent = `Aktuell: http://${host === "0.0.0.0" || host === "" ? "<IP-dieses-Rechners>" : host}:${port}`;
+  const locked = [];
+  if (systemInfo.listenLocked) locked.push("Adresse/Port sind über die Umgebungsvariable HM_LISTEN fest vorgegeben.");
+  if (systemInfo.syncLocked) locked.push("Das Abruf-Intervall ist über HM_SYNC_INTERVAL fest vorgegeben.");
+  $("#system-locked").textContent = locked.join(" ");
+  $("#system-locked").hidden = !locked.length;
+  showErr("#system-error", null);
+  systemWarning();
+}
+
+function systemWarning() {
+  const f = $("#system-form");
+  const w = [];
+  if (f.host.value !== "127.0.0.1" && f.host.value !== "localhost") {
+    w.push("Im Netzwerk erreichbar: Kollegen öffnen dann http://<IP-dieses-Rechners>:" + f.port.value + ". Die Windows-Firewall fragt beim ersten Mal nach.");
+    if (systemInfo?.secureCookies) w.push("Für die Anmeldung von anderen Rechnern wird HTTPS benötigt (Reverse-Proxy wie nginx/Plesk, siehe Anleitung) – über reines http:// klappt sie nur am HotelMail-Rechner selbst.");
+  }
+  if (+f.port.value > 0 && +f.port.value < 1024) w.push("Ports unter 1024 brauchen Administrator-/Root-Rechte.");
+  if (systemInfo?.trustProxy) w.push("HotelMail läuft hinter einem Reverse-Proxy – nach einer Portänderung muss dessen Konfiguration angepasst werden.");
+  $("#system-warning").textContent = w.join(" ");
+  $("#system-warning").hidden = !w.length;
+}
+$("#system-form").host.addEventListener("change", systemWarning);
+$("#idle-admin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  showErr("#idle-admin-error", null);
+  try {
+    const r = await api("POST", "/api/admin/idle", { minutes: +f.minutes.value, allowLonger: f.allowLonger.checked }, true);
+    setupIdle(r.me);
+    status(`Automatische Abmeldung: ${fmtMin(r.minutes)}` + (r.allowLonger ? " (Mitarbeiter dürfen länger einstellen)" : ""));
+  } catch (err) { showErr("#idle-admin-error", err); }
+});
+$("#system-form").port.addEventListener("input", systemWarning);
+
+$("#system-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  showErr("#system-error", null);
+  const host = f.host.value, port = f.port.value;
+  const listen = (host.includes(":") ? `[${host}]` : host) + ":" + port;
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  if (!systemInfo.listenLocked && listen !== systemInfo.listen) {
+    if (host === "127.0.0.1" && !loopback &&
+      !confirm("Danach ist HotelMail nur noch direkt an diesem Rechner erreichbar – auch Sie verlieren hier die Verbindung. Fortfahren?")) return;
+  }
+  try {
+    const r = await api("POST", "/api/admin/system", {
+      listen: systemInfo.listenLocked ? "" : listen,
+      syncMinutes: systemInfo.syncLocked ? 0 : +f.syncMinutes.value,
+    });
+    if (r.moved && !systemInfo.trustProxy) {
+      const url = `${location.protocol}//${location.hostname}:${r.port}/#einstellungen/system`;
+      status(`HotelMail läuft jetzt auf Port ${r.port} – Sie werden weitergeleitet …`);
+      // Lesezeichen anpassen! Beim nächsten Start gilt der neue Port ebenfalls.
+      setTimeout(() => { location.href = url; }, 1200);
+      return;
+    }
+    status(r.moved ? `Port geändert auf ${r.port} – bitte Reverse-Proxy anpassen.` : "Einstellungen übernommen");
+    await openSystem();
+  } catch (err) { showErr("#system-error", err); }
+});
+
+// --- Sonstiges ------------------------------------------------------------------------
+$("#user-btn").addEventListener("click", () => { $("#user-menu").hidden = !$("#user-menu").hidden; });
+document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) $("#user-menu").hidden = true; });
+$("#account-select").addEventListener("change", async (e) => {
+  state.accountId = +e.target.value;
+  state.query = "";
+  $("#search").value = "";
+  await loadFolders(true);
+});
+$("#sync-btn").addEventListener("click", async () => {
+  await api("POST", "/api/sync").catch(() => {});
+  status("Abruf gestartet …");
+  setTimeout(async () => { await refreshCounts(); if (!state.query) loadList(); }, 3000);
+});
+
+// Tastenkürzel: j/k = nächste/vorige, r = antworten, / = suchen, Entf = löschen
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea, select, dialog, [contenteditable]") || !$("#settings-view").hidden) return;
+  const idx = state.messages.findIndex((m) => m.id === state.selectedId);
+  if (e.key === "j" || e.key === "ArrowDown") { const n = state.messages[idx + 1]; if (n) { openMessage(n.id); e.preventDefault(); } }
+  else if (e.key === "k" || e.key === "ArrowUp") { const p = state.messages[idx - 1]; if (p) { openMessage(p.id); e.preventDefault(); } }
+  else if (e.key === "r" && state.current) openCompose("reply");
+  else if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
+  else if (e.key === "Delete" && state.selectedId) deleteMessage(state.selectedId);
+});
+
+// --- Spam-/Phishing-Einschätzung -----------------------------------------------------
+const RISK_SUSPICIOUS = 35, RISK_LIKELY = 60;
+
+function riskTag(m) {
+  if ((m.phish || 0) >= RISK_LIKELY) return h("span", { class: "risk-tag phish", title: `Phishing-Risiko ${m.phish} %` }, "Phishing?");
+  if ((m.phish || 0) >= RISK_SUSPICIOUS) return h("span", { class: "risk-tag warn", title: `Phishing-Risiko ${m.phish} %` }, "Verdächtig");
+  if ((m.spam || 0) >= RISK_LIKELY) return h("span", { class: "risk-tag spam", title: `Spam-Risiko ${m.spam} %` }, "Spam?");
+  return null;
+}
+
+function riskBanner(data) {
+  const r = data.risk;
+  const m = data.message;
+  if (!r) return null;
+  const phish = r.phish >= RISK_SUSPICIOUS;
+  const spam = !phish && r.spam >= RISK_SUSPICIOUS;
+  if (!phish && !spam) return null;
+  const level = phish
+    ? (r.phish >= RISK_LIKELY ? "Vorsicht: wahrscheinlich Phishing" : "Achtung: diese Mail ist verdächtig")
+    : (r.spam >= RISK_LIKELY ? "Wahrscheinlich Spam" : "Möglicherweise Spam");
+  const pct = phish ? r.phish : r.spam;
+  const spamFolder = specialFolder("\\Junk", "spam", "junk", "junk-e-mail");
+  const cls = "risk-banner " + (phish ? (r.phish >= RISK_LIKELY ? "high" : "mid") : "spam");
+  const fill = h("span", { class: "risk-fill" });
+  fill.style.width = pct + "%";
+  return h("div", { class: cls, role: "alert" },
+    h("div", { class: "risk-head" },
+      h("strong", {}, level),
+      h("span", { class: "risk-meter", title: "Einschätzung anhand der unten genannten Hinweise" },
+        h("span", { class: "risk-bar" }, fill),
+        `${phish ? "Phishing" : "Spam"}-Risiko ${pct} %`)),
+    h("ul", {}, r.reasons.map((x) => h("li", {}, x))),
+    phish ? h("p", {}, "Keine Links anklicken, keine Anhänge öffnen und keine Zugangs- oder Kartendaten eingeben. "
+      + "Im Zweifel direkt beim Absender nachsehen – z. B. im Booking.com-Extranet über die gewohnte Adresse, nicht über diese Mail."
+      + (data.textMode && r.phish >= RISK_LIKELY ? " Die Mail wird deshalb als reiner Text ohne anklickbare Links angezeigt." : "")) : null,
+    spamFolder && spamFolder.id !== m.folderId
+      ? h("div", { class: "risk-actions" },
+        h("button", { onclick: async () => {
+          await moveMessage(m.id, spamFolder.id);
+          $("#reader").replaceChildren(h("div", { class: "empty" }, "In den Spam-Ordner verschoben"));
+        } }, "In den Spam-Ordner"))
+      : null);
+}
+
+// --- Regeln (Auto-Sortierer) ------------------------------------------------------------
+const ruleFieldNames = { from: "Absender enthält", subject: "Betreff enthält", to: "Empfänger enthält" };
+let ruleEditing = null;
+
+function ruleFromMail(m) {
+  return { id: 0, accountId: state.accountId, name: m.fromName || m.fromAddr, enabled: true, markRead: false,
+    folderId: 0, conds: [{ field: "from", value: m.fromAddr }], applyNow: true };
+}
+
+function ruleSummary(r) {
+  const c = r.conds.map((x) => `${ruleFieldNames[x.field] || x.field} „${x.value}“`).join(" und ");
+  return `Wenn ${c} → ${folderPath(r.folderId) || "?"}${r.markRead ? " (als gelesen)" : ""}`;
+}
+
+function condRow(c) {
+  const row = h("div", { class: "cond-row" },
+    h("select", { name: "field", "aria-label": "Bedingung" },
+      ...Object.entries(ruleFieldNames).map(([k, v]) => h("option", { value: k, selected: k === c.field }, v))),
+    h("input", { name: "value", value: c.value || "", maxlength: "200", placeholder: "z. B. @booking.com oder Rechnung", "aria-label": "Suchbegriff" }),
+    h("button", { type: "button", class: "ghost", title: "Bedingung entfernen", onclick: () => { row.remove(); rulePreview(); } }, "×"));
+  return row;
+}
+
+function ruleFromForm() {
+  const f = $("#rule-form");
+  return {
+    id: ruleEditing?.id || 0, accountId: ruleEditing?.accountId || state.accountId,
+    name: f.name.value, folderId: +f.folderId.value || 0, markRead: f.markRead.checked, enabled: f.enabled.checked,
+    applyNow: f.applyNow.checked,
+    conds: [...document.querySelectorAll("#rule-conds .cond-row")].map((r) => ({
+      field: r.querySelector("select").value, value: r.querySelector("input").value })),
+  };
+}
+
+function openRuleDialog(rule) {
+  ruleEditing = rule;
+  const f = $("#rule-form");
+  $("#rule-title").textContent = rule.id ? "Regel bearbeiten" : "Neue Regel";
+  f.name.value = rule.name || "";
+  f.markRead.checked = !!rule.markRead;
+  f.enabled.checked = rule.enabled !== false;
+  f.applyNow.checked = rule.id ? false : rule.applyNow !== false;
+  $("#rule-conds").replaceChildren(...(rule.conds.length ? rule.conds : [{ field: "from", value: "" }]).map(condRow));
+  const inbox = state.folders.find((x) => x.name.toUpperCase() === "INBOX");
+  f.folderId.replaceChildren(h("option", { value: "" }, "Ordner wählen …"),
+    ...sortFolders(state.folders).filter((x) => !x.noSelect && x.id !== inbox?.id)
+      .map((x) => h("option", { value: x.id, selected: x.id === rule.folderId }, "  ".repeat(x.depth) + folderLabel(x)[0])));
+  showErr("#rule-error", null);
+  $("#rule-preview").textContent = "";
+  $("#rule-dialog").showModal();
+  rulePreview();
+}
+
+let rulePreviewTimer = 0;
+function rulePreview() {
+  clearTimeout(rulePreviewTimer);
+  rulePreviewTimer = setTimeout(async () => {
+    const r = ruleFromForm();
+    if (!r.conds.some((c) => c.value.trim())) { $("#rule-preview").textContent = ""; return; }
+    try {
+      const p = await api("POST", "/api/rules/preview", r);
+      $("#rule-preview").textContent = p.count
+        ? `Passt im Moment auf ${p.count} Mail${p.count === 1 ? "" : "s"} im Posteingang, z. B. „${p.examples.slice(0, 3).join("“, „")}“.`
+        : "Passt im Moment auf keine Mail im Posteingang.";
+    } catch (_) { /* Vorschau ist nur eine Hilfe */ }
+  }, 300);
+}
+
+$("#rule-form").addEventListener("input", rulePreview);
+$("#rule-add-cond").addEventListener("click", () => {
+  if (document.querySelectorAll("#rule-conds .cond-row").length >= 5) return;
+  $("#rule-conds").append(condRow({ field: "subject", value: "" }));
+});
+$("#rule-cancel").addEventListener("click", () => $("#rule-dialog").close());
+$("#rule-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const r = ruleFromForm();
+  try {
+    const res = await api("POST", "/api/rules", r);
+    $("#rule-dialog").close();
+    let msg = "Regel gespeichert";
+    if (r.applyNow) msg += res.moved ? ` – ${res.moved} Mail${res.moved === 1 ? "" : "s"} verschoben` : " – keine vorhandene Mail passte";
+    if (res.error) msg += ". " + res.error;
+    if (res.moved) {
+      await refreshCounts();
+      await loadList();
+    }
+    status(msg, !!res.error);
+    if (!$("[data-panel=regeln]").hidden) openRules();
+  } catch (err) { showErr("#rule-error", err); }
+});
+
+async function openRules() {
+  const acc = state.accounts.find((a) => a.id === state.accountId);
+  $("#rules-account-name").textContent = acc ? `„${acc.name}“` : "";
+  let data;
+  try { data = await api("GET", `/api/rules?account=${state.accountId}`); } catch (err) { status(err.message, true); return; }
+  const rules = data.rules || [];
+  const list = $("#rule-list");
+  if (!rules.length) {
+    list.replaceChildren(h("li", { class: "hint" }, "Noch keine Regeln."));
+    return;
+  }
+  list.replaceChildren(...rules.map((r, i) => h("li", { class: "rule" + (r.enabled ? "" : " off") },
+    h("div", { class: "rule-main" },
+      h("strong", {}, r.name || "(ohne Namen)", r.enabled ? null : h("span", { class: "chip" }, "ausgeschaltet")),
+      h("div", {}, ruleSummary(r)),
+      h("small", { class: "hint" }, r.hits ? `${r.hits}× angewendet, zuletzt ${fmtDate(r.lastHit)}` : "noch nicht angewendet",
+        r.createdBy ? ` · angelegt von ${r.createdBy}` : "")),
+    h("div", { class: "rule-ctl" },
+      h("button", { class: "ghost", title: "nach oben", "aria-label": "nach oben", disabled: i === 0, onclick: () => moveRule(r.id, -1) }, icon("arrowUp")),
+      h("button", { class: "ghost", title: "nach unten", "aria-label": "nach unten", disabled: i === rules.length - 1, onclick: () => moveRule(r.id, 1) }, icon("arrowDown")),
+      h("button", { class: "ghost", onclick: () => runRule(r) }, "Jetzt anwenden"),
+      h("button", { class: "ghost", onclick: () => openRuleDialog(r) }, "Bearbeiten"),
+      h("button", { class: "ghost danger", onclick: () => deleteRule(r) }, "Löschen")))));
+}
+
+async function moveRule(id, dir) {
+  try { await api("POST", `/api/rules/${id}/move`, { dir }); openRules(); } catch (err) { status(err.message, true); }
+}
+async function runRule(r) {
+  try {
+    const res = await api("POST", `/api/rules/${r.id}/run`);
+    status(res.moved ? `${res.moved} Mail${res.moved === 1 ? "" : "s"} nach ${folderPath(r.folderId)} verschoben` : "Keine Mail im Posteingang passt zu dieser Regel");
+    refreshCounts();
+    openRules();
+  } catch (err) { status(err.message, true); }
+}
+async function deleteRule(r) {
+  if (!confirm(`Regel „${r.name || ruleSummary(r)}“ löschen?`)) return;
+  try { await api("DELETE", `/api/rules/${r.id}`); openRules(); } catch (err) { status(err.message, true); }
+}
+$("#rule-new").addEventListener("click", () => openRuleDialog({ id: 0, accountId: state.accountId, name: "", enabled: true, conds: [], folderId: 0, applyNow: true }));
+
+// Regelmäßig neue Mails anzeigen (nur wenn der Benutzer oben in der Liste ist)
+setInterval(async () => {
+  if ($("#app-view").hidden || !state.accountId) return;
+  await refreshCounts();
+  if (!state.query && $("#msg-list").scrollTop < 50 && !$("#compose").open) {
+    const newest = (list) => Math.max(0, ...list.map((m) => m.received || m.date));
+    const before = newest(state.messages);
+    await loadList();
+    if (newest(state.messages) > before) status("Neue Nachrichten");
+  }
+}, 60000);
+
+start().catch((err) => { if (!(err instanceof ApiError)) status(err.message, true); });
