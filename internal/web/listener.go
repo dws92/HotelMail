@@ -2,8 +2,11 @@ package web
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -21,26 +24,67 @@ type Listener struct {
 	log    *slog.Logger
 	Locked bool // Adresse kommt aus HM_LISTEN und kann nicht geändert werden
 
+	// TLS: HTTPS auf demselben Port (nil = nur http://). TrustProxy: Anfragen
+	// kommen über einen Reverse-Proxy, der HTTPS übernimmt – dann nie umleiten.
+	TLS        *TLSManager
+	TrustProxy bool
+	isLocal    func(remoteAddr string) bool // für Tests austauschbar
+
 	mu      sync.Mutex
 	ln      net.Listener
 	retired map[net.Listener]bool
 	errc    chan error
 }
 
-func NewListener(h http.Handler, log *slog.Logger) *Listener {
-	return &Listener{
+func NewListener(h http.Handler, lg *slog.Logger) *Listener {
+	l := &Listener{
 		hs: &http.Server{
-			Handler:           h,
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       60 * time.Second,
 			WriteTimeout:      120 * time.Second,
 			IdleTimeout:       120 * time.Second,
 			MaxHeaderBytes:    64 << 10,
 		},
-		log:     log,
+		log:     lg,
 		retired: map[net.Listener]bool{},
 		errc:    make(chan error, 1),
+		isLocal: isLoopbackAddr,
 	}
+	l.hs.Handler = l.redirectPlain(h)
+	// TLS-Handshake-Fehler (z. B. „Zertifikat nicht vertrauenswürdig“ beim ersten
+	// Aufruf) sind normal und gehören nicht ins Protokoll.
+	l.hs.ErrorLog = log.New(io.Discard, "", 0)
+	return l
+}
+
+// redirectPlain leitet http://-Aufrufe von anderen Rechnern auf https:// um,
+// sobald HTTPS eingeschaltet ist. Am Rechner selbst bleibt http:// erlaubt.
+func (l *Listener) redirectPlain(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil && !l.TrustProxy && l.TLS.Enabled() && !l.isLocal(r.RemoteAddr) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusPermanentRedirect)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isLoopbackAddr(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// Scheme: "https", wenn HTTPS eingeschaltet ist, sonst "http".
+func (l *Listener) Scheme() string {
+	if l.TLS.Enabled() {
+		return "https"
+	}
+	return "http"
 }
 
 // NormalizeAddr prüft eine Adresse wie "127.0.0.1:8080" oder "0.0.0.0:8443".
@@ -70,23 +114,30 @@ func (l *Listener) Start(addr string) error {
 	return nil
 }
 
-// serve: Aufrufer hält l.mu.
+// serve: Aufrufer hält l.mu. Mit TLS teilt ein Verteiler die Verbindungen nach
+// dem ersten Byte auf: TLS-Handshake (0x16) -> HTTPS, sonst http://.
 func (l *Listener) serve(ln net.Listener) {
 	l.ln = ln
-	go func() {
-		err := l.hs.Serve(ln)
+	run := func(sl net.Listener) {
+		err := l.hs.Serve(sl)
 		l.mu.Lock()
 		retired := l.retired[ln]
-		delete(l.retired, ln)
 		l.mu.Unlock()
-		if retired || errors.Is(err, http.ErrServerClosed) {
+		if retired || errors.Is(err, http.ErrServerClosed) || errors.Is(err, errSplitClosed) {
 			return
 		}
 		select {
 		case l.errc <- err:
 		default:
 		}
-	}()
+	}
+	if l.TLS == nil {
+		go run(ln)
+		return
+	}
+	sp := newSplitListener(ln, l.TLS.Enabled)
+	go run(tls.NewListener(sp.tls, l.TLS.Config()))
+	go run(sp.plain)
 }
 
 func (l *Listener) Addr() string {

@@ -2418,8 +2418,10 @@ function splitAddr(addr) {
 }
 
 async function openSystem() {
-  const [sys, idleCfg, upd] = await Promise.all([api("GET", "/api/admin/system"), api("GET", "/api/admin/idle"), api("GET", "/api/admin/update")]);
+  const [sys, idleCfg, upd, tls] = await Promise.all([api("GET", "/api/admin/system"), api("GET", "/api/admin/idle"),
+    api("GET", "/api/admin/update"), api("GET", "/api/admin/tls")]);
   fillUpdate(upd);
+  fillTLS(tls);
   systemInfo = sys;
   const fi = $("#idle-admin-form");
   fi.minutes.value = idleCfg.minutes;
@@ -2435,7 +2437,7 @@ async function openSystem() {
   f.syncMinutes.value = systemInfo.syncMinutes;
   sel.disabled = f.port.disabled = systemInfo.listenLocked;
   f.syncMinutes.disabled = systemInfo.syncLocked;
-  $("#system-current").textContent = `Aktuell: http://${host === "0.0.0.0" || host === "" ? "<IP-dieses-Rechners>" : host}:${port}`;
+  $("#system-current").textContent = "Aktuell: " + systemURLs(host, port).join("  ·  ");
   const locked = [];
   if (systemInfo.listenLocked) locked.push("Adresse/Port sind über die Umgebungsvariable HM_LISTEN fest vorgegeben.");
   if (systemInfo.syncLocked) locked.push("Das Abruf-Intervall ist über HM_SYNC_INTERVAL fest vorgegeben.");
@@ -2445,12 +2447,28 @@ async function openSystem() {
   systemWarning();
 }
 
+// Adressen, unter denen HotelMail erreichbar ist: am Rechner selbst und im Netzwerk.
+function systemURLs(host, port) {
+  const urls = [];
+  const any = host === "0.0.0.0" || host === "" || host === "::";
+  urls.push(`http://${any ? "127.0.0.1" : host}:${port}`);
+  if (any) {
+    const scheme = systemInfo?.scheme || "http";
+    if (systemInfo?.hostname) urls.push(`${scheme}://${systemInfo.hostname}:${port}`);
+    for (const ip of systemInfo?.ips || []) urls.push(`${scheme}://${ip.includes(":") ? `[${ip}]` : ip}:${port}`);
+  }
+  return urls;
+}
+
 function systemWarning() {
   const f = $("#system-form");
   const w = [];
   if (f.host.value !== "127.0.0.1" && f.host.value !== "localhost") {
-    w.push("Im Netzwerk erreichbar: Kollegen öffnen dann http://<IP-dieses-Rechners>:" + f.port.value + ". Die Windows-Firewall fragt beim ersten Mal nach.");
-    if (systemInfo?.secureCookies) w.push("Für die Anmeldung von anderen Rechnern wird HTTPS benötigt (Reverse-Proxy wie nginx/Plesk, siehe Anleitung) – über reines http:// klappt sie nur am HotelMail-Rechner selbst.");
+    const https = systemInfo?.scheme === "https";
+    const name = systemInfo?.hostname || "<Rechnername>";
+    w.push(`Im Netzwerk erreichbar: Kollegen öffnen dann ${https ? "https" : "http"}://${name}:${f.port.value}. Die Windows-Firewall fragt beim ersten Mal nach – „Private Netzwerke“ zulassen.`);
+    if (!https && systemInfo?.secureCookies && !systemInfo?.trustProxy)
+      w.push("HTTPS ist ausgeschaltet: Von anderen Rechnern klappt die Anmeldung so nicht. Bitte unten „Verschlüsselung (HTTPS)“ einschalten.");
   }
   if (+f.port.value > 0 && +f.port.value < 1024) w.push("Ports unter 1024 brauchen Administrator-/Root-Rechte.");
   if (systemInfo?.trustProxy) w.push("HotelMail läuft hinter einem Reverse-Proxy – nach einer Portänderung muss dessen Konfiguration angepasst werden.");
@@ -2458,6 +2476,68 @@ function systemWarning() {
   $("#system-warning").hidden = !w.length;
 }
 $("#system-form").host.addEventListener("change", systemWarning);
+// --- HTTPS ---
+let tlsInfo = null;
+function fillTLS(t) {
+  tlsInfo = t;
+  const f = $("#tls-form");
+  f.hidden = !t.available;
+  if (!t.available) return;
+  f.mode.value = t.mode || "off";
+  f.mode.disabled = t.locked;
+  f.certFile.value = ""; f.keyFile.value = "";
+  $("#tls-locked").textContent = t.locked ? "Die HTTPS-Einstellung ist über Umgebungsvariablen (HM_TLS bzw. HM_TLS_CERT/HM_TLS_KEY) fest vorgegeben." : "";
+  $("#tls-locked").hidden = !t.locked;
+  $("#tls-download").hidden = !t.cert;
+  const info = $("#tls-info");
+  info.replaceChildren();
+  if (t.cert) {
+    const c = t.cert;
+    const until = new Date(c.notAfter).toLocaleDateString("de-DE");
+    info.append(h("dl", {},
+      h("dt", {}, "Gültig für"), h("dd", {}, c.names.join(", ")),
+      h("dt", {}, "Ausgestellt von"), h("dd", {}, c.selfSigned ? "HotelMail selbst" : (c.issuer || "–")),
+      h("dt", {}, "Gültig bis"), h("dd", {}, until + (c.selfSigned ? " (wird automatisch erneuert)" : "")),
+      h("dt", {}, "Fingerabdruck"), h("dd", { class: "fp" }, c.fingerprint)));
+    if (c.selfSigned) info.append(h("p", { class: "hint" },
+      "Beim ersten Aufruf zeigt der Browser eine Warnung („Verbindung ist nicht privat“). Wer den Fingerabdruck oben mit dem im Browser vergleicht, " +
+      "kann sie gefahrlos bestätigen („Erweitert“ → „Weiter zu …“). Ganz ohne Warnung: „Zertifikat herunterladen“, auf jedem Arbeitsplatz doppelklicken → " +
+      "„Zertifikat installieren“ → „Lokaler Computer“ → Speicher „Vertrauenswürdige Stammzertifizierungsstellen“."));
+  }
+  info.hidden = !t.cert;
+  showErr("#tls-error", t.error ? new Error(t.error) : null);
+  tlsModeChanged();
+}
+function tlsModeChanged() {
+  const f = $("#tls-form");
+  $("#tls-custom").hidden = f.mode.value !== "custom" || tlsInfo?.locked;
+}
+$("#tls-form").mode.addEventListener("change", tlsModeChanged);
+$("#tls-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  showErr("#tls-error", null);
+  const body = { mode: f.mode.value };
+  try {
+    if (body.mode === "custom") {
+      const [cf, kf] = [f.certFile.files[0], f.keyFile.files[0]];
+      if (cf || kf) {
+        if (!cf || !kf) throw new Error("Bitte Zertifikat und Schlüssel auswählen.");
+        [body.cert, body.key] = await Promise.all([cf.text(), kf.text()]);
+      } // ohne Dateien: das zuletzt hinterlegte eigene Zertifikat verwenden
+    }
+    if (body.mode === "off" && location.protocol === "https:" &&
+      !confirm("HTTPS ausschalten? Sie selbst und alle Kollegen an anderen Rechnern können sich dann nicht mehr anmelden – nur noch direkt am HotelMail-Rechner über http://127.0.0.1.")) return;
+    const t = await api("POST", "/api/admin/tls", body);
+    fillTLS(t);
+    systemInfo = await api("GET", "/api/admin/system");
+    const [host, port] = splitAddr(systemInfo.listen);
+    $("#system-current").textContent = "Aktuell: " + systemURLs(host, port).join("  ·  ");
+    systemWarning();
+    status(t.mode === "off" ? "HTTPS ausgeschaltet" : "HTTPS-Zertifikat übernommen – gilt ab sofort für neue Verbindungen");
+  } catch (err) { showErr("#tls-error", err); }
+});
+
 // --- Updates ---
 function fillUpdate(u) {
   const f = $("#update-form");

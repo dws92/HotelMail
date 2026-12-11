@@ -44,6 +44,7 @@ kein Node.js. Starten, im Browser einrichten, fertig.
 - **Anmeldung über Authelia** (OpenID Connect, Zwei-Faktor) für den sicheren Zugriff aus dem Internet
 - **Automatische Abmeldung** nach Inaktivität: zentral vorgegeben, pro Mitarbeiter kürzer einstellbar
 - Eigener Name, Logo und Farben; hell/dunkel; Port und Abruf-Intervall in der Oberfläche änderbar
+- **HTTPS eingebaut**: selbst erzeugtes oder eigenes Zertifikat, ohne zusätzlichen Webserver; belegte Ports werden automatisch umgangen
 
 | Phishing-Warnung | Gesprächsverlauf |
 |---|---|
@@ -79,8 +80,10 @@ make build                 # erzeugt bin/hotelmail (eine einzige Datei)
 Beim ersten Start zeigt das Konsolenfenster einen **Einrichtungscode**. Damit legt man im Browser
 den ersten Administrator an und trägt unter *Einstellungen → Postfächer* das Postfach ein.
 
-Für mehrere Rechner oder den Zugriff aus dem Internet gehört HotelMail hinter einen Reverse-Proxy
-mit HTTPS (nginx, Plesk) und idealerweise hinter Authelia. Programme für Windows, macOS und Linux
+Für mehrere Rechner im Hausnetz schaltet man unter *Einstellungen → System & Port* auf „im Netzwerk
+erreichbar“ – HTTPS bringt HotelMail selbst mit (eigenes oder selbst erzeugtes Zertifikat). Für den
+Zugriff aus dem Internet gehört HotelMail hinter einen Reverse-Proxy (nginx, Plesk) und
+idealerweise hinter Authelia. Programme für Windows, macOS und Linux
 lassen sich mit `GOOS`/`GOARCH` ohne Weiteres erzeugen; ein Dockerfile liegt bei.
 
 ➡ **Alle Schritte, Umgebungsvariablen, Docker, Plesk und Authelia: [Handbuch](docs/HANDBUCH.md)**

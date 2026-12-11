@@ -50,6 +50,7 @@ type Server struct {
 	cache    *msgCache
 	presence presence
 	lst      *Listener
+	tlsm     *TLSManager
 
 	oidc      oidcState
 	setupMu   sync.Mutex
@@ -170,6 +171,9 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/admin/accounts/test", s.handleTestAccount)
 	admin("DELETE /api/admin/accounts/{id}", s.handleDeleteAccount)
 	admin("GET /api/admin/system", s.handleSystem)
+	admin("GET /api/admin/tls", s.handleTLS)
+	admin("POST /api/admin/tls", s.handleSaveTLS)
+	admin("GET /api/admin/tls/zertifikat", s.handleTLSCert)
 	admin("GET /api/admin/update", s.handleUpdateStatus)
 	admin("POST /api/admin/update/check", s.handleUpdateCheck)
 	admin("POST /api/admin/update/settings", s.handleUpdateSettings)
@@ -217,7 +221,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
-		if s.cfg.SecureCookies {
+		if s.hsts(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -296,6 +300,19 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// hsts: Browser auf HTTPS festlegen – aber nicht beim selbst erzeugten
+// Zertifikat (würde es einmal erneuert, kämen die Kollegen nicht mehr an der
+// Warnung vorbei) und nicht über reines http:// am Rechner selbst.
+func (s *Server) hsts(r *http.Request) bool {
+	if !s.cfg.SecureCookies {
+		return false
+	}
+	if r.TLS != nil {
+		return !s.tlsm.SelfSigned()
+	}
+	return s.cfg.TrustProxy // HTTPS macht der Reverse-Proxy
 }
 
 func (s *Server) clientIP(r *http.Request) string {

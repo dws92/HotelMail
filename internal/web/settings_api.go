@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,7 +29,7 @@ const (
 
 // AttachListener verbindet den Server mit dem Listener, damit der Port in
 // den Einstellungen geändert werden kann.
-func (s *Server) AttachListener(l *Listener) { s.lst = l }
+func (s *Server) AttachListener(l *Listener) { s.lst = l; s.tlsm = l.TLS }
 
 // EnableSetup schaltet die Ersteinrichtung im Browser frei (nur solange es
 // noch keinen Benutzer gibt). Der Code steht nur in der Konsole/im Protokoll –
@@ -605,7 +606,11 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	if s.lst != nil {
 		out["listen"] = s.lst.Addr()
 		out["listenLocked"] = s.lst.Locked
+		out["scheme"] = s.lst.Scheme()
 	}
+	host, _ := os.Hostname()
+	out["hostname"] = strings.ToLower(host)
+	out["ips"] = LocalIPs()
 	writeJSON(w, out)
 }
 

@@ -229,12 +229,33 @@ docker run -d --name hotelmail -p 127.0.0.1:8080:8080 -v hotelmail-data:/data -e
 
 Port und Abruf-Intervall lassen sich auch in der Oberfläche ändern (Einstellungen → System & Port); sie werden
 in der Datenbank gespeichert. Ist die Umgebungsvariable gesetzt, hat sie Vorrang und das Feld ist
-in der Oberfläche gesperrt (sinnvoll bei systemd/Docker). Ist der gespeicherte Port beim Start
-belegt, weicht HotelMail auf `127.0.0.1:8080` aus, damit man wieder hineinkommt.
+in der Oberfläche gesperrt (sinnvoll bei systemd/Docker).
+
+**Port belegt?** Ist der Port beim Start belegt oder von Windows reserviert (Hyper-V, WSL und Docker
+sperren oft ganze Bereiche um 8080), weicht HotelMail selbst aus: erst auf den Standard, dann auf
+8090, 8765, 18080, 28080, 38080, zur Not auf einen beliebigen freien Port. Die tatsächliche Adresse
+steht im Fenster. War noch kein Port eingestellt, wird der gefundene gespeichert. Nur ein über
+`HM_LISTEN` fest vorgegebener Port wird nie gewechselt.
 
 **Zugriff von anderen Rechnern**: „im Netzwerk erreichbar“ (`0.0.0.0`) öffnet den Port für alle
-Rechner im LAN. Die Anmeldung funktioniert von dort nur über **HTTPS** (Reverse-Proxy, s. o.) –
-das Sitzungs-Cookie wird aus Sicherheitsgründen nie über unverschlüsseltes `http://` verschickt.
+Rechner im LAN. Die Anmeldung funktioniert von dort nur über **HTTPS** – das Sitzungs-Cookie wird
+aus Sicherheitsgründen nie über unverschlüsseltes `http://` verschickt. HotelMail bringt HTTPS
+selbst mit (Einstellungen → System & Port → *Verschlüsselung (HTTPS)*):
+
+- **Selbst erzeugtes Zertifikat** (Standard): HotelMail stellt beim ersten Start ein Zertifikat für
+  den Rechnernamen und seine IP-Adressen aus (`data/tls/`) und erneuert es selbst, wenn es abläuft
+  oder eine neue IP-Adresse dazukommt. Der Browser warnt beim ersten Aufruf; die Warnung lässt sich
+  nach Vergleich des Fingerabdrucks bestätigen. Ganz ohne Warnung: „Zertifikat herunterladen“ und
+  auf jedem Arbeitsplatz unter *Vertrauenswürdige Stammzertifizierungsstellen* (Lokaler Computer)
+  installieren. Das Zertifikat ist kein CA-Zertifikat – es kann keine anderen Zertifikate ausstellen.
+- **Eigenes Zertifikat**, z. B. für `mail.ihr-hotel.de`: Zertifikat (mit Zwischenzertifikaten) und
+  Schlüssel als PEM-Dateien hochladen. Gilt sofort, ohne Neustart.
+- **Aus**: nur `http://` – für den Betrieb hinter nginx/Plesk/IIS, die HTTPS übernehmen. Mit
+  `HM_TRUST_PROXY=1` ist das der Standard.
+
+`https://` und `http://` laufen auf demselben Port. Wer von einem anderen Rechner `http://` eintippt,
+wird auf `https://` umgeleitet; am HotelMail-Rechner selbst bleibt `http://127.0.0.1:…` ohne
+Zertifikatswarnung möglich. Die Kollegen öffnen also z. B. `https://rezeption-pc:8080`.
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
@@ -248,6 +269,8 @@ das Sitzungs-Cookie wird aus Sicherheitsgründen nie über unverschlüsseltes `h
 | `HM_TRUST_PROXY` | – | `1` = Client-IP vom Reverse-Proxy übernehmen |
 | `HM_MASTER_KEY` | – | Schlüssel statt Datei (z. B. aus einem Secret-Store) |
 | `HM_ALLOW_INSECURE_IMAP` | – | `1` = unverschlüsselte Verbindungen erlauben (nur localhost!) |
+| `HM_TLS` | – | `self` oder `off`: HTTPS-Einstellung fest vorgeben (sperrt die Oberfläche) |
+| `HM_TLS_CERT`, `HM_TLS_KEY` | – | eigenes Zertifikat und Schlüssel als PEM-Dateien (z. B. von certbot) |
 | `HM_INSECURE_COOKIES` | – | `1` = Betrieb ohne HTTPS (nur lokale Tests!) |
 | `HM_PASSWORD_LOGIN` | – | `1` = Notzugang: Anmeldung mit Passwort erlauben, auch wenn nur Authelia eingestellt ist |
 

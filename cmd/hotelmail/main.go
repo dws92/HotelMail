@@ -16,11 +16,13 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -140,6 +142,128 @@ func defaultDataDirNextToProgram() {
 		exe = real
 	}
 	_ = os.Setenv("HM_DATA_DIR", filepath.Join(filepath.Dir(exe), "data"))
+}
+
+// setupTLS richtet HTTPS ein: Umgebungsvariablen (HM_TLS, HM_TLS_CERT/HM_TLS_KEY)
+// haben Vorrang, sonst gilt die Einstellung aus der Oberfläche. Standard ist das
+// selbst erzeugte Zertifikat – außer hinter einem Reverse-Proxy (HM_TRUST_PROXY),
+// der HTTPS bereits übernimmt.
+func setupTLS(ctx context.Context, cfg config, st *store.Store, log *slog.Logger) (*web.TLSManager, error) {
+	tm, err := web.NewTLSManager(cfg.dataDir, os.Getenv("HM_TLS"), os.Getenv("HM_TLS_CERT"), os.Getenv("HM_TLS_KEY"), log)
+	if err != nil {
+		return nil, err
+	}
+	if tm.Locked {
+		return tm, nil
+	}
+	mode := st.Setting(ctx, web.SettingTLSMode)
+	if mode == "" {
+		mode = web.TLSSelf
+		if cfg.trustProxy {
+			mode = web.TLSOff
+		}
+	}
+	if err := tm.SetMode(mode); err != nil {
+		// z. B. eigenes Zertifikat abgelaufen: lieber selbst erzeugtes als gar nicht erreichbar
+		log.Error("HTTPS-Zertifikat nicht nutzbar – verwende selbst erzeugtes", "einstellung", mode, "err", err)
+		if err := tm.SetMode(web.TLSSelf); err != nil {
+			log.Error("HTTPS nicht verfügbar – nur http://", "err", err)
+			_ = tm.SetMode(web.TLSOff)
+		}
+	}
+	return tm, nil
+}
+
+// fallbackPorts: Ausweichports, falls der Standardport belegt oder von Windows
+// reserviert ist (Hyper-V/WSL/Docker sperren oft ganze Bereiche um 8080).
+var fallbackPorts = []string{"8090", "8765", "18080", "28080", "38080", "0"}
+
+// startListener öffnet den Port. Ist er belegt, weicht HotelMail auf einen
+// freien Port aus – außer der Port ist über HM_LISTEN fest vorgegeben.
+func startListener(ctx context.Context, cfg config, st *store.Store, lst *web.Listener, log *slog.Logger) error {
+	addr := cfg.listen
+	stored := ""
+	if !cfg.listenLocked {
+		if a, err := web.NormalizeAddr(st.Setting(ctx, web.SettingListen)); err == nil {
+			addr, stored = a, a
+		}
+	}
+	err := lst.Start(addr)
+	if err == nil {
+		return nil
+	}
+	if cfg.listenLocked {
+		hint := "HM_LISTEN=127.0.0.1:8090 ./hotelmail"
+		if runtime.GOOS == "windows" {
+			hint = "in der Eingabeaufforderung im Programmordner: set HM_LISTEN=127.0.0.1:8090 und danach das Programm erneut starten"
+		}
+		return fmt.Errorf("Port nicht verfügbar (%s): %w\nAnderen Port wählen, z. B. %s", addr, err, hint)
+	}
+	log.Warn("Port nicht verfügbar – suche einen freien", "adresse", addr, "err", err)
+	host, _, _ := net.SplitHostPort(addr)
+	tried := []string{addr}
+	candidates := []string{}
+	if stored != "" && stored != cfg.listen {
+		candidates = append(candidates, cfg.listen)
+	}
+	for _, p := range fallbackPorts {
+		candidates = append(candidates, net.JoinHostPort(host, p))
+	}
+	for _, c := range candidates {
+		if slices.Contains(tried, c) {
+			continue
+		}
+		tried = append(tried, c)
+		if err = lst.Start(c); err == nil {
+			got := lst.Addr()
+			log.Warn("HotelMail weicht auf einen anderen Port aus", "adresse", got)
+			// Nur merken, wenn noch nichts eingestellt war: ein gespeicherter Port
+			// kann auch nur vorübergehend belegt sein (z. B. zweites Fenster offen).
+			if stored == "" {
+				if err := st.SetSetting(ctx, web.SettingListen, got); err != nil {
+					log.Error("Port konnte nicht gespeichert werden", "err", err)
+				}
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("kein freier Port gefunden (zuletzt %s): %w", tried[len(tried)-1], err)
+}
+
+// localAddr: Adresse für den Browser auf diesem Rechner.
+func localAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// networkURLs: Adressen für die Kollegen, wenn HotelMail im Netzwerk lauscht.
+func networkURLs(lst *web.Listener) []string {
+	host, port, err := net.SplitHostPort(lst.Addr())
+	if err != nil {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	scheme := lst.Scheme()
+	var out []string
+	if host == "" || (ip != nil && ip.IsUnspecified()) {
+		if h, err := os.Hostname(); err == nil && h != "" {
+			out = append(out, scheme+"://"+strings.ToLower(h)+":"+port)
+		}
+		for _, a := range web.LocalIPs() {
+			out = append(out, scheme+"://"+net.JoinHostPort(a, port))
+		}
+		return out
+	}
+	return []string{scheme + "://" + net.JoinHostPort(host, port)}
 }
 
 // exitPause beendet das Programm. Unter Windows bleibt bei einem Fehler das
@@ -274,30 +398,16 @@ func cmdServe(cfg config, log *slog.Logger) error {
 		}
 	}()
 	go syncer.Run(ctx) // erst jetzt: Server hat die Liste bekannter Absender geladen
+	tlsm, err := setupTLS(ctx, cfg, st, log)
+	if err != nil {
+		return err
+	}
 	lst := web.NewListener(srv.Handler(), log)
 	lst.Locked = cfg.listenLocked
+	lst.TLS, lst.TrustProxy = tlsm, cfg.trustProxy
 	srv.AttachListener(lst)
-
-	addr := cfg.listen
-	if !cfg.listenLocked {
-		if a, err := web.NormalizeAddr(st.Setting(ctx, web.SettingListen)); err == nil {
-			addr = a
-		}
-	}
-	if err := lst.Start(addr); err != nil {
-		if !cfg.listenLocked && addr != cfg.listen {
-			// gespeicherter Port belegt -> Standard nehmen, damit man wieder hineinkommt
-			log.Warn("gespeicherte Adresse nicht verfügbar, nutze Standard", "adresse", addr, "err", err)
-			addr = cfg.listen
-			err = lst.Start(addr)
-		}
-		if err != nil {
-			hint := "HM_LISTEN=127.0.0.1:8090 ./hotelmail"
-			if runtime.GOOS == "windows" {
-				hint = "in der Eingabeaufforderung im Programmordner: set HM_LISTEN=127.0.0.1:8090 und danach das Programm erneut starten"
-			}
-			return fmt.Errorf("Port nicht verfügbar (%s): %w\nAnderen Port wählen, z. B. %s", addr, err, hint)
-		}
+	if err := startListener(ctx, cfg, st, lst, log); err != nil {
+		return err
 	}
 
 	go func() {
@@ -315,8 +425,11 @@ func cmdServe(cfg config, log *slog.Logger) error {
 	if !cfg.secureCookies {
 		log.Warn("HM_INSECURE_COOKIES=1: Cookies ohne Secure-Flag – nur für lokale Tests verwenden!")
 	}
-	url := "http://" + strings.Replace(lst.Addr(), "0.0.0.0", "127.0.0.1", 1)
+	url := "http://" + localAddr(lst.Addr())
 	log.Info("HotelMail läuft", "adresse", url, "version", version.Version)
+	if n := networkURLs(lst); len(n) > 0 {
+		log.Info("im Netzwerk erreichbar", "adressen", strings.Join(n, "  "))
+	}
 	if n, err := st.CountUsers(ctx); err == nil && n == 0 {
 		code := srv.EnableSetup()
 		fmt.Fprintf(os.Stderr, "\n  ┌──────────────────────────────────────────────────┐\n"+

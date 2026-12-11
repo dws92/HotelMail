@@ -510,6 +510,30 @@
         <p id="system-error" class="error" hidden></p>
         <div class="actions"><button type="submit" class="primary">Übernehmen</button></div>
       </form>
+      <form id="tls-form" class="set-form" hidden>
+        <h3>Verschlüsselung (HTTPS)</h3>
+        <p class="hint">Damit sich Kollegen von anderen Rechnern anmelden können, braucht HotelMail HTTPS – sonst gingen
+          Passwörter und Mails unverschlüsselt durchs Netz. Am HotelMail-Rechner selbst funktioniert auch http://127.0.0.1.</p>
+        <label>Zertifikat
+          <select name="mode">
+            <option value="self">Von HotelMail selbst erzeugt (einfach, Browser warnt einmalig)</option>
+            <option value="custom">Eigenes Zertifikat (z. B. für mail.ihr-hotel.de)</option>
+            <option value="off">Aus – nur http:// (wenn nginx/Plesk/IIS HTTPS übernimmt)</option>
+          </select>
+        </label>
+        <div id="tls-custom" class="tls-custom" hidden>
+          <label>Zertifikat (PEM-Datei, .crt/.pem – mit Zwischenzertifikaten)<input name="certFile" type="file" accept=".pem,.crt,.cer,.txt"></label>
+          <label>Privater Schlüssel (PEM-Datei, .key/.pem – ohne Passwort)<input name="keyFile" type="file" accept=".pem,.key,.txt"></label>
+          <p class="hint">Den Schlüssel bekommen Sie von dem, der das Zertifikat beantragt hat (z. B. Ihr IT-Dienstleister oder Plesk → SSL/TLS-Zertifikate → herunterladen).</p>
+        </div>
+        <div id="tls-info" class="tls-info" hidden></div>
+        <p id="tls-locked" class="hint" hidden></p>
+        <p id="tls-error" class="error" hidden></p>
+        <div class="actions">
+          <a id="tls-download" class="btn" href="/api/admin/tls/zertifikat" download hidden>Zertifikat herunterladen</a>
+          <button type="submit" class="primary">Übernehmen</button>
+        </div>
+      </form>
       <form id="idle-admin-form" class="set-form">
         <h3>Automatische Abmeldung</h3>
         <p class="hint">Wer so lange nichts tut (keine Maus, keine Tastatur), wird abgemeldet. Eine Minute vorher erscheint ein Hinweis mit „Angemeldet bleiben“.

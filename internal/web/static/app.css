@@ -405,3 +405,12 @@ legend { font-weight: 600; padding: 0 6px; }
 /* Updates */
 .update-box { border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; }
 .update-notes { white-space: pre-wrap; max-height: 220px; overflow: auto; font: inherit; font-size: 13px; margin: 6px 0 0; color: var(--muted); }
+a.btn { display: inline-block; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 5px 12px; color: inherit; text-decoration: none; }
+a.btn:hover { background: var(--hover); }
+.tls-info { border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; font-size: .92em; }
+.tls-info dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0; }
+.tls-info dt { color: var(--muted); }
+.tls-info dd { margin: 0; overflow-wrap: anywhere; }
+.tls-info .fp { font-family: ui-monospace, Consolas, monospace; font-size: .9em; }
+.tls-info p { margin: 8px 0 0; }
+.tls-custom { display: grid; gap: 10px; }

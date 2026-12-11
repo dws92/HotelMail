@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -276,11 +278,24 @@ func main() {
 	lst := web.NewListener(srv.Handler(), log)
 	lst.Locked = os.Getenv("HM_LISTEN") != ""
 	srv.AttachListener(lst)
-	if err := lst.Start(listen); err != nil {
+	err = lst.Start(listen)
+	if err != nil && !lst.Locked {
+		// Port belegt oder von Windows reserviert: auf einen freien ausweichen
+		for _, p := range []string{"8090", "8765", "18080", "28080", "0"} {
+			if err = lst.Start("127.0.0.1:" + p); err == nil {
+				break
+			}
+		}
+	}
+	if err != nil {
 		log.Error("Port nicht verfügbar – anderen Port mit HM_LISTEN=127.0.0.1:8090 wählen", "err", err)
+		if runtime.GOOS == "windows" { // sonst schließt sich das Fenster sofort
+			fmt.Fprint(os.Stderr, "Zum Schließen Enter drücken …")
+			_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+		}
 		os.Exit(1)
 	}
-	log.Info("Demo läuft – Anmeldung: demo / demo-passwort (Kollegen: max, lena – gleiches Passwort)", "adresse", "http://"+listen)
+	log.Info("Demo läuft – Anmeldung: demo / demo-passwort (Kollegen: max, lena – gleiches Passwort)", "adresse", "http://"+lst.Addr())
 	if err := lst.Wait(context.Background()); err != nil {
 		log.Error("Server", "err", err)
 	}
