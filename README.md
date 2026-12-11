@@ -1,335 +1,133 @@
 # HotelMail
 
-Schlanker, webbasierter E-Mail-Client (IMAP) für Hotellerie und Gastronomie –
-mit einer Volltextsuche, die auch bei sehr großen Postfächern (13 GB +) in
-Millisekunden antwortet.
+**Schlanker, sicherer E-Mail-Client im Browser – gemacht für Hotels und Restaurants.**
 
-**Stand: Phase 1 + Team-Funktionen.** KI-Antworten folgen (siehe [Fahrplan](#fahrplan)).
+HotelMail verbindet sich mit Ihrem vorhandenen Mailserver (IMAP/SMTP, z. B. Plesk) und
+macht daraus ein gemeinsames Postfach für das ganze Team: mit Suche in Millisekunden,
+internen Notizen, Zuständigkeiten, Vorlagen und Phishing-Warnungen. Kein Ticketsystem –
+ein klassisches Mailprogramm, das sich anfühlt wie Outlook, aber im Browser läuft.
 
-## Was es heute kann
+Ein einziges Programm ohne Abhängigkeiten: kein PHP, keine Datenbank-Installation,
+kein Node.js. Starten, im Browser einrichten, fertig.
 
-- Klassische IMAP-Ordnerstruktur, 1:1 wie auf dem Server (auch Plesk-typisches `INBOX.Ordner`)
-- Lesen, Antworten, Allen antworten, Weiterleiten, Verschieben, Löschen (Papierkorb), Markieren
-- Mehrere **Absender mit HTML-Signatur** und **Signatur-Editor** (fett, Schrift, Farbe, Links, Logo,
-  Trennlinie, HTML-Quelltext). Platzhalter `{{name}}`, `{{position}}`, `{{telefon}}`, `{{email}}`
-  werden mit dem Profil des sendenden Mitarbeiters gefüllt („Mein Profil“). Bilder in der Signatur
-  werden als echte Inline-Anhänge verschickt – so erscheinen sie auch in Outlook und Gmail.
-- **HTML-Anzeige wie in Outlook**: externe Bilder blockiert, „Bilder laden“, „Absender immer
-  vertrauen“ bzw. „@firma.de immer vertrauen“ (Liste **sicherer Absender**), Umschalten auf Nur-Text
-- **Vorlagen** (jeder Mitarbeiter kann anlegen; ändern/löschen nur eigene, Admins alle), nach
-  Kategorien sortiert. Automatisch gefüllt: `{{gast}}`, `{{gast_vorname}}`, `{{gast_email}}`,
-  `{{name}}`, `{{position}}`, `{{telefon}}`, `{{datum}}`, `{{betreff}}`. Alle anderen Platzhalter
-  (z. B. `{{anreise}}`, `{{preis}}`) werden beim Einfügen in einem kleinen Formular abgefragt.
-  „Als Vorlage speichern“ direkt aus dem Antwortfenster.
-- **Interne Team-Kommunikation** pro Mail („Interne Notizen“, nie für den Gast sichtbar):
-  Chat mit `@name`-Erwähnung (mit Vorschlagsliste), **Zuständigkeit** setzen, **Erledigt**-Status,
-  Ansicht **„Für mich“** (mir zugewiesen + Erwähnungen), Hinweise in der Liste (Zuständig, Anzahl Notizen),
-  **Kollisionswarnung** „Max antwortet gerade auf diese Mail“. Notizen hängen an der Message-ID
-  und bleiben beim Verschieben der Mail erhalten.
-- **Priorität** pro Mail: Dringend, Hoch, Normal, Niedrig – für das ganze Team sichtbar, als Markierung
-  in der Liste. Ansicht **„Wichtig“** (dringend + hoch, noch nicht erledigt), Suche mit `prio:dringend`.
-  Hat der Absender die Mail selbst als wichtig gekennzeichnet (X-Priority/Importance), erscheint ein
-  Hinweis mit „Priorität ‚Hoch‘ setzen“. Die Priorität hängt an der Message-ID und bleibt beim
-  Verschieben erhalten.
-- **Gesprächsverlauf** unter jeder Mail: alle Mails derselben Unterhaltung – auch wenn die früheren
-  längst in „Archiv/2024“, „Gesendet“ oder einem anderen Postfach liegen – mit Ordner, Datum und
-  Vorschau; ein Klick öffnet die jeweilige Mail. Die **internen Notizen** zu früheren Mails des
-  Verlaufs werden bei den Notizen mit angezeigt („zu ‚Betreff‘ vom …“).
-- **Sortieren** jeder Liste (oben über der Liste) nach **Eingangsdatum**, **Priorität** (mit Zwischen-
-  überschriften Dringend/Hoch/Normal/Niedrig), **Absender** oder **Empfänger** – jeweils umkehrbar
-  (neueste/älteste zuerst, A–Z/Z–A). Die Wahl wird pro Ordner gemerkt (z. B. „Gesendet“ nach Empfänger),
-  die Suche hat eine eigene. Eingangsdatum = Zeitpunkt, zu dem die Mail beim Server ankam (nicht das
-  vom Absender eingetragene Datum); weicht beides stark ab, zeigt die Mail zusätzlich „Eingang“.
-  Auch bei 100.000 Mails in einem Ordner dauert eine Seite nur Millisekunden.
-- **Regeln (Auto-Sortierer)** wie in Outlook: „Wenn Absender / Betreff / Empfänger enthält … dann verschieben
-  nach Ordner X (und als gelesen markieren)“, bis zu 5 Bedingungen pro Regel. Direkt an einer Mail mit
-  „Regel …“ anlegen (Absender ist vorausgefüllt, Vorschau zeigt, welche Mails passen) oder unter
-  Einstellungen → Regeln. Greift beim Abruf auf neu eintreffende Mails im Posteingang; auf Wunsch sofort
-  auch auf die vorhandenen. Erste passende Regel gewinnt, Reihenfolge änderbar, Trefferzähler, Protokoll.
-- **Spam- und Phishing-Einschätzung** für jede Mail mit Begründung, z. B. „Der Name nennt Booking.com,
-  die Mail kommt aber von booking-guest-verify.com“. Geprüft werden u. a. Absendername gegen Adresse,
-  nachgemachte Domains (b00king.com, booking.com-verify.ru), Antwortadresse, SPF/DKIM/DMARC-Ergebnis
-  des Mailservers, Urteil des Spamfilters (SpamAssassin/Plesk), Links, deren Text eine andere Adresse
-  zeigt als ihr Ziel, gefährliche Anhänge und typische Formulierungen. In der Liste erscheint
-  „Phishing?“, „Verdächtig“ oder „Spam?“. Bei starkem Verdacht wird die Mail als Text ohne anklickbare
-  Links angezeigt, Bilder bleiben blockiert – auch bei „sicheren Absendern“.
-- **Anmeldung über Authelia** (OpenID Connect) mit zweitem Faktor – für den sicheren Zugriff über das
-  Internet. Einrichtung in den Einstellungen, Passwort-Anmeldung danach abschaltbar (siehe unten).
-- **Bekannte Absender (Phishing-Schutz)** unter Einstellungen → Verwaltung: Zu den 24 eingebauten Marken
-  (Booking.com, Expedia, PayPal, Sparkasse …) eigene Einträge hinzufügen – Channel-Manager, Hotelsoftware,
-  Bank, Lieferanten – mit ihren echten Domains. Steht der Name im Absender, die Mail kommt aber von einer
-  anderen Domain, wird gewarnt. Mit Probefeld zum Ausprobieren. Nur Administratoren können die Liste ändern.
-- **Schnellaktionen beim Überfahren** einer Mail in der Liste: roter Knopf = in den Papierkorb,
-  oranger Knopf = in den Spam-Ordner. Im Spam-Ordner holt der orange Knopf die Mail zurück in den
-  Posteingang, im Papierkorb löscht der rote endgültig (mit Rückfrage). Auf Touch-Geräten erscheinen
-  die Knöpfe bei der ausgewählten Mail.
-- Gesendete Mails landen im Ordner „Gesendet“ – Outlook/Handy sehen alles weiterhin
-- **Schnelle Suche** über alle Ordner: Betreff, Absender, Empfänger, Text, Anhangsnamen
-- Mehrere Mitarbeiter-Logins, mehrere Postfächer
-- **Einstellungsseite** („Einstellungen“ oben rechts) mit Reitern: Mein Profil + Passwort ändern, Vorlagen,
-  sichere Absender – und für Administratoren: Absender & Signaturen, **Benutzer** (anlegen, Rolle,
-  sperren, Passwort zurücksetzen; der letzte Admin kann nicht ausgesperrt werden), **Postfächer**
-  (IMAP/SMTP einrichten mit Verbindungstest) und **System & Port** (Port und „nur dieser Rechner“ /
-  „im Netzwerk“ ändern – wirkt sofort, ohne Neustart; Abruf-Intervall)
-- **Farben & Darstellung** pro Mitarbeiter: Akzentfarbe (Vorschläge oder frei wählbar), hell/dunkel,
-  Kopfzeile neutral oder in Akzentfarbe, Schriftgröße. Administratoren können einen Hausstandard
-  für alle festlegen (gilt auch für die Anmeldeseite).
-- **Eigener Name und eigenes Logo** (Einstellungen → Farben & Darstellung, nur Administratoren):
-  ersetzt „HotelMail“ in der Kopfzeile, auf der Anmeldeseite und im Browser-Tab. Logo als PNG, JPG,
-  WebP, GIF oder SVG bis 512 KB; wahlweise mit dem Namen daneben. Das Bildformat wird am Inhalt
-  geprüft, SVG-Logos werden ohne Skripte ausgeliefert.
-- **Interne Notizen** sind eingeklappt und öffnen sich nur, wenn es zur Mail Notizen gibt
-  (oder ein Kollege eine neue schreibt).
-- **Ersteinrichtung im Browser**: Beim allerersten Start zeigt das Konsolenfenster einen
-  Einrichtungscode; damit legt man im Browser den ersten Administrator an. Ohne Code kann niemand
-  aus dem Netzwerk einer frischen Installation zuvorkommen.
-- **Automatische Abmeldung**: Die Firma legt unter System & Port fest, nach wie vielen Minuten ohne
-  Aktivität abgemeldet wird. Jeder Mitarbeiter kann unter „Mein Profil“ eine kürzere Zeit wählen –
-  eine längere nur, wenn der Administrator das erlaubt (Firma 15 Minuten: 2 Minuten geht, 60 nicht).
-  Eine Minute vorher erscheint ein Hinweis mit „Angemeldet bleiben“. Gezählt wird nur echte Arbeit
-  (Maus, Tastatur) – das automatische Aktualisieren der Oberfläche hält die Anmeldung nicht offen.
-  Wird die Firmenzeit gesenkt, gilt sie sofort auch für alle, die vorher länger eingestellt hatten.
-- **Firmensignatur** (Absender & Signaturen): eine zentrale Signatur für alle Mitarbeiter, mit den
-  Platzhaltern aus deren Profil. Sie gilt für jeden Absender ohne eigene Signatur – auch in den eigenen
-  Postfächern der Mitarbeiter – und kann für alle Absender erzwungen werden.
-- **Freischaltung von Postfächern**: Neue Mitarbeiter – auch die von Authelia automatisch angelegten –
-  sehen zunächst kein Firmenpostfach, bis ein Administrator sie freischaltet (unter Benutzer oder beim
-  Postfach). Die Benutzerliste markiert sie mit „wartet auf Freischaltung“. Administratoren sehen alle
-  Firmenpostfächer. Die Freigabe wird überall geprüft: Liste, Suche, Lesen, Anhänge, Senden, Regeln,
-  Notizen, „Für mich“ und „Wichtig“.
-- **Eigene Postfächer** („Meine Postfächer“): Jeder Mitarbeiter kann zusätzlich eigene Postfächer
-  hinterlegen. Diese sieht nur er selbst – auch Administratoren nicht; interne Notizen und Zuweisungen
-  gibt es dort nicht. Erlaubt sind nur verschlüsselte Verbindungen auf den üblichen Ports und keine
-  Server im eigenen Netz (Schutz davor, dass HotelMail als Sprungbrett ins Hausnetz dient).
-  Administratoren können das Anlegen eigener Postfächer abschalten.
-- Tastenkürzel: `j`/`k` bzw. Pfeile = nächste/vorige, `r` = antworten, `/` = suchen, `Entf` = löschen
+![Posteingang](docs/bilder/posteingang.png)
 
-## Warum es schnell und schlank ist
+---
 
-| | |
+## Funktionen
+
+**E-Mail**
+- Alle IMAP-Ordner, Lesen als Text oder HTML (sicher abgeschottet), Antworten, Weiterleiten, Anhänge herunterladen
+- **Volltextsuche** über alle Ordner – auch bei Postfächern mit 13 GB und mehr in Millisekunden
+  (`von:booking.com anreise hat:anhang`, Umlaute egal)
+- **Gesprächsverlauf** über Ordnergrenzen hinweg (Anfrage im Archiv, Antwort in „Gesendet“)
+- Sortieren nach Eingang, Priorität, Absender, Empfänger; Schnellaktionen beim Überfahren
+- Mails bleiben auf dem Mailserver – Outlook und Handy sehen weiterhin alles
+
+**Team**
+- **Interne Notizen** mit @Erwähnung – werden nie an den Gast gesendet
+- **Zuständigkeit und Status** („erledigt“), Ansicht „Für mich“, Priorität und Ansicht „Wichtig“
+- **Kollisionswarnung**: „Max antwortet gerade auf diese Mail“
+- **Vorlagen** mit Platzhaltern (Gast, Anreise, Zimmer …)
+- **Absender und HTML-Signaturen** mit Editor, zentrale **Firmensignatur** für alle
+
+**Schutz**
+- **Spam- und Phishing-Einschätzung** jeder Mail mit Begründung, erweiterbare Liste bekannter
+  Absender (Booking.com, Expedia, Banken, Lieferanten …)
+- **Regeln (Auto-Sortierer)**: Mails nach Absender, Betreff usw. automatisch einsortieren
+- Externe Bilder (Tracking-Pixel) blockiert, bis man sie ausdrücklich lädt
+
+**Verwaltung**
+- Mehrere Postfächer und Mitarbeiter, Rollen Administrator/Mitarbeiter
+- **Freischaltung**: Neue Mitarbeiter sehen Firmenpostfächer erst nach Freigabe durch einen Administrator
+- **Eigene Postfächer** je Mitarbeiter – nur für den Besitzer sichtbar
+- **Anmeldung über Authelia** (OpenID Connect, Zwei-Faktor) für den sicheren Zugriff aus dem Internet
+- **Automatische Abmeldung** nach Inaktivität: zentral vorgegeben, pro Mitarbeiter kürzer einstellbar
+- Eigener Name, Logo und Farben; hell/dunkel; Port und Abruf-Intervall in der Oberfläche änderbar
+
+| Phishing-Warnung | Gesprächsverlauf |
 |---|---|
-| Programm | **eine einzige Datei** (~13 MB), keine Laufzeitumgebung (kein PHP, kein Node, kein Java) |
-| Datenbank | SQLite, eingebaut – kein separater Datenbankserver |
-| Arbeitsspeicher | ca. 30–60 MB |
-| Oberfläche | reines HTML/CSS/JavaScript, **keine externen Bibliotheken** |
-| Suche | 150.000 Mails: typische Suche **2–75 ms** (gemessen, `make perf`) |
+| ![Phishing-Warnung](docs/bilder/phishing-warnung.png) | ![Gesprächsverlauf](docs/bilder/gespraechsverlauf.png) |
+| **Firmensignatur** | **Automatische Abmeldung** |
+| ![Firmensignatur](docs/bilder/firmensignatur.png) | ![Abmelde-Warnung](docs/bilder/abmelde-warnung.png) |
 
-Der IMAP-Server bleibt die einzige Quelle der Wahrheit. HotelMail legt nur einen
-**Suchindex** an: Kopfdaten + Text der Mails, **ohne Anhänge**. Bei 13 GB Postfach
-sind das erfahrungsgemäß 1–3 GB Index.
+---
 
-## Sicherheit
+## Schnellstart
 
-Go statt PHP: Go ist speichersicher, das Programm ist statisch gebaut und hat
-nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `go.sum`).
+### Ausprobieren ohne echtes Postfach
 
-- **Passwörter** der Mitarbeiter: Argon2id (aktuelle OWASP-Empfehlung)
-- **Postfach-Passwörter** (IMAP/SMTP): AES-256-GCM verschlüsselt; der Schlüssel liegt
-  *nicht* in der Datenbank, sondern in `master.key` (Rechte 0600)
-- **Vorschautexte und interne Notizen** (auch deren Auszug in Benachrichtigungen): ebenfalls
-  AES-256-GCM mit demselben Schlüssel. Ältere Datenbanken werden beim ersten Start einmalig im
-  Hintergrund nachverschlüsselt; danach wird die Datei neu geschrieben, damit kein alter Klartext in
-  freien Bereichen zurückbleibt. Gelöschte Einträge werden überschrieben (`secure_delete`).
-  Kosten: etwa 3 µs pro Mail in der Liste – nicht spürbar.
-  **Wichtig:** Ohne `master.key` sind Notizen und Vorschauen nicht mehr lesbar – den Schlüssel
-  getrennt von der Datensicherung der Datenbank aufbewahren.
-- **Nicht verschlüsselt** (sonst gäbe es keine schnelle Suche und Sortierung): Betreff, Absender,
-  Empfänger, Datum, Anhangsnamen und der Suchindex. Dafür die Festplatte verschlüsseln
-  (BitLocker/LUKS). Vollständige Mailtexte und Anhänge speichert HotelMail gar nicht.
-- **Login-Bremse**: nach 8 Fehlversuchen pro Benutzer bzw. 20 pro IP 15 Minuten Sperre;
-  gleiche Antwortzeit für existierende/nicht existierende Benutzer
-- **Sitzungen**: zufälliges Token, in der DB nur als Hash; Cookie `__Host-`, `Secure`,
-  `HttpOnly`, `SameSite=Strict`; Abmeldung nach 10 h Inaktivität (einstellbar)
-- **CSRF-Schutz**: SameSite-Cookie + Pflicht-Header + Origin-Prüfung
-- **HTML-Mails** (größtes Risiko eines Webmailers) – drei Schutzschichten:
-  1. Bereinigung (bluemonday): Skripte, Event-Handler, Formulare, iframes werden entfernt
-  2. Anzeige in `<iframe sandbox>` ohne Skriptrechte
-  3. Eigene Content-Security-Policy: keine Skripte; **externe Bilder (Tracking-Pixel)
-     blockiert**, bis man „Bilder laden“ klickt
-- **Anhänge** werden immer als Download ausgeliefert, nie im Browser ausgeführt
-- Strenge Sicherheits-Header (CSP, HSTS, X-Frame-Options, …), keine Inline-Skripte
-- **Protokoll** (`audit_log`): Anmeldungen, Fehlversuche, Senden, Löschen, Verschieben
-- Unverschlüsselte IMAP/SMTP-Verbindungen sind standardmäßig verboten
-- systemd-Härtung in `deploy/hotelmail.service` (kein Schreibzugriff außer Datenverzeichnis usw.)
-
-Vor jedem Update empfohlen: `make vuln` (prüft alle Abhängigkeiten auf bekannte Lücken).
-
-## Ausprobieren (ohne echtes Postfach)
+Voraussetzung: [Go](https://go.dev/dl/) ab Version 1.26.
 
 ```bash
-make demo
+git clone https://github.com/dws92/HotelMail.git
+cd HotelMail
+make demo        # oder: go run ./cmd/hotelmail-demo
 ```
 
-Dann <http://127.0.0.1:8080> öffnen, Anmeldung `demo` / `demo-passwort`
-(Kollegen zum Ausprobieren der Team-Funktionen: `max` und `lena`, gleiches Passwort –
-am besten in einem zweiten Browser bzw. privaten Fenster).
-Die Demo bringt eigene Test-Mailserver mit Beispielmails mit; gesendete Mails
-gehen nirgendwohin.
+Dann <http://127.0.0.1:8080> öffnen und mit `demo` / `demo-passwort` anmelden.
+Kollegen zum Ausprobieren der Team-Funktionen: `max` und `lena` (gleiches Passwort).
+Die Demo bringt eigene Test-Mailserver mit Beispielmails mit – gesendete Mails gehen nirgendwohin.
 
-## Installation auf dem Server
-
-Voraussetzung zum Bauen: Go ≥ 1.26 (oder Docker).
+### Für den echten Betrieb
 
 ```bash
-make build                                   # erzeugt bin/hotelmail
-sudo cp bin/hotelmail /usr/local/bin/
-sudo useradd --system --home /var/lib/hotelmail --shell /usr/sbin/nologin hotelmail
-sudo install -d -o hotelmail -g hotelmail -m 0700 /var/lib/hotelmail
+make build                 # erzeugt bin/hotelmail (eine einzige Datei)
+./bin/hotelmail            # legt beim ersten Start Datenbank und Schlüssel an
 ```
 
-Einrichten – **entweder im Browser**: `hotelmail` starten (ohne Befehl = `serve`, legt
-Schlüssel und Datenbank beim ersten Start selbst an), den angezeigten Einrichtungscode im Browser
-eingeben, Administrator anlegen, dann unter Einstellungen → Postfächer das Postfach eintragen.
+Beim ersten Start zeigt das Konsolenfenster einen **Einrichtungscode**. Damit legt man im Browser
+den ersten Administrator an und trägt unter *Einstellungen → Postfächer* das Postfach ein.
 
-**Oder auf der Kommandozeile** (als Benutzer `hotelmail`, Datenverzeichnis per `HM_DATA_DIR`):
+Für mehrere Rechner oder den Zugriff aus dem Internet gehört HotelMail hinter einen Reverse-Proxy
+mit HTTPS (nginx, Plesk) und idealerweise hinter Authelia. Programme für Windows, macOS und Linux
+lassen sich mit `GOOS`/`GOARCH` ohne Weiteres erzeugen; ein Dockerfile liegt bei.
+
+➡ **Alle Schritte, Umgebungsvariablen, Docker, Plesk und Authelia: [Handbuch](docs/HANDBUCH.md)**
+
+---
+
+## Sicherheit und Datenschutz
+
+- **Go statt PHP**: speichersicher, statisch gebaut, wenige gut gepflegte Abhängigkeiten
+- Passwörter mit **Argon2id**; Postfach-Passwörter, **interne Notizen und Vorschautexte** mit
+  **AES-256-GCM** verschlüsselt – der Schlüssel liegt getrennt von der Datenbank (`master.key`)
+- Vollständige Mailtexte und Anhänge werden **nicht** gespeichert, sondern bei Bedarf vom
+  Mailserver geholt – lokal liegt nur ein Suchindex
+- HTML-Mails: Bereinigung + `<iframe sandbox>` + strenge Content-Security-Policy
+- Cookies `__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`; CSRF-Schutz; Login-Bremse
+- Rechte pro Postfach, Protokoll aller Anmeldungen und Änderungen
+- Unverschlüsselte Verbindungen zum Mailserver sind standardmäßig verboten
+
+Empfehlung für den Betrieb: Festplatte des Servers verschlüsseln (BitLocker/LUKS),
+`master.key` getrennt von der Datensicherung aufbewahren und vor jedem Update `make vuln`
+ausführen (prüft alle Abhängigkeiten auf bekannte Sicherheitslücken).
+
+---
+
+## Entwicklung
 
 ```bash
-export HM_DATA_DIR=/var/lib/hotelmail
-hotelmail init                                # Schlüssel + Datenbank
-hotelmail user add -name anna -display "Anna Muster" -admin
-hotelmail account add -name "Hotel Seeblick" -email info@hotel.de \
-    -imap-host mail.hotel.de -imap-user info@hotel.de \
-    -smtp-host mail.hotel.de                  # fragt das Passwort ab und testet die Verbindung
-hotelmail sync                                # Erstabgleich (bei 13 GB: einige Stunden, darf unterbrochen werden)
+make test    # alle Tests (IMAP/SMTP-Testserver, Sicherheit, Suche, Rechte …)
+make perf    # Leistungstest mit 150.000 Mails
+make vuln    # bekannte Sicherheitslücken in Abhängigkeiten prüfen
 ```
 
-Dienst starten und per HTTPS bereitstellen:
-
-```bash
-sudo cp deploy/hotelmail.service /etc/systemd/system/
-sudo systemctl enable --now hotelmail
 ```
-
-HotelMail lauscht nur auf `127.0.0.1:8080`. Davor gehört ein Reverse-Proxy mit
-HTTPS – Beispiel in `deploy/nginx.conf`. **Bei Plesk**: Subdomain anlegen
-(z. B. `mail-intern.hotel.de`), Let's-Encrypt-Zertifikat aktivieren und unter
-„Apache & nginx“ den `location /`-Block aus `deploy/nginx.conf` eintragen.
-
-Danach unter Einstellungen → „Absender & Signaturen“ die Absender anlegen.
-
-**Sicherung**: `master.key` und `hotelmail.db` sichern. Geht nur die Datenbank
-verloren, ist nichts Wichtiges weg – der Index wird einfach neu aufgebaut.
-Ohne `master.key` müssen die Postfach-Passwörter neu eingegeben werden.
-
-### Docker
-
-```bash
-docker build -t hotelmail .
-docker run --rm -it -v hotelmail-data:/data hotelmail init
-docker run --rm -it -v hotelmail-data:/data hotelmail user add -name anna -admin
-docker run -d --name hotelmail -p 127.0.0.1:8080:8080 -v hotelmail-data:/data -e HM_TRUST_PROXY=1 hotelmail
-```
-
-### Einstellungen (Umgebungsvariablen)
-
-Port und Abruf-Intervall lassen sich auch in der Oberfläche ändern (Einstellungen → System & Port); sie werden
-in der Datenbank gespeichert. Ist die Umgebungsvariable gesetzt, hat sie Vorrang und das Feld ist
-in der Oberfläche gesperrt (sinnvoll bei systemd/Docker). Ist der gespeicherte Port beim Start
-belegt, weicht HotelMail auf `127.0.0.1:8080` aus, damit man wieder hineinkommt.
-
-**Zugriff von anderen Rechnern**: „im Netzwerk erreichbar“ (`0.0.0.0`) öffnet den Port für alle
-Rechner im LAN. Die Anmeldung funktioniert von dort nur über **HTTPS** (Reverse-Proxy, s. o.) –
-das Sitzungs-Cookie wird aus Sicherheitsgründen nie über unverschlüsseltes `http://` verschickt.
-
-| Variable | Standard | Bedeutung |
-|---|---|---|
-| `HM_DATA_DIR` | `./data` | Datenverzeichnis (DB + Schlüssel) |
-| `HM_LISTEN` | `127.0.0.1:8080` | Adresse des Webservers (sperrt die Einstellung in der Oberfläche) |
-| `HM_SYNC_INTERVAL` | `2m` | Abruf-Intervall (sperrt die Einstellung in der Oberfläche) |
-| `HM_SESSION_IDLE` | `10h` | Abmeldung nach Inaktivität, solange in den Einstellungen nichts festgelegt ist |
-| `HM_TRUST_PROXY` | – | `1` = Client-IP vom Reverse-Proxy übernehmen |
-| `HM_MASTER_KEY` | – | Schlüssel statt Datei (z. B. aus einem Secret-Store) |
-| `HM_ALLOW_INSECURE_IMAP` | – | `1` = unverschlüsselte Verbindungen erlauben (nur localhost!) |
-| `HM_INSECURE_COOKIES` | – | `1` = Betrieb ohne HTTPS (nur lokale Tests!) |
-| `HM_PASSWORD_LOGIN` | – | `1` = Notzugang: Anmeldung mit Passwort erlauben, auch wenn nur Authelia eingestellt ist |
-
-### Sicher über das Internet: Anmeldung mit Authelia
-
-Für den Zugriff von unterwegs gehört vor HotelMail eine zentrale Anmeldung mit zweitem Faktor.
-HotelMail spricht dafür **OpenID Connect** und arbeitet mit [Authelia](https://www.authelia.com)
-zusammen (ebenso mit Authentik oder Keycloak). Mitarbeiter klicken auf „Mit Authelia anmelden“,
-geben dort Passwort und Code aus der App ein und landen angemeldet in HotelMail.
-
-1. HotelMail wie oben hinter einen Reverse-Proxy mit HTTPS stellen, z. B. `https://mail.hotel.de`
-   (`HM_TRUST_PROXY=1` setzen). Authelia läuft unter eigener Adresse, z. B. `https://auth.hotel.de`.
-2. In HotelMail unter Einstellungen → „Anmeldung (Authelia)“ die beiden Adressen eintragen. Die Seite
-   zeigt den fertigen Eintrag für Authelias `configuration.yml` an (Rücksprung-Adresse
-   `https://mail.hotel.de/api/oidc/callback`, PKCE, `two_factor`).
-3. Ein langes Secret ausdenken (z. B. `openssl rand -hex 32`), in Authelia als Hash
-   (`authelia crypto hash generate pbkdf2 --password '…'`) und in HotelMail im Klartext eintragen.
-   HotelMail speichert es verschlüsselt. „Verbindung testen“, einschalten, speichern.
-4. Einmal selbst über Authelia anmelden. Danach „Anmeldung mit HotelMail-Passwort“ ausschalten –
-   dann gibt es keinen Weg mehr an Authelia vorbei.
-
-Zuordnung: Der Authelia-Benutzername muss dem HotelMail-Benutzernamen entsprechen; beim ersten Anmelden
-wird das Konto fest verknüpft (über die unveränderliche Konto-ID, nicht über den Namen). Optional legt
-HotelMail unbekannte Mitarbeiter selbst an, lässt nur eine bestimmte Authelia-Gruppe herein und übernimmt
-Administratoren aus einer Gruppe. Fällt Authelia aus, startet man HotelMail mit `HM_PASSWORD_LOGIN=1`
-und meldet sich mit dem Passwort an (Benutzer-Passwort notfalls mit `hotelmail user passwd` setzen).
-
-Geprüft wird bei jeder Anmeldung: state (an den Browser gebunden, nur einmal gültig, 10 Minuten),
-PKCE, Signatur, Aussteller, Empfänger, Ablaufzeit und nonce des ID-Tokens. Beim Abmelden in HotelMail
-bleibt die Authelia-Sitzung bestehen – an gemeinsam genutzten Rechnern in Authelia eine kurze
-`inactivity` (z. B. `5m`) einstellen.
-
-## Suche
-
-| Eingabe | Bedeutung |
-|---|---|
-| `rechnung mayer` | alle Wörter (Wortanfang genügt: `rech` findet „Rechnungen“) |
-| `"familie müller"` | genaue Wortfolge |
-| `-newsletter` | Wort ausschließen |
-| `von:booking.com` | Absender |
-| `an:max@hotel.de` | Empfänger (An/CC) |
-| `betreff:angebot` | nur im Betreff |
-| `anhang:pdf` | Dateiname eines Anhangs |
-| `hat:anhang`, `ist:ungelesen`, `ist:markiert` | Filter |
-| `nach:01.03.2024`, `vor:2024-12-31` | Zeitraum |
-| `prio:dringend`, `prio:hoch`, `prio:niedrig` | Priorität (`prio:hoch` findet auch dringende) |
-
-Umlaute sind egal: `muller` findet „Müller“.
-
-## Tipp für Plesk/Outlook (sofort, unabhängig von HotelMail)
-
-Die langsame Suche in Plesk-Webmail und Outlook liegt meist daran, dass Dovecot
-ohne Volltextindex läuft. Mit dem Dovecot-Plugin **fts-flatcurve** (ab Dovecot 2.3.18)
-wird auch dort die Suche schnell. Das betrifft die Server-Konfiguration – vorher
-Backup und ggf. Rücksprache mit dem Hoster.
-
-## Aufbau
-
-```
-cmd/hotelmail/        Programm + Verwaltungsbefehle
+cmd/hotelmail/        Programm + Verwaltungsbefehle (user, account, sync …)
 cmd/hotelmail-demo/   Demo mit eingebauten Test-Mailservern
-internal/imapx/       IMAP: Verbindung, Abgleich (Sync), Aktionen
-internal/store/       SQLite: Schema, Suche (FTS5), Benutzer, Sitzungen
-internal/mailparse/   MIME-Dekodierung, HTML→Text, HTML-Bereinigung
-internal/smtpx/       Nachricht bauen + per SMTP senden
-internal/web/         HTTP-Server, API, Sicherheits-Middleware, Oberfläche (static/)
+internal/imapx/       IMAP: Verbindung, Abgleich, Aktionen
+internal/store/       SQLite: Schema, Volltextsuche (FTS5), Rechte, Verschlüsselung
+internal/mailparse/   MIME, HTML→Text, HTML-Bereinigung
+internal/risk/        Spam-/Phishing-Einschätzung
+internal/smtpx/       Nachrichten bauen und senden
+internal/web/         HTTP-Server, API, Oberfläche (static/)
 deploy/               systemd-Dienst, nginx-Beispiel
 ```
 
-Abgleich pro Ordner: `SELECT` liefert UIDVALIDITY/UIDNEXT/Anzahl (+ HIGHESTMODSEQ bei
-CONDSTORE). Unverändert → übersprungen. Sonst: fehlende Mails in Paketen à 100 laden
-(neueste zuerst, Abbruch jederzeit möglich), nur Kopf + Textteil (max. 256 KB), gelöschte
-entfernen, Flags abgleichen.
+Technik: Go, SQLite (rein in Go, ohne C-Compiler), Oberfläche in reinem JavaScript ohne
+Frameworks und ohne externe Server (kein CDN).
 
-## Tests
+## Lizenz
 
-```bash
-make test   # Sync gegen IMAP-Testserver, Suche, Sicherheit (XSS, CSRF, Login-Sperre,
-            # Header-Injection), Senden gegen SMTP-Testserver, Benutzer-/Postfachverwaltung,
-            # Ersteinrichtung, Portwechsel im laufenden Betrieb
-make perf   # Leistungstest mit 150.000 Mails
-```
-
-## Fahrplan
-
-- **Phase 1 – Kern** ✅ (dieser Stand)
-- **Phase 1b**: Anhänge beim Verfassen/Weiterleiten, Entwürfe speichern, Ordner anlegen/umbenennen,
-  Mehrfachauswahl, Konversationsansicht, Push (IMAP IDLE), Rechte pro Postfach, Text aus PDF/Word-Anhängen durchsuchbar
-- **Phase 2 – Team** ✅ interne Notizen mit @Erwähnung, Zuweisung + Status, Kollisionswarnung,
-  Vorlagen mit Platzhaltern. Offen: Wiedervorlage/Erinnerung, Browser-Benachrichtigungen
-- **Phase 3 – KI**: Antwortentwürfe, Übersetzung in die Sprache des Gastes, Erkennung der
-  Anfrageart, Auslesen von Anreise/Abreise/Personen (EU-Anbieter oder lokales Modell, DSGVO)
-- **Phase 4 – Hotel-Extras**: Optionsdaten, Gast-Historie, PMS-Anbindung, GoBD-Archivhinweise
+[GNU General Public License v3.0](LICENSE)
