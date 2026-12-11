@@ -349,7 +349,13 @@ func cmdUser(cfg config, args []string) error {
 		if *admin {
 			role = "admin"
 		}
-		if _, err := st.CreateUser(ctx, strings.ToLower(*name), *display, hash, role); err != nil {
+		id, err := st.CreateUser(ctx, strings.ToLower(*name), *display, hash, role)
+		if err != nil {
+			return err
+		}
+		// über die Befehlszeile angelegt: Zugriff auf alle Firmenpostfächer
+		// (feiner einstellbar unter Einstellungen → Benutzer)
+		if err := st.GrantAllAccounts(ctx, id); err != nil {
 			return err
 		}
 		fmt.Println("Benutzer angelegt:", *name, "("+role+")")
@@ -433,6 +439,9 @@ func cmdAccount(cfg config, args []string) error {
 		c.Close()
 		id, err := st.CreateAccount(ctx, a)
 		if err != nil {
+			return err
+		}
+		if err := st.GrantAccountToAll(ctx, id); err != nil { // alle Mitarbeiter dürfen es sehen
 			return err
 		}
 		fmt.Printf("Postfach angelegt (ID %d). Erstabgleich mit 'hotelmail sync' oder automatisch beim Start von 'serve'.\n", id)

@@ -22,24 +22,29 @@ type Account struct {
 	SMTPPass     []byte `json:"-"` // verschlüsselt
 	LastSync     int64  `json:"lastSync"`
 	LastError    string `json:"lastError"`
+	OwnerID      int64  `json:"-"`        // 0 = Firmenpostfach, sonst eigenes Postfach dieses Mitarbeiters
+	Personal     bool   `json:"personal"` // eigenes Postfach (nur der Besitzer sieht es)
 }
 
-const accountCols = `id,name,email,imap_host,imap_port,imap_security,imap_user,imap_pass,smtp_host,smtp_port,smtp_security,smtp_user,smtp_pass,last_sync,last_error`
+const accountCols = `id,name,email,imap_host,imap_port,imap_security,imap_user,imap_pass,smtp_host,smtp_port,smtp_security,smtp_user,smtp_pass,last_sync,last_error,COALESCE(owner_id,0)`
 
 func scanAccount(sc interface{ Scan(...any) error }) (*Account, error) {
 	a := &Account{}
 	err := sc.Scan(&a.ID, &a.Name, &a.Email, &a.IMAPHost, &a.IMAPPort, &a.IMAPSecurity, &a.IMAPUser, &a.IMAPPass,
-		&a.SMTPHost, &a.SMTPPort, &a.SMTPSecurity, &a.SMTPUser, &a.SMTPPass, &a.LastSync, &a.LastError)
+		&a.SMTPHost, &a.SMTPPort, &a.SMTPSecurity, &a.SMTPUser, &a.SMTPPass, &a.LastSync, &a.LastError, &a.OwnerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
+	}
+	if a != nil {
+		a.Personal = a.OwnerID != 0
 	}
 	return a, err
 }
 
 func (s *Store) CreateAccount(ctx context.Context, a *Account) (int64, error) {
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO accounts(name,email,imap_host,imap_port,imap_security,imap_user,imap_pass,smtp_host,smtp_port,smtp_security,smtp_user,smtp_pass)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, a.Name, a.Email, a.IMAPHost, a.IMAPPort, a.IMAPSecurity, a.IMAPUser, a.IMAPPass,
-		a.SMTPHost, a.SMTPPort, a.SMTPSecurity, a.SMTPUser, a.SMTPPass)
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO accounts(name,email,imap_host,imap_port,imap_security,imap_user,imap_pass,smtp_host,smtp_port,smtp_security,smtp_user,smtp_pass,owner_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, a.Name, a.Email, a.IMAPHost, a.IMAPPort, a.IMAPSecurity, a.IMAPUser, a.IMAPPass,
+		a.SMTPHost, a.SMTPPort, a.SMTPSecurity, a.SMTPUser, a.SMTPPass, nullID(a.OwnerID))
 	if err != nil {
 		return 0, err
 	}

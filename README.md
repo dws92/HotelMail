@@ -83,6 +83,25 @@ Millisekunden antwortet.
 - **Ersteinrichtung im Browser**: Beim allerersten Start zeigt das Konsolenfenster einen
   Einrichtungscode; damit legt man im Browser den ersten Administrator an. Ohne Code kann niemand
   aus dem Netzwerk einer frischen Installation zuvorkommen.
+- **Automatische Abmeldung**: Die Firma legt unter System & Port fest, nach wie vielen Minuten ohne
+  Aktivität abgemeldet wird. Jeder Mitarbeiter kann unter „Mein Profil“ eine kürzere Zeit wählen –
+  eine längere nur, wenn der Administrator das erlaubt (Firma 15 Minuten: 2 Minuten geht, 60 nicht).
+  Eine Minute vorher erscheint ein Hinweis mit „Angemeldet bleiben“. Gezählt wird nur echte Arbeit
+  (Maus, Tastatur) – das automatische Aktualisieren der Oberfläche hält die Anmeldung nicht offen.
+  Wird die Firmenzeit gesenkt, gilt sie sofort auch für alle, die vorher länger eingestellt hatten.
+- **Firmensignatur** (Absender & Signaturen): eine zentrale Signatur für alle Mitarbeiter, mit den
+  Platzhaltern aus deren Profil. Sie gilt für jeden Absender ohne eigene Signatur – auch in den eigenen
+  Postfächern der Mitarbeiter – und kann für alle Absender erzwungen werden.
+- **Freischaltung von Postfächern**: Neue Mitarbeiter – auch die von Authelia automatisch angelegten –
+  sehen zunächst kein Firmenpostfach, bis ein Administrator sie freischaltet (unter Benutzer oder beim
+  Postfach). Die Benutzerliste markiert sie mit „wartet auf Freischaltung“. Administratoren sehen alle
+  Firmenpostfächer. Die Freigabe wird überall geprüft: Liste, Suche, Lesen, Anhänge, Senden, Regeln,
+  Notizen, „Für mich“ und „Wichtig“.
+- **Eigene Postfächer** („Meine Postfächer“): Jeder Mitarbeiter kann zusätzlich eigene Postfächer
+  hinterlegen. Diese sieht nur er selbst – auch Administratoren nicht; interne Notizen und Zuweisungen
+  gibt es dort nicht. Erlaubt sind nur verschlüsselte Verbindungen auf den üblichen Ports und keine
+  Server im eigenen Netz (Schutz davor, dass HotelMail als Sprungbrett ins Hausnetz dient).
+  Administratoren können das Anlegen eigener Postfächer abschalten.
 - Tastenkürzel: `j`/`k` bzw. Pfeile = nächste/vorige, `r` = antworten, `/` = suchen, `Entf` = löschen
 
 ## Warum es schnell und schlank ist
@@ -207,7 +226,7 @@ das Sitzungs-Cookie wird aus Sicherheitsgründen nie über unverschlüsseltes `h
 | `HM_DATA_DIR` | `./data` | Datenverzeichnis (DB + Schlüssel) |
 | `HM_LISTEN` | `127.0.0.1:8080` | Adresse des Webservers (sperrt die Einstellung in der Oberfläche) |
 | `HM_SYNC_INTERVAL` | `2m` | Abruf-Intervall (sperrt die Einstellung in der Oberfläche) |
-| `HM_SESSION_IDLE` | `10h` | Abmeldung nach Inaktivität |
+| `HM_SESSION_IDLE` | `10h` | Abmeldung nach Inaktivität, solange in den Einstellungen nichts festgelegt ist |
 | `HM_TRUST_PROXY` | – | `1` = Client-IP vom Reverse-Proxy übernehmen |
 | `HM_MASTER_KEY` | – | Schlüssel statt Datei (z. B. aus einem Secret-Store) |
 | `HM_ALLOW_INSECURE_IMAP` | – | `1` = unverschlüsselte Verbindungen erlauben (nur localhost!) |

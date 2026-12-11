@@ -272,6 +272,19 @@ CREATE INDEX rules_account ON rules(account_id, position, id);
 ALTER TABLE users ADD COLUMN oidc_sub TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX users_oidc_sub ON users(oidc_sub) WHERE oidc_sub <> '';
 `,
+	// 10: Zugriff auf Postfächer, eigene Postfächer der Mitarbeiter, automatische Abmeldung
+	`
+ALTER TABLE accounts ADD COLUMN owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE; -- NULL = Firmenpostfach
+CREATE TABLE account_users (
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (account_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX account_users_user ON account_users(user_id);
+-- bisher sahen alle Mitarbeiter alle Postfächer: so bleibt es für bestehende Benutzer
+INSERT INTO account_users(account_id, user_id) SELECT a.id, u.id FROM accounts a, users u;
+ALTER TABLE users ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 0; -- 0 = Vorgabe der Firma
+`,
 }
 
 func (s *Store) migrate() error {

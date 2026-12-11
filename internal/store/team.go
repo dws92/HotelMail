@@ -368,7 +368,9 @@ func (s *Store) MarkNotificationsRead(ctx context.Context, userID int64, key str
 
 // ForMe liefert die Mails, die den Benutzer betreffen: offene Zuweisungen und
 // Mails mit ungelesenen Erwähnungen/Kommentaren – neueste Aktivität zuerst.
-func (s *Store) ForMe(ctx context.Context, userID int64) ([]*Message, map[string]*Notification, error) {
+// ForMe: Mails mit Nachrichten und Zuständigkeiten für den Benutzer. allow
+// begrenzt auf Ordner, die er sehen darf (nil = alle).
+func (s *Store) ForMe(ctx context.Context, userID int64, allow func(folderID int64) bool) ([]*Message, map[string]*Notification, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT n.message_key, n.kind, COALESCE(u.display_name,''), n.text, n.created_at, n.read FROM notifications n
 		LEFT JOIN users u ON u.id=n.from_user
@@ -412,7 +414,7 @@ func (s *Store) ForMe(ctx context.Context, userID int64) ([]*Message, map[string
 
 	out := []*Message{}
 	for _, k := range order {
-		m, err := s.MessageByKey(ctx, k)
+		m, err := s.MessageByKeyIn(ctx, k, allow)
 		if err == nil {
 			out = append(out, m)
 		}
@@ -425,6 +427,32 @@ func (s *Store) ForMe(ctx context.Context, userID int64) ([]*Message, map[string
 
 // MessageByKey findet die Mail zu einem Schlüssel. Liegt dieselbe Mail in
 // mehreren Ordnern (z. B. Posteingang und Gesendet), wird die neueste genommen.
+// MessageByKeyIn: neueste Kopie der Mail in einem erlaubten Ordner (allow nil = alle).
+func (s *Store) MessageByKeyIn(ctx context.Context, key string, allow func(folderID int64) bool) (*Message, error) {
+	if allow == nil || strings.HasPrefix(key, "uid:") {
+		m, err := s.MessageByKey(ctx, key)
+		if err == nil && allow != nil && !allow(m.FolderID) {
+			return nil, ErrNotFound
+		}
+		return m, err
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+msgCols+` FROM messages m WHERE m.message_id=? ORDER BY m.id DESC LIMIT 50`, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		if allow(m.FolderID) {
+			return m, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
 func (s *Store) MessageByKey(ctx context.Context, key string) (*Message, error) {
 	if rest, ok := strings.CutPrefix(key, "uid:"); ok {
 		f, u, _ := strings.Cut(rest, ":")

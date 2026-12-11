@@ -73,7 +73,7 @@ func TestThreadAcrossFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.SetPriority(ctx, "z@other", PrioLow, uid)
-	imp, _ := st.Important(ctx, 0)
+	imp, _ := st.Important(ctx, 0, nil)
 	if len(imp) != 1 || imp[0].MessageID != "c@gast" || imp[0].Priority != PrioUrgent {
 		t.Fatalf("Wichtig: %+v", imp)
 	}

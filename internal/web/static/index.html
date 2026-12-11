@@ -59,6 +59,7 @@
         <button data-open="darstellung">Farben &amp; Darstellung</button>
         <button data-open="vorlagen">Vorlagen</button>
         <button data-open="sicher">Sichere Absender</button>
+        <button data-open="meinepostfaecher">Meine Postfächer</button>
         <div class="menu-sep"></div>
         <button id="logout-btn">Abmelden</button>
       </div>
@@ -88,6 +89,7 @@
       <button data-tab="vorlagen">Vorlagen</button>
       <button data-tab="sicher">Sichere Absender</button>
       <button data-tab="regeln">Regeln (Auto-Sortierer)</button>
+      <button data-tab="meinepostfaecher">Meine Postfächer</button>
       <div class="set-nav-title admin-only">Verwaltung</div>
       <button data-tab="signaturen" class="admin-only">Absender &amp; Signaturen</button>
       <button data-tab="benutzer" class="admin-only">Benutzer</button>
@@ -112,6 +114,14 @@
       <button type="submit" class="primary">Speichern</button>
     </div>
   </form>
+
+      <form id="idle-form" class="set-form">
+        <h2>Automatisch abmelden</h2>
+        <p class="hint" id="idle-hint"></p>
+        <label>Abmelden nach … ohne Aktivität<select name="minutes"></select></label>
+        <p id="idle-error" class="error" hidden></p>
+        <div class="actions"><button type="submit" class="primary">Speichern</button></div>
+      </form>
 
       <form id="password-form" class="set-form">
         <h2>Passwort ändern</h2>
@@ -225,7 +235,21 @@
     <div class="set-panel" data-panel="signaturen" hidden>
 
   <h2>Absender &amp; Signaturen</h2>
-  <p class="hint">Jeder Absender gehört zu einem Postfach. Die Signatur gilt für alle Mitarbeiter – Name, Position und Telefon kommen aus deren Profil.</p>
+  <form id="company-sig-form" class="set-form wide">
+    <h3>Firmensignatur</h3>
+    <p class="hint">Gilt für alle Mitarbeiter und alle Absender ohne eigene Signatur – auch für die privaten Postfächer der Mitarbeiter.
+      Name, Position und Telefon kommen aus dem Profil des jeweiligen Mitarbeiters.</p>
+    <div id="company-sig-slot"></div>
+    <label class="check"><input type="checkbox" name="force"> Für alle Absender erzwingen (eigene Signaturen der Absender werden dann nicht verwendet)</label>
+    <p id="company-sig-error" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" id="company-sig-preview-btn" class="ghost">Vorschau mit meinen Angaben</button>
+      <button type="submit" class="primary">Firmensignatur speichern</button>
+    </div>
+    <iframe id="company-sig-preview" class="sig-preview" sandbox title="Vorschau der Firmensignatur" hidden></iframe>
+  </form>
+  <h3>Absender</h3>
+  <p class="hint">Jeder Absender gehört zu einem Postfach. Bleibt die Signatur eines Absenders leer, wird die Firmensignatur verwendet.</p>
   <ul id="identity-list" class="identity-list"></ul>
   <form id="identity-form">
     <input type="hidden" name="id">
@@ -236,7 +260,7 @@
       <label>Antwort an (optional)<input name="replyTo" type="email"></label>
     </div>
     <div class="sig-editor">
-      <div class="sig-label">Signatur – Platzhalter werden beim Senden mit den Angaben des Mitarbeiters gefüllt (Mein Profil)</div>
+      <div class="sig-label">Signatur – Platzhalter werden beim Senden mit den Angaben des Mitarbeiters gefüllt (Mein Profil). <span id="sig-company-hint">Leer lassen = Firmensignatur.</span></div>
       <div class="toolbar" id="sig-toolbar">
         <button type="button" data-cmd="bold" title="Fett"><b>F</b></button>
         <button type="button" data-cmd="italic" title="Kursiv"><i>K</i></button>
@@ -256,12 +280,12 @@
         <button type="button" data-cmd="insertImage" title="Bild/Logo einfügen">Bild</button>
         <button type="button" data-cmd="insertHorizontalRule" title="Trennlinie">Linie</button>
         <button type="button" data-cmd="removeFormat" title="Formatierung entfernen">Format löschen</button>
-        <select id="sig-placeholder" title="Platzhalter einfügen">
+        <select id="sig-placeholder" data-sig="placeholder" title="Platzhalter einfügen">
           <option value="">Platzhalter …</option>
           <option value="{{name}}">Name</option><option value="{{position}}">Position</option>
           <option value="{{telefon}}">Telefon</option><option value="{{email}}">E-Mail</option>
         </select>
-        <button type="button" id="sig-source-btn" title="HTML-Quelltext bearbeiten">HTML</button>
+        <button type="button" id="sig-source-btn" data-sig="source" title="HTML-Quelltext bearbeiten">HTML</button>
         <input type="file" id="sig-image-file" accept="image/png,image/jpeg,image/gif" hidden>
       </div>
       <div id="sig-editor" class="sig-area" contenteditable="true" spellcheck="true"></div>
@@ -297,6 +321,11 @@
         </div>
         <label id="user-pw-row">Passwort (mind. 10 Zeichen)<input name="password" type="password" autocomplete="new-password" minlength="10"></label>
         <label class="check" id="user-disabled-row" hidden><input type="checkbox" name="disabled"> Gesperrt (kann sich nicht mehr anmelden)</label>
+        <fieldset>
+          <legend>Zugriff auf Postfächer</legend>
+          <p class="hint" id="user-access-hint"></p>
+          <div id="user-access" class="checklist"></div>
+        </fieldset>
         <p id="user-error" class="error" hidden></p>
         <div class="actions">
           <button type="button" id="user-new" class="ghost">Neu</button>
@@ -317,6 +346,7 @@
       <h2>Postfächer</h2>
       <p class="hint">Die E-Mails bleiben auf Ihrem Mailserver (z. B. Plesk). HotelMail legt nur einen Suchindex an. Passwörter werden verschlüsselt gespeichert.</p>
       <ul id="account-list" class="identity-list"></ul>
+      <div id="account-slot-admin">
       <form id="account-form" class="set-form">
         <h3 id="account-form-title">Neues Postfach</h3>
         <input type="hidden" name="id">
@@ -345,6 +375,11 @@
           </div>
           <label class="check"><input type="checkbox" name="smtpSamePass" checked> Gleiches Passwort wie beim Posteingang (bei Plesk üblich)</label>
         </fieldset>
+        <fieldset id="account-access-set">
+          <legend>Zugriff für Mitarbeiter</legend>
+          <p class="hint">Administratoren sehen alle Firmenpostfächer. Neue Mitarbeiter (auch über Authelia) sehen erst etwas, wenn sie hier oder unter „Benutzer“ freigeschaltet werden.</p>
+          <div id="account-access" class="checklist"></div>
+        </fieldset>
         <p id="account-result" class="hint" hidden></p>
         <p id="account-error" class="error" hidden></p>
         <div class="actions">
@@ -354,6 +389,21 @@
           <button type="submit" class="primary">Speichern</button>
         </div>
       </form>
+      </div>
+      <form id="own-accounts-form" class="set-form">
+        <h3>Eigene Postfächer der Mitarbeiter</h3>
+        <label class="check"><input type="checkbox" name="allowed"> Mitarbeiter dürfen eigene Postfächer anlegen (unter „Meine Postfächer“)</label>
+        <p class="hint">Eigene Postfächer sieht nur der jeweilige Mitarbeiter – auch Administratoren nicht. Interne Notizen und Zuweisungen gibt es dort nicht.</p>
+      </form>
+    </div>
+
+    <div class="set-panel" data-panel="meinepostfaecher" hidden>
+      <h2>Meine Postfächer</h2>
+      <p class="hint">Hier können Sie zusätzlich eigene Postfächer hinterlegen (z. B. eine persönliche Adresse). Nur Sie sehen diese Postfächer –
+        auch Administratoren nicht. Interne Notizen und Zuweisungen gibt es dort nicht. Die Firmenpostfächer schaltet ein Administrator frei.</p>
+      <p id="my-accounts-off" class="warn" hidden>Ihr Administrator hat das Anlegen eigener Postfächer abgeschaltet.</p>
+      <ul id="my-account-list" class="identity-list"></ul>
+      <div id="account-slot-own"></div>
     </div>
 
     <div class="set-panel" data-panel="absenderliste" hidden>
@@ -460,11 +510,24 @@
         <p id="system-error" class="error" hidden></p>
         <div class="actions"><button type="submit" class="primary">Übernehmen</button></div>
       </form>
+      <form id="idle-admin-form" class="set-form">
+        <h3>Automatische Abmeldung</h3>
+        <p class="hint">Wer so lange nichts tut (keine Maus, keine Tastatur), wird abgemeldet. Eine Minute vorher erscheint ein Hinweis mit „Angemeldet bleiben“.
+          Mitarbeiter können unter „Mein Profil“ eine kürzere Zeit wählen.</p>
+        <label>Abmelden nach … Minuten ohne Aktivität<input name="minutes" type="number" min="1" max="1440" required></label>
+        <label class="check"><input type="checkbox" name="allowLonger"> Mitarbeiter dürfen auch eine <b>längere</b> Zeit einstellen</label>
+        <p id="idle-admin-error" class="error" hidden></p>
+        <div class="actions"><button type="submit" class="primary">Speichern</button></div>
+      </form>
     </div>
 
     </div>
   </section>
   <footer id="status" class="status"></footer>
+  <div id="idle-warning" class="idle-warning" role="alertdialog" aria-live="assertive" hidden>
+    <span id="idle-warning-text"></span>
+    <button type="button" id="idle-stay" class="primary">Angemeldet bleiben</button>
+  </div>
 </section>
 
 <!-- Suchhilfe -->

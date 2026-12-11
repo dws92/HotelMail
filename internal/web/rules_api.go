@@ -17,6 +17,10 @@ const maxRunNow = 5000
 
 func (s *Server) handleRules(w http.ResponseWriter, r *http.Request) {
 	acc, _ := strconv.ParseInt(r.URL.Query().Get("account"), 10, 64)
+	if !s.accountAllowed(r, acc) {
+		httpError(w, http.StatusNotFound, "Postfach nicht gefunden")
+		return
+	}
 	rules, err := s.st.Rules(r.Context(), acc)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -37,13 +41,13 @@ func (s *Server) handleSaveRule(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if in.ID != 0 {
 		old, err := s.st.Rule(ctx, in.ID)
-		if err != nil {
+		if err != nil || !s.accountAllowed(r, old.AccountID) {
 			httpError(w, http.StatusNotFound, "Regel nicht gefunden")
 			return
 		}
 		in.AccountID = old.AccountID // Postfach einer Regel bleibt fest
 	}
-	if _, err := s.st.Account(ctx, in.AccountID); err != nil {
+	if !s.accountAllowed(r, in.AccountID) {
 		httpError(w, http.StatusBadRequest, "unbekanntes Postfach")
 		return
 	}
@@ -99,7 +103,7 @@ func (s *Server) handleRulePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inbox, err := s.st.FolderByName(r.Context(), in.AccountID, "INBOX")
-	if err != nil {
+	if err != nil || !s.accountAllowed(r, in.AccountID) {
 		writeJSON(w, map[string]any{"count": 0, "examples": []string{}})
 		return
 	}
@@ -123,6 +127,9 @@ func (s *Server) handleRulePreview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathID(r, "id")
 	rule, err := s.st.Rule(r.Context(), id)
+	if err == nil && !s.accountAllowed(r, rule.AccountID) {
+		err = store.ErrNotFound
+	}
 	if err != nil {
 		httpError(w, http.StatusNotFound, "Regel nicht gefunden")
 		return
@@ -157,6 +164,9 @@ func (s *Server) handleMoveRule(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRunRule(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathID(r, "id")
 	rule, err := s.st.Rule(r.Context(), id)
+	if err == nil && !s.accountAllowed(r, rule.AccountID) {
+		err = store.ErrNotFound
+	}
 	if err != nil {
 		httpError(w, http.StatusNotFound, "Regel nicht gefunden")
 		return

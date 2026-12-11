@@ -106,6 +106,13 @@ func (s *Server) Handler() http.Handler {
 
 	api("POST /api/logout", s.handleLogout)
 	api("GET /api/me", s.handleMe)
+	api("GET /api/session", s.handleSession)
+	api("GET /api/my/accounts", s.handleMyAccounts)
+	api("POST /api/my/accounts", s.handleSaveMyAccount)
+	api("POST /api/my/accounts/test", s.handleTestMyAccount)
+	api("DELETE /api/my/accounts/{id}", s.handleDeleteMyAccount)
+	api("POST /api/ping", s.handlePing)
+	api("POST /api/idle", s.handleOwnIdle)
 	api("GET /api/accounts/{id}/folders", s.handleFolders)
 	api("GET /api/folders/{id}/messages", s.handleFolderMessages)
 	api("GET /api/search", s.handleSearch)
@@ -159,6 +166,14 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/admin/brand", s.handleSaveBrand)
 	admin("POST /api/admin/brand/logo", s.handleUploadLogo)
 	admin("DELETE /api/admin/brand/logo", s.handleDeleteLogo)
+	admin("GET /api/admin/signature", s.handleCompanySignature)
+	admin("POST /api/admin/signature", s.handleSaveCompanySignature)
+	admin("GET /api/admin/signature/preview", s.handleCompanySignaturePreview)
+	admin("POST /api/admin/ownaccounts", s.handleSaveOwnAccountsPolicy)
+	admin("GET /api/admin/users/{id}/accounts", s.handleUserAccounts)
+	admin("GET /api/admin/accounts/{id}/users", s.handleAccountUsers)
+	admin("GET /api/admin/idle", s.handleCompanyIdle)
+	admin("POST /api/admin/idle", s.handleSaveCompanyIdle)
 	admin("GET /api/admin/oidc", s.handleOIDCSettings)
 	admin("POST /api/admin/oidc", s.handleSaveOIDC)
 	admin("POST /api/admin/oidc/test", s.handleTestOIDC)
@@ -249,7 +264,9 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 			httpError(w, http.StatusUnauthorized, "nicht angemeldet")
 			return
 		}
-		u, err := s.st.SessionUser(r.Context(), c.Value, s.cfg.SessionIdle, s.cfg.SessionMax)
+		// Abfragen im Hintergrund (neue Mails, Zähler) verlängern die Sitzung nicht
+		touch := r.Header.Get("X-HM-Background") != "1"
+		u, err := s.st.SessionUser(r.Context(), c.Value, s.idleDuration(r.Context()), s.cfg.SessionMax, touch)
 		if err != nil {
 			s.clearCookie(w)
 			httpError(w, http.StatusUnauthorized, "Sitzung abgelaufen")

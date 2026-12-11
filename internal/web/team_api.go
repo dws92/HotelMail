@@ -118,9 +118,23 @@ func (s *Server) messageFor(w http.ResponseWriter, r *http.Request) (*store.Mess
 		httpError(w, http.StatusBadRequest, "ungültige ID")
 		return nil, false
 	}
-	m, err := s.st.Message(r.Context(), id)
+	m, _, err := s.allowedMessage(r, id)
 	if err != nil {
 		httpError(w, http.StatusNotFound, "Nachricht nicht gefunden")
+		return nil, false
+	}
+	return m, true
+}
+
+// teamMessage: wie messageFor, aber nur in Firmenpostfächern – in eigenen
+// Postfächern gibt es keine Notizen, Zuständigkeiten oder Prioritäten.
+func (s *Server) teamMessage(w http.ResponseWriter, r *http.Request) (*store.Message, bool) {
+	m, ok := s.messageFor(w, r)
+	if !ok {
+		return nil, false
+	}
+	if a, err := s.access(r); err != nil || a.PersonalFolder(m.FolderID) {
+		httpError(w, http.StatusBadRequest, "Im eigenen Postfach gibt es keine Team-Funktionen.")
 		return nil, false
 	}
 	return m, true
@@ -143,6 +157,11 @@ func (s *Server) teamState(r *http.Request, m *store.Message) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
+	acc, err := s.access(r)
+	if err != nil {
+		return nil, err
+	}
+	thread = visible(acc, thread)
 	tc, err := s.st.ThreadComments(r.Context(), thread, m)
 	if err != nil {
 		return nil, err
@@ -162,11 +181,16 @@ func (s *Server) handleThread(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"messages": thread})
+	a, err := s.access(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, map[string]any{"messages": visible(a, thread)})
 }
 
 func (s *Server) handlePriority(w http.ResponseWriter, r *http.Request) {
-	m, ok := s.messageFor(w, r)
+	m, ok := s.teamMessage(w, r)
 	if !ok {
 		return
 	}
@@ -194,17 +218,26 @@ func (s *Server) handlePriority(w http.ResponseWriter, r *http.Request) {
 
 // handleImportant: Ansicht „Wichtig“ – dringend und hoch, noch nicht erledigt.
 func (s *Server) handleImportant(w http.ResponseWriter, r *http.Request) {
-	msgs, err := s.st.Important(r.Context(), 0)
+	a, err := s.access(r)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"messages": msgs, "more": false})
+	msgs, err := s.st.Important(r.Context(), 0, teamFolders(a))
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, map[string]any{"messages": visible(a, msgs), "more": false})
 }
 
 func (s *Server) handleTeam(w http.ResponseWriter, r *http.Request) {
 	m, ok := s.messageFor(w, r)
 	if !ok {
+		return
+	}
+	if a, err := s.access(r); err == nil && a.PersonalFolder(m.FolderID) {
+		writeJSON(w, map[string]any{"personal": true, "comments": []any{}, "replying": []any{}, "threadComments": []any{}})
 		return
 	}
 	st, err := s.teamState(r, m)
@@ -216,7 +249,7 @@ func (s *Server) handleTeam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
-	m, ok := s.messageFor(w, r)
+	m, ok := s.teamMessage(w, r)
 	if !ok {
 		return
 	}
@@ -262,7 +295,7 @@ func (s *Server) handleDeleteComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAssign(w http.ResponseWriter, r *http.Request) {
-	m, ok := s.messageFor(w, r)
+	m, ok := s.teamMessage(w, r)
 	if !ok {
 		return
 	}
@@ -298,7 +331,7 @@ func (s *Server) handleAssign(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request) {
-	m, ok := s.messageFor(w, r)
+	m, ok := s.teamMessage(w, r)
 	if !ok {
 		return
 	}
@@ -314,11 +347,17 @@ func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleForMe(w http.ResponseWriter, r *http.Request) {
-	msgs, notes, err := s.st.ForMe(r.Context(), userFrom(r).ID)
+	a, err := s.access(r)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
+	msgs, notes, err := s.st.ForMe(r.Context(), userFrom(r).ID, teamFolders(a))
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	msgs = visible(a, msgs)
 	byID := map[int64]*store.Notification{}
 	for _, m := range msgs {
 		byID[m.ID] = notes[m.Key()]
@@ -332,7 +371,13 @@ func (s *Server) handleCounts(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"unread": unread, "open": open, "important": s.st.CountImportant(r.Context())})
+	important := 0
+	if a, err := s.access(r); err == nil {
+		if msgs, err := s.st.Important(r.Context(), 0, teamFolders(a)); err == nil {
+			important = len(msgs)
+		}
+	}
+	writeJSON(w, map[string]any{"unread": unread, "open": open, "important": important})
 }
 
 // --- Vorlagen ----------------------------------------------------------------------------

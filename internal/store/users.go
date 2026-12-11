@@ -21,8 +21,9 @@ type User struct {
 	Position    string `json:"position"`
 	Phone       string `json:"phone"`
 	Email       string `json:"email"`
-	Theme       string `json:"theme"` // JSON, von der Oberfläche geprüft (siehe web.Theme)
-	OIDCSub     string `json:"-"`     // Konto-ID beim Anmeldedienst (Authelia), "" = nicht verknüpft
+	Theme       string `json:"theme"`       // JSON, von der Oberfläche geprüft (siehe web.Theme)
+	OIDCSub     string `json:"-"`           // Konto-ID beim Anmeldedienst (Authelia), "" = nicht verknüpft
+	IdleMinutes int    `json:"idleMinutes"` // eigene Zeit bis zur Abmeldung, 0 = Vorgabe der Firma
 	pwHash      string
 }
 
@@ -57,14 +58,14 @@ func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
 
 func (s *Store) scanUser(row *sql.Row) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.Theme, &u.OIDCSub, &u.pwHash)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.Theme, &u.OIDCSub, &u.IdleMinutes, &u.pwHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return u, err
 }
 
-const userCols = `id,username,display_name,role,disabled,position,phone,email,theme,oidc_sub,pw_hash`
+const userCols = `id,username,display_name,role,disabled,position,phone,email,theme,oidc_sub,idle_minutes,pw_hash`
 
 // UserByOIDC sucht den Benutzer, der mit diesem Konto beim Anmeldedienst verknüpft ist.
 func (s *Store) UserByOIDC(ctx context.Context, sub string) (*User, error) {
@@ -159,8 +160,11 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, ip, ua string) 
 	return token, err
 }
 
-// SessionUser prüft das Token, Leerlauf- und Maximaldauer, und verlängert die Sitzung.
-func (s *Store) SessionUser(ctx context.Context, token string, idle, maxAge time.Duration) (*User, error) {
+// SessionUser prüft das Token, Leerlauf- und Maximaldauer. idle liefert die
+// Leerlaufzeit des Benutzers (Firmenvorgabe bzw. eigene Einstellung). Mit
+// touch=false (Abfragen im Hintergrund) zählt die Anfrage nicht als Aktivität –
+// sonst würde die regelmäßige Abfrage neuer Mails niemanden abmelden.
+func (s *Store) SessionUser(ctx context.Context, token string, idle func(*User) time.Duration, maxAge time.Duration, touch bool) (*User, error) {
 	if token == "" || len(token) > 100 {
 		return nil, ErrNotFound
 	}
@@ -173,22 +177,30 @@ func (s *Store) SessionUser(ctx context.Context, token string, idle, maxAge time
 	if err != nil {
 		return nil, err
 	}
-	t := now()
-	if t-lastSeen > int64(idle.Seconds()) || t-created > int64(maxAge.Seconds()) {
+	u, err := s.UserByID(ctx, userID)
+	if errors.Is(err, ErrNotFound) {
 		_, _ = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=?`, th)
 		return nil, ErrNotFound
 	}
-	u, err := s.UserByID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	if u.Disabled {
+	t := now()
+	if u.Disabled || t-lastSeen > int64(idle(u).Seconds()) || t-created > int64(maxAge.Seconds()) {
+		_, _ = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=?`, th)
 		return nil, ErrNotFound
 	}
-	if t-lastSeen > 60 { // nicht bei jedem Request schreiben
+	if touch && t-lastSeen >= 15 { // nicht bei jedem Request schreiben
 		_, _ = s.DB.ExecContext(ctx, `UPDATE sessions SET last_seen=? WHERE token_hash=?`, t, th)
 	}
 	return u, nil
+}
+
+// SessionLastSeen: letzte Aktivität der Sitzung (Unix-Sekunden).
+func (s *Store) SessionLastSeen(ctx context.Context, token string) int64 {
+	var t int64
+	_ = s.DB.QueryRowContext(ctx, `SELECT last_seen FROM sessions WHERE token_hash=?`, hashToken(token)).Scan(&t)
+	return t
 }
 
 func (s *Store) DeleteSession(ctx context.Context, token string) {

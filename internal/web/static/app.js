@@ -51,15 +51,25 @@ function icon(name, cls) {
 // --- API --------------------------------------------------------------------------
 class ApiError extends Error {}
 
-async function api(method, path, body) {
+// Alle Anfragen gelten für den Server als „Hintergrund“ und verlängern die
+// Anmeldung nicht – sonst würde das automatische Aktualisieren alle 15 s die
+// automatische Abmeldung aushebeln. Echte Aktivität (Maus, Tastatur) meldet
+// der Abmelde-Timer über /api/ping (siehe unten, „Automatische Abmeldung“).
+async function api(method, path, body, active) {
   const opts = { method, headers: { "X-Requested-With": "hotelmail" }, credentials: "same-origin" };
+  if (!active) opts.headers["X-HM-Background"] = "1";
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(path, opts);
   if (res.status === 401 && path !== "/api/login") {
-    showLogin();
+    // Abgelaufen, während die Oberfläche offen war: neu laden, damit keine
+    // Mailinhalte versteckt im Fenster zurückbleiben
+    if (!$("#app-view").hidden) {
+      location.replace(location.pathname + "#anmeldung=sitzung");
+      location.reload();
+    } else showLogin();
     throw new ApiError("Bitte erneut anmelden");
   }
   const data = await res.json().catch(() => ({}));
@@ -126,6 +136,8 @@ const ssoErrors = {
   unbekannt: "Zu Ihrem Authelia-Konto gibt es keinen HotelMail-Benutzer mit gleichem Namen. Bitte an die Verwaltung wenden.",
   konflikt: "Der HotelMail-Benutzer mit Ihrem Namen ist bereits mit einem anderen Authelia-Konto verknüpft. Bitte an die Verwaltung wenden.",
   gesperrt: "Ihr HotelMail-Zugang ist gesperrt.",
+  sitzung: "Ihre Anmeldung ist abgelaufen. Bitte melden Sie sich erneut an.",
+  zeit: "Sie wurden automatisch abgemeldet, weil Sie eine Weile nichts getan haben.",
   fehler: "Die Anmeldung über Authelia ist fehlgeschlagen. Bitte noch einmal versuchen – die Verwaltung findet Details im Protokoll.",
 };
 
@@ -164,6 +176,80 @@ $("#logout-btn").addEventListener("click", async () => {
   location.reload();
 });
 
+// --- Automatische Abmeldung -------------------------------------------------------
+// Der Server misst die Zeit seit der letzten *echten* Aktivität. Anfragen, die die
+// Oberfläche von selbst stellt (Aktualisieren), zählen nicht – Maus und Tastatur
+// melden wir gebündelt über /api/ping. Vor dem Abmelden wird beim Server
+// nachgefragt, damit Arbeit in einem anderen Browser-Tab mitzählt.
+const idle = { info: null, lastPing: 0, deadline: 0, timer: 0, checking: false };
+
+function setupIdle(info) {
+  if (!info || !info.minutes) return;
+  idle.info = info;
+  idle.lastPing = Date.now();
+  idle.deadline = Date.now() + info.minutes * 60000;
+  hideIdleWarning();
+  if (!idle.timer) idle.timer = setInterval(idleTick, 5000);
+}
+
+// Warnung je nach eingestellter Zeit 15–60 s vorher
+const idleWarnMs = () => Math.min(60, idle.info.minutes * 15) * 1000;
+
+function idleActivity() {
+  if (!idle.info || $("#app-view").hidden) return;
+  const throttle = Math.min(60, Math.max(10, idle.info.minutes * 10)) * 1000;
+  if (!$("#idle-warning").hidden || Date.now() - idle.lastPing >= throttle) idlePing();
+}
+
+async function idlePing() {
+  idle.lastPing = Date.now();
+  idle.deadline = Date.now() + idle.info.minutes * 60000;
+  hideIdleWarning();
+  await api("POST", "/api/ping", undefined, true).catch(() => {});
+}
+
+for (const ev of ["mousedown", "keydown", "wheel", "touchstart", "mousemove", "scroll"]) {
+  addEventListener(ev, idleActivity, { passive: true, capture: true });
+}
+$("#idle-stay").addEventListener("click", idlePing);
+
+async function idleTick() {
+  if (!idle.info || $("#app-view").hidden || idle.checking) return;
+  if (idle.deadline - Date.now() > idleWarnMs()) return;
+  idle.checking = true;
+  try {
+    const r = await api("GET", "/api/session"); // zählt nicht als Aktivität
+    idle.deadline = Date.now() + r.remaining * 1000;
+    if (r.remaining <= 2) return idleLogout();
+    if (r.remaining * 1000 > idleWarnMs()) return hideIdleWarning(); // in einem anderen Tab gearbeitet
+    showIdleWarning();
+  } catch (_) { /* abgelaufen → api() zeigt die Anmeldung */ }
+  finally { idle.checking = false; }
+}
+
+function showIdleWarning() {
+  const sec = Math.max(0, Math.round((idle.deadline - Date.now()) / 1000));
+  $("#idle-warning-text").textContent = `Sie werden in ${sec} Sekunden automatisch abgemeldet, weil Sie nichts getan haben.`;
+  $("#idle-warning").hidden = false;
+  clearTimeout(idle.countdown);
+  idle.countdown = setTimeout(() => !$("#idle-warning").hidden && showIdleWarning(), 1000);
+}
+
+function hideIdleWarning() {
+  clearTimeout(idle.countdown);
+  $("#idle-warning").hidden = true;
+}
+
+async function idleLogout() {
+  hideIdleWarning();
+  clearInterval(idle.timer);
+  idle.timer = 0;
+  await api("POST", "/api/logout", undefined, true).catch(() => {});
+  // Neu laden, damit keine Mailinhalte im Speicher der Seite bleiben
+  location.replace(location.pathname + "#anmeldung=zeit");
+  location.reload();
+}
+
 // --- Start ------------------------------------------------------------------------
 async function start() {
   const me = await api("GET", "/api/me");
@@ -176,6 +262,7 @@ async function start() {
   state.defaultTheme = me.defaultTheme || "";
   applyTheme(effectiveTheme());
   applyBrand(me.brand);
+  setupIdle(me.idle);
   await initAccounts();
   const tab = location.hash.match(/^#einstellungen(?:\/(\w+))?/);
   if (tab) openSettings(tab[1] || "");
@@ -253,15 +340,24 @@ function setUserBtn() {
 async function initAccounts() {
   const me = await api("GET", "/api/me");
   state.accounts = me.accounts || [];
+  state.ownAccounts = !!me.ownAccounts;
   const sel = $("#account-select");
-  sel.replaceChildren(...state.accounts.map((a) => h("option", { value: a.id }, a.name)));
+  sel.replaceChildren(...state.accounts.map((a) => h("option", { value: a.id }, a.personal ? `${a.name} (eigenes)` : a.name)));
   sel.hidden = state.accounts.length < 2;
   if (!state.accounts.length) {
     state.accountId = 0;
+    state.messages = [];
     $("#folders").replaceChildren();
-    $("#msg-list").replaceChildren();
-    status(state.me.role === "admin" ? "Noch kein Postfach eingerichtet – Einstellungen → Postfächer."
-      : "Noch kein Postfach eingerichtet – bitte einen Administrator fragen.", true);
+    $("#reader").replaceChildren();
+    const admin = state.me.role === "admin";
+    $("#msg-list").replaceChildren(h("div", { class: "empty-access" },
+      h("p", {}, h("b", {}, admin ? "Noch kein Postfach eingerichtet." : "Noch kein Postfach freigeschaltet.")),
+      h("p", {}, admin ? "Legen Sie unter Einstellungen → Postfächer das erste Postfach an."
+        : "Ein Administrator muss Ihnen unter Einstellungen → Benutzer die Postfächer zuweisen, mit denen Sie arbeiten sollen."),
+      admin ? h("button", { class: "primary", onclick: () => openSettings("postfaecher") }, "Postfach anlegen")
+        : state.ownAccounts ? h("p", {}, "Sie können auch ein eigenes Postfach hinterlegen: ",
+          h("button", { class: "linkish", onclick: () => openSettings("meinepostfaecher") }, "Meine Postfächer")) : null));
+    status("");
     return;
   }
   if (!state.accounts.some((a) => a.id === state.accountId)) state.accountId = state.accounts[0].id;
@@ -644,7 +740,7 @@ async function openMessage(id) {
   state.current = data;
   state.team = null;
   renderReader(data, false);
-  loadTeam(id);
+  if (!data.personal) loadTeam(id);
   const m = state.messages.find((x) => x.id === id);
   if (m && !m.seen) {
     m.seen = true;
@@ -729,8 +825,8 @@ function renderReader(data, images) {
   // beim Neuzeichnen (z. B. „Bilder laden“) bleibt das Notiz-Feld so offen/zu wie es war
   const old = $("#team-panel");
   const wasOpen = old && teamShownFor === m.id ? !old.classList.contains("collapsed") : null;
-  parts.push(iframe, threadPanel(m), teamPanel(m));
-  $("#reader").replaceChildren(...parts);
+  parts.push(iframe, threadPanel(m), data.personal ? null : teamPanel(m));
+  $("#reader").replaceChildren(...parts.filter(Boolean));
   if (state.team && state.team.msgId === m.id) renderTeam(state.team);
   if (wasOpen !== null) toggleTeam(wasOpen);
   loadThread(m);
@@ -954,18 +1050,55 @@ $("#compose-form").addEventListener("submit", async (e) => {
 });
 
 // --- Identitäten (Admin) --------------------------------------------------------------
+let companySigForce = false;
 async function openIdentities() {
-  const all = await api("GET", "/api/identities?all=1");
+  const [all, company, accounts] = await Promise.all([
+    api("GET", "/api/identities?all=1"), api("GET", "/api/admin/signature"), api("GET", "/api/admin/accounts")]);
+  fillCompanySig(company);
   const f = $("#identity-form");
-  f.accountId.replaceChildren(...state.accounts.map((a) => h("option", { value: a.id }, a.name)));
+  // Absender gibt es hier nur für Firmenpostfächer – eigene Postfächer verwaltet jeder selbst
+  f.accountId.replaceChildren(...accounts.accounts.map((a) => h("option", { value: a.id }, a.name)));
   $("#identity-list").replaceChildren(...all.map((i) => h("li", {},
     h("span", {}, `${i.name} <${i.email}>`, i.isDefault ? " – Standard" : ""),
     h("button", { class: "ghost", onclick: () => fillIdentity(i) }, "Bearbeiten"),
     h("button", { class: "ghost danger", onclick: () => deleteIdentity(i) }, "Löschen"))));
   if (!all.length) $("#identity-list").append(h("li", {}, h("span", {}, "Noch keine Absender angelegt.")));
   fillIdentity(null);
-  if (!state.accounts.length) $("#identity-list").replaceChildren(h("li", {}, h("span", { class: "hint" }, "Zuerst unter „Postfächer“ ein Postfach anlegen.")));
+  if (!accounts.accounts.length) $("#identity-list").replaceChildren(h("li", {}, h("span", { class: "hint" }, "Zuerst unter „Postfächer“ ein Postfach anlegen.")));
 }
+
+function fillCompanySig(c) {
+  const f = $("#company-sig-form");
+  companySig.set(c.html);
+  f.force.checked = c.force;
+  companySigForce = c.force;
+  $("#sig-company-hint").textContent = c.force
+    ? "Achtung: Die Firmensignatur ist erzwungen – diese Signatur wird im Moment nicht verwendet."
+    : c.html ? "Leer lassen = Firmensignatur." : "";
+  $("#company-sig-preview").hidden = true;
+  showErr("#company-sig-error", null);
+}
+
+async function saveCompanySig() {
+  showErr("#company-sig-error", null);
+  try {
+    const c = await api("POST", "/api/admin/signature", { html: companySig.get(), force: $("#company-sig-form").force.checked });
+    fillCompanySig(c);
+    return c;
+  } catch (err) { showErr("#company-sig-error", err); return null; }
+}
+$("#company-sig-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const c = await saveCompanySig();
+  if (c) status(c.html ? "Firmensignatur gespeichert" : "Firmensignatur entfernt");
+});
+// Die Vorschau zeigt den gespeicherten Stand – daher vorher speichern
+$("#company-sig-preview-btn").addEventListener("click", async () => {
+  if (!(await saveCompanySig())) return;
+  const fr = $("#company-sig-preview");
+  fr.hidden = false;
+  fr.src = "/api/admin/signature/preview?t=" + Date.now();
+});
 
 function fillIdentity(i) {
   const f = $("#identity-form");
@@ -978,7 +1111,8 @@ function fillIdentity(i) {
     f.replyTo.value = i.replyTo;
     f.isDefault.checked = i.isDefault;
   }
-  setSigHTML(i ? i.signatureHtml : "<p>Herzliche Grüße<br>{{name}}<br>{{position}}</p>");
+  // Neue Absender ohne eigene Signatur – dann gilt die Firmensignatur
+  setSigHTML(i ? i.signatureHtml : "");
   $("#identity-error").hidden = true;
 }
 
@@ -1054,7 +1188,7 @@ function teamPanel(m) {
 async function loadTeam(msgId) {
   try {
     const t = await api("GET", `/api/messages/${msgId}/team`);
-    if (state.selectedId !== msgId) return;
+    if (state.selectedId !== msgId || t.personal) return;
     t.msgId = msgId;
     state.team = t;
     renderTeam(t);
@@ -1642,7 +1776,40 @@ function openProfile() {
   $("#profile-error").hidden = true;
   $("#password-form").reset();
   $("#password-error").hidden = true;
+  fillIdleForm();
 }
+
+// --- Automatische Abmeldung: eigene Einstellung ---
+const IDLE_CHOICES = [2, 5, 10, 15, 30, 60, 120, 240, 480];
+const fmtMin = (n) => (n % 60 === 0 && n >= 60 ? (n === 60 ? "1 Stunde" : `${n / 60} Stunden`) : n === 1 ? "1 Minute" : `${n} Minuten`);
+
+function fillIdleForm() {
+  const f = $("#idle-form");
+  const info = idle.info;
+  if (!info) return;
+  const opts = [h("option", { value: "0" }, `Firmenvorgabe (${fmtMin(info.company)})`)];
+  const choices = [...new Set([...IDLE_CHOICES, info.own].filter((n) => n > 0))].sort((a, b) => a - b);
+  for (const n of choices) {
+    const tooLong = n > info.company && !info.allowLonger;
+    opts.push(h("option", { value: n, disabled: tooLong }, fmtMin(n) + (tooLong ? " – von der Firma nicht erlaubt" : "")));
+  }
+  f.minutes.replaceChildren(...opts);
+  f.minutes.value = info.own && (info.own <= info.company || info.allowLonger) ? info.own : 0;
+  $("#idle-hint").textContent = `Die Firma meldet nach ${fmtMin(info.company)} ohne Aktivität ab. ` +
+    (info.allowLonger ? "Sie dürfen eine kürzere oder längere Zeit wählen." : "Sie dürfen eine kürzere Zeit wählen, aber keine längere.") +
+    ` Für Sie gilt im Moment: ${fmtMin(info.minutes)}.`;
+  showErr("#idle-error", null);
+}
+
+$("#idle-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showErr("#idle-error", null);
+  try {
+    setupIdle(await api("POST", "/api/idle", { minutes: +e.target.minutes.value }, true));
+    fillIdleForm();
+    status(`Automatische Abmeldung nach ${fmtMin(idle.info.minutes)}`);
+  } catch (err) { showErr("#idle-error", err); }
+});
 $("#profile-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
@@ -1661,82 +1828,95 @@ $("#profile-form").addEventListener("submit", async (e) => {
 // --- HTML-Signatur-Editor --------------------------------------------------------------------
 // Bearbeitet wird in einem contenteditable-Bereich. Gespeichertes HTML wird vom
 // Server bereinigt; Skripte sind durch die Content-Security-Policy ohnehin gesperrt.
-const sigEditor = $("#sig-editor");
-const sigSource = $("#sig-source");
+// Derselbe Editor wird zweimal verwendet: für Absender und für die Firmensignatur.
+const companySigEl = $("#identity-form .sig-editor").cloneNode(true);
+for (const el of companySigEl.querySelectorAll("[id]")) el.removeAttribute("id");
+companySigEl.querySelector(".sig-label").textContent =
+  "Firmensignatur – Platzhalter werden beim Senden mit den Angaben des Mitarbeiters gefüllt (Mein Profil)";
+$("#company-sig-slot").append(companySigEl);
 
-function setSigHTML(html) {
-  sigEditor.innerHTML = html || "";
-  sigSource.value = html || "";
-  sigSource.hidden = true;
-  sigEditor.hidden = false;
-  $("#sig-source-btn").classList.remove("active");
-}
+function makeSigEditor(root) {
+  const area = root.querySelector("div.sig-area");
+  const source = root.querySelector("textarea.sig-area");
+  const toolbar = root.querySelector(".toolbar");
+  const sourceBtn = toolbar.querySelector("[data-sig=source]");
+  const file = toolbar.querySelector("input[type=file]");
 
-function getSigHTML() {
-  return sigSource.hidden ? sigEditor.innerHTML : sigSource.value;
-}
+  const cmd = (name, value) => {
+    area.focus();
+    document.execCommand("styleWithCSS", false, name === "foreColor" || name === "fontName");
+    document.execCommand(name, false, value);
+  };
+  const insertImage = (blob) => {
+    const reader = new FileReader();
+    reader.onload = () => cmd("insertImage", reader.result);
+    reader.readAsDataURL(blob);
+  };
 
-function sigCmd(cmd, value) {
-  sigEditor.focus();
-  document.execCommand("styleWithCSS", false, cmd === "foreColor" || cmd === "fontName");
-  document.execCommand(cmd, false, value);
-}
-
-$("#sig-toolbar").addEventListener("mousedown", (e) => {
-  if (e.target.closest("button[data-cmd]")) e.preventDefault(); // Markierung im Editor behalten
-});
-$("#sig-toolbar").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-cmd]");
-  if (!b) return;
-  const cmd = b.dataset.cmd;
-  if (cmd === "createLink") {
-    const url = prompt("Adresse (https://…, mailto:… oder tel:…):", "https://");
-    if (url && /^(https?:|mailto:|tel:)/i.test(url)) sigCmd("createLink", url);
-  } else if (cmd === "insertImage") {
-    $("#sig-image-file").click();
-  } else {
-    sigCmd(cmd);
+  toolbar.addEventListener("mousedown", (e) => {
+    if (e.target.closest("button[data-cmd]")) e.preventDefault(); // Markierung im Editor behalten
+  });
+  toolbar.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-cmd]");
+    if (!b) return;
+    if (b.dataset.cmd === "createLink") {
+      const url = prompt("Adresse (https://…, mailto:… oder tel:…):", "https://");
+      if (url && /^(https?:|mailto:|tel:)/i.test(url)) cmd("createLink", url);
+    } else if (b.dataset.cmd === "insertImage") {
+      file.click();
+    } else {
+      cmd(b.dataset.cmd);
+    }
+  });
+  for (const sel of toolbar.querySelectorAll("select[data-cmd]")) {
+    sel.addEventListener("change", () => { if (sel.value) cmd(sel.dataset.cmd, sel.value); sel.value = ""; });
   }
-});
-for (const sel of document.querySelectorAll("#sig-toolbar select[data-cmd]")) {
-  sel.addEventListener("change", () => { if (sel.value) sigCmd(sel.dataset.cmd, sel.value); sel.value = ""; });
+  toolbar.querySelector("input[type=color]").addEventListener("input", (e) => cmd("foreColor", e.target.value));
+  toolbar.querySelector("[data-sig=placeholder]").addEventListener("change", (e) => {
+    if (e.target.value) cmd("insertText", e.target.value);
+    e.target.value = "";
+  });
+  file.addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > 400 * 1024) {
+      alert("Bild ist zu groß (max. 400 KB). Bitte vorher verkleinern – für ein Logo reichen meist 300 Pixel Breite.");
+      return;
+    }
+    insertImage(f);
+  });
+  sourceBtn.addEventListener("click", () => {
+    if (source.hidden) source.value = area.innerHTML;
+    else area.innerHTML = source.value;
+    source.hidden = !source.hidden;
+    area.hidden = !area.hidden;
+    sourceBtn.classList.toggle("active", !source.hidden);
+  });
+  // Eingefügter Text aus Word & Co.: Bilder als Datei einfügen, sonst normal
+  area.addEventListener("paste", (e) => {
+    const img = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
+    if (!img) return;
+    e.preventDefault();
+    insertImage(img.getAsFile());
+  });
+
+  return {
+    set(html) {
+      area.innerHTML = html || "";
+      source.value = html || "";
+      source.hidden = true;
+      area.hidden = false;
+      sourceBtn.classList.remove("active");
+    },
+    get() { return source.hidden ? area.innerHTML : source.value; },
+  };
 }
-$("#sig-toolbar input[type=color]").addEventListener("input", (e) => sigCmd("foreColor", e.target.value));
-$("#sig-placeholder").addEventListener("change", (e) => {
-  if (e.target.value) sigCmd("insertText", e.target.value);
-  e.target.value = "";
-});
-$("#sig-image-file").addEventListener("change", (e) => {
-  const file = e.target.files[0];
-  e.target.value = "";
-  if (!file) return;
-  if (file.size > 400 * 1024) {
-    alert("Bild ist zu groß (max. 400 KB). Bitte vorher verkleinern – für ein Logo reichen meist 300 Pixel Breite.");
-    return;
-  }
-  const reader = new FileReader();
-  reader.onload = () => sigCmd("insertImage", reader.result);
-  reader.readAsDataURL(file);
-});
-$("#sig-source-btn").addEventListener("click", () => {
-  if (sigSource.hidden) {
-    sigSource.value = sigEditor.innerHTML;
-  } else {
-    sigEditor.innerHTML = sigSource.value;
-  }
-  sigSource.hidden = !sigSource.hidden;
-  sigEditor.hidden = !sigEditor.hidden;
-  $("#sig-source-btn").classList.toggle("active", !sigSource.hidden);
-});
-// Eingefügter Text aus Word & Co.: Bilder als Datei einfügen, sonst normal
-sigEditor.addEventListener("paste", (e) => {
-  const img = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
-  if (!img) return;
-  e.preventDefault();
-  const reader = new FileReader();
-  reader.onload = () => sigCmd("insertImage", reader.result);
-  reader.readAsDataURL(img.getAsFile());
-});
+
+const identitySig = makeSigEditor($("#identity-form .sig-editor"));
+const companySig = makeSigEditor(companySigEl);
+const setSigHTML = (html) => identitySig.set(html);
+const getSigHTML = () => identitySig.get();
 
 // Team-Panel der offenen Mail alle 15 s aktualisieren, Zähler alle 30 s
 setInterval(() => {
@@ -1890,6 +2070,7 @@ const tabLoaders = {
   signaturen: openIdentities,
   benutzer: openUsers,
   postfaecher: openAccounts,
+  meinepostfaecher: openMyAccounts,
   system: openSystem,
   absenderliste: openSenderList,
   anmeldung: openOIDC,
@@ -1955,13 +2136,20 @@ function showErr(id, err) {
 }
 
 // --- Benutzer (Admin) ---
+// Neue Benutzer – auch automatisch über Authelia angelegte – sehen erst Postfächer,
+// wenn ein Administrator sie hier oder beim Postfach freischaltet.
+let adminUsers = [];
 async function openUsers() {
-  const users = await api("GET", "/api/admin/users");
+  const [users, acc] = await Promise.all([api("GET", "/api/admin/users"), api("GET", "/api/admin/accounts")]);
+  adminUsers = users;
+  adminAccounts = acc.accounts;
   $("#user-rows").replaceChildren(...users.map((u) => h("tr", { class: u.disabled ? "disabled" : "" },
     h("td", {}, u.displayName, u.position ? h("small", {}, " · " + u.position) : ""),
     h("td", {}, u.username),
     h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "tag" }, "gesperrt") : "",
-      u.oidcLinked ? h("span", { class: "tag", title: "Mit Authelia-Konto verknüpft" }, "Authelia") : ""),
+      u.oidcLinked ? h("span", { class: "tag", title: "Mit Authelia-Konto verknüpft" }, "Authelia") : "",
+      u.role !== "admin" && !u.accounts && adminAccounts.length
+        ? h("span", { class: "tag waiting", title: "Sieht noch kein Firmenpostfach" }, "wartet auf Freischaltung") : ""),
     h("td", {}, fmtAgo(u.lastSeen)),
     h("td", {}, h("button", { class: "ghost", onclick: () => fillUser(u) }, "Bearbeiten"),
       u.oidcLinked ? h("button", { class: "ghost", title: "Z. B. wenn das Authelia-Konto neu angelegt wurde. Beim nächsten Anmelden wird neu über den Benutzernamen verknüpft.",
@@ -1970,6 +2158,25 @@ async function openUsers() {
           try { await api("POST", `/api/admin/users/${u.id}/unlink`); status("Verknüpfung gelöst"); openUsers(); } catch (err) { status(err.message, true); }
         } }, "Verknüpfung lösen") : null))));
   fillUser(null);
+}
+
+// Checkbox-Liste; values = Liste der angehakten IDs
+function checklist(el, items, values) {
+  const on = new Set(values);
+  el.replaceChildren(...items.map((x) => h("label", {},
+    h("input", { type: "checkbox", value: x.id, checked: on.has(x.id) }), h("span", {}, x.label))));
+  if (!items.length) el.append(h("span", { class: "hint" }, el.dataset.empty || "–"));
+}
+const checkedIds = (el) => [...el.querySelectorAll("input:checked")].map((c) => +c.value);
+
+let userAccessSeq = 0;
+function userAccessState() {
+  const f = $("#user-form");
+  const admin = f.role.value === "admin";
+  for (const c of $("#user-access").querySelectorAll("input")) c.disabled = admin;
+  $("#user-access-hint").textContent = admin
+    ? "Administratoren sehen alle Firmenpostfächer."
+    : "Nur angehakte Postfächer sind für diesen Mitarbeiter sichtbar. Eigene Postfächer kann jeder unter „Meine Postfächer“ anlegen.";
 }
 
 function fillUser(u) {
@@ -1991,8 +2198,20 @@ function fillUser(u) {
   $("#user-reset-form").hidden = !u;
   $("#user-reset-form").reset();
   showErr("#user-error", null);
-  if (u) f.displayName.focus();
+  const items = adminAccounts.map((a) => ({ id: a.id, label: a.name }));
+  $("#user-access").dataset.empty = "Noch keine Firmenpostfächer angelegt.";
+  // Neu angelegte Benutzer: standardmäßig alle Firmenpostfächer
+  checklist($("#user-access"), items, u ? [] : items.map((x) => x.id));
+  userAccessState();
+  if (u) {
+    const seq = ++userAccessSeq;
+    api("GET", `/api/admin/users/${u.id}/accounts`).then((r) => {
+      if (seq === userAccessSeq) { checklist($("#user-access"), items, r.accountIds || []); userAccessState(); }
+    }).catch(() => {});
+    f.displayName.focus();
+  }
 }
+$("#user-form").role.addEventListener("change", userAccessState);
 
 $("#user-new").addEventListener("click", () => fillUser(null));
 $("#user-form").addEventListener("submit", async (e) => {
@@ -2001,7 +2220,7 @@ $("#user-form").addEventListener("submit", async (e) => {
   const id = +f.id.value || 0;
   const body = {
     displayName: f.displayName.value, position: f.position.value, phone: f.phone.value, email: f.email.value,
-    role: f.role.value, disabled: f.disabled.checked,
+    role: f.role.value, disabled: f.disabled.checked, accountIds: checkedIds($("#user-access")),
   };
   try {
     if (id) await api("POST", `/api/admin/users/${id}`, body);
@@ -2021,20 +2240,66 @@ $("#user-reset-form").addEventListener("submit", async (e) => {
   } catch (err) { showErr("#user-error", err); }
 });
 
-// --- Postfächer (Admin) ---
+// --- Postfächer ---
+// Dasselbe Formular dient für Firmenpostfächer (Admin) und für die eigenen
+// Postfächer jedes Mitarbeiters („Meine Postfächer“). Eigene Postfächer sieht
+// nur der Besitzer; der Server erlaubt dort keine unverschlüsselten Verbindungen.
 let adminAccounts = [];
-async function openAccounts() {
-  adminAccounts = await api("GET", "/api/admin/accounts");
-  $("#account-list").replaceChildren(...adminAccounts.map((a) => h("li", {},
+let accountMode = "admin"; // "admin" | "own"
+let ownAllowed = true;
+const accountBase = () => (accountMode === "own" ? "/api/my/accounts" : "/api/admin/accounts");
+
+function useAccountForm(mode) {
+  accountMode = mode;
+  $(mode === "own" ? "#account-slot-own" : "#account-slot-admin").append($("#account-form"));
+  const f = $("#account-form");
+  for (const sel of [f.imapSecurity, f.smtpSecurity]) {
+    const none = sel.querySelector("option[value=none]");
+    none.hidden = none.disabled = mode === "own";
+  }
+  $("#account-access-set").hidden = mode === "own";
+}
+
+function accountItem(a) {
+  return h("li", {},
     h("span", {}, h("b", {}, a.name), ` ${a.imapUser} @ ${a.imapHost}`,
       h("small", { class: a.lastError ? "error" : "" }, a.lastError ? ` – Fehler: ${a.lastError}` : ` – letzter Abgleich: ${fmtAgo(a.lastSync)}`)),
-    h("button", { class: "ghost", onclick: () => fillAccount(a) }, "Bearbeiten"))));
+    h("button", { class: "ghost", onclick: () => fillAccount(a) }, "Bearbeiten"));
+}
+
+async function openAccounts() {
+  useAccountForm("admin");
+  const [data, users] = await Promise.all([api("GET", "/api/admin/accounts"), api("GET", "/api/admin/users")]);
+  adminAccounts = data.accounts;
+  adminUsers = users;
+  $("#own-accounts-form").allowed.checked = data.ownAccounts;
+  $("#account-list").replaceChildren(...adminAccounts.map(accountItem));
   if (!adminAccounts.length) {
     $("#account-list").append(h("li", {}, h("span", { class: "hint" },
       "Noch kein Postfach. Tragen Sie unten die Zugangsdaten ein – dieselben wie in Outlook oder bei Plesk unter „E-Mail-Konten“.")));
   }
   fillAccount(null);
 }
+
+async function openMyAccounts() {
+  useAccountForm("own");
+  const data = await api("GET", "/api/my/accounts");
+  ownAllowed = data.allowed;
+  $("#my-accounts-off").hidden = ownAllowed;
+  $("#my-account-list").replaceChildren(...data.accounts.map(accountItem));
+  if (!data.accounts.length) {
+    $("#my-account-list").append(h("li", {}, h("span", { class: "hint" },
+      ownAllowed ? "Noch kein eigenes Postfach. Tragen Sie unten die Zugangsdaten ein." : "Kein eigenes Postfach.")));
+  }
+  fillAccount(null);
+}
+
+$("#own-accounts-form").allowed.addEventListener("change", async (e) => {
+  try {
+    await api("POST", "/api/admin/ownaccounts", { allowed: e.target.checked });
+    status(e.target.checked ? "Mitarbeiter dürfen eigene Postfächer anlegen" : "Eigene Postfächer abgeschaltet (bestehende bleiben erhalten)");
+  } catch (err) { status(err.message, true); e.target.checked = !e.target.checked; }
+});
 
 function fillAccount(a) {
   const f = $("#account-form");
@@ -2048,20 +2313,35 @@ function fillAccount(a) {
   f.imapPass.placeholder = a ? "unverändert lassen" : "";
   f.smtpPass.placeholder = a ? "unverändert lassen" : "";
   $("#smtp-pass-row").hidden = f.smtpSamePass.checked;
-  $("#account-form-title").textContent = a ? `Postfach bearbeiten: ${a.name}` : "Neues Postfach";
+  $("#account-form-title").textContent = a ? `Postfach bearbeiten: ${a.name}` : accountMode === "own" ? "Eigenes Postfach hinzufügen" : "Neues Postfach";
   $("#account-delete").hidden = !a;
   showErr("#account-error", null);
   $("#account-result").hidden = true;
+  if (accountMode === "own") {
+    // Abgeschaltet: bestehende eigene Postfächer bleiben bearbeitbar, neue gibt es nicht
+    f.hidden = !a && !ownAllowed;
+    $("#account-new").hidden = !ownAllowed;
+  } else {
+    f.hidden = false;
+    $("#account-new").hidden = false;
+    // Neues Firmenpostfach: vorbelegt mit allen Mitarbeitern, die schon Postfächer sehen
+    const staff = adminUsers.filter((u) => u.role !== "admin");
+    $("#account-access").dataset.empty = "Es gibt noch keine Mitarbeiter ohne Administratorrechte.";
+    checklist($("#account-access"), staff.map((u) => ({ id: u.id, label: u.displayName + (u.disabled ? " (gesperrt)" : "") })),
+      a ? a.userIds || [] : staff.filter((u) => u.accounts > 0).map((u) => u.id));
+  }
 }
 
 function accountBody() {
   const f = $("#account-form");
-  return {
+  const b = {
     id: +f.id.value || 0, name: f.name.value, email: f.email.value,
     imapHost: f.imapHost.value, imapPort: +f.imapPort.value, imapSecurity: f.imapSecurity.value, imapUser: f.imapUser.value, imapPass: f.imapPass.value,
     smtpHost: f.smtpHost.value, smtpPort: +f.smtpPort.value, smtpSecurity: f.smtpSecurity.value, smtpUser: f.smtpUser.value,
     smtpPass: f.smtpSamePass.checked ? "" : f.smtpPass.value, smtpSamePass: f.smtpSamePass.checked,
   };
+  if (accountMode === "admin") b.userIds = checkedIds($("#account-access"));
+  return b;
 }
 
 {
@@ -2080,6 +2360,8 @@ function accountBody() {
   f.smtpSamePass.addEventListener("change", () => { $("#smtp-pass-row").hidden = f.smtpSamePass.checked; });
 }
 
+const reloadAccountTab = () => (accountMode === "own" ? openMyAccounts() : openAccounts());
+
 $("#account-new").addEventListener("click", () => fillAccount(null));
 $("#account-test").addEventListener("click", async () => {
   const btn = $("#account-test");
@@ -2088,7 +2370,7 @@ $("#account-test").addEventListener("click", async () => {
   btn.disabled = true;
   btn.textContent = "Teste …";
   try {
-    const r = await api("POST", "/api/admin/accounts/test", accountBody());
+    const r = await api("POST", accountBase() + "/test", accountBody());
     const lines = [r.imap ? `Posteingang: Fehler – ${r.imap}` : "Posteingang (IMAP): in Ordnung"];
     if (r.smtpConfigured) lines.push(r.smtp ? `Postausgang: Fehler – ${r.smtp}` : "Postausgang (SMTP): in Ordnung");
     $("#account-result").textContent = lines.join("  ·  ");
@@ -2104,8 +2386,8 @@ $("#account-form").addEventListener("submit", async (e) => {
   btn.disabled = true;
   btn.textContent = "Prüfe Verbindung …";
   try {
-    const r = await api("POST", "/api/admin/accounts", accountBody());
-    await openAccounts();
+    const r = await api("POST", accountBase(), accountBody());
+    await reloadAccountTab();
     await initAccounts();
     status(r.smtp ? `Postfach gespeichert, aber Versand klappt noch nicht: ${r.smtp}` : "Postfach gespeichert – Mails werden jetzt abgerufen (beim ersten Mal kann das dauern).", !!r.smtp);
   } catch (err) { showErr("#account-error", err); }
@@ -2115,9 +2397,9 @@ $("#account-delete").addEventListener("click", async () => {
   const f = $("#account-form");
   if (!confirm(`Postfach „${f.name.value}“ aus HotelMail entfernen?\n\nDie E-Mails auf dem Mailserver bleiben erhalten, nur der Suchindex wird gelöscht.`)) return;
   try {
-    await api("DELETE", `/api/admin/accounts/${f.id.value}`);
+    await api("DELETE", `${accountBase()}/${f.id.value}`);
     state.current = null;
-    await openAccounts();
+    await reloadAccountTab();
     await initAccounts();
     status("Postfach entfernt");
   } catch (err) { showErr("#account-error", err); }
@@ -2131,7 +2413,12 @@ function splitAddr(addr) {
 }
 
 async function openSystem() {
-  systemInfo = await api("GET", "/api/admin/system");
+  const [sys, idleCfg] = await Promise.all([api("GET", "/api/admin/system"), api("GET", "/api/admin/idle")]);
+  systemInfo = sys;
+  const fi = $("#idle-admin-form");
+  fi.minutes.value = idleCfg.minutes;
+  fi.allowLonger.checked = idleCfg.allowLonger;
+  showErr("#idle-admin-error", null);
   const f = $("#system-form");
   const [host, port] = splitAddr(systemInfo.listen || "127.0.0.1:8080");
   const sel = f.host;
@@ -2165,6 +2452,16 @@ function systemWarning() {
   $("#system-warning").hidden = !w.length;
 }
 $("#system-form").host.addEventListener("change", systemWarning);
+$("#idle-admin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  showErr("#idle-admin-error", null);
+  try {
+    const r = await api("POST", "/api/admin/idle", { minutes: +f.minutes.value, allowLonger: f.allowLonger.checked }, true);
+    setupIdle(r.me);
+    status(`Automatische Abmeldung: ${fmtMin(r.minutes)}` + (r.allowLonger ? " (Mitarbeiter dürfen länger einstellen)" : ""));
+  } catch (err) { showErr("#idle-admin-error", err); }
+});
 $("#system-form").port.addEventListener("input", systemWarning);
 
 $("#system-form").addEventListener("submit", async (e) => {

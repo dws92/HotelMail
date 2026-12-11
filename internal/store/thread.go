@@ -158,7 +158,8 @@ func (s *Store) Priority(ctx context.Context, key string) int {
 
 // Important liefert alle Mails mit Priorität dringend/hoch, die noch nicht
 // erledigt sind – dringendste zuerst, dann neueste.
-func (s *Store) Important(ctx context.Context, accountID int64) ([]*Message, error) {
+// allow begrenzt auf Ordner, die der Benutzer sehen darf (nil = alle).
+func (s *Store) Important(ctx context.Context, accountID int64, allow func(folderID int64) bool) ([]*Message, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT p.message_key FROM priorities p
 		LEFT JOIN assignments a ON a.message_key=p.message_key
 		WHERE p.level <= 2 AND COALESCE(a.status,'offen') <> 'erledigt'
@@ -178,9 +179,9 @@ func (s *Store) Important(ctx context.Context, accountID int64) ([]*Message, err
 	rows.Close()
 	out := []*Message{}
 	for _, k := range keys {
-		m, err := s.MessageByKey(ctx, k)
+		m, err := s.MessageByKeyIn(ctx, k, allow)
 		if err != nil {
-			continue // Mail inzwischen gelöscht
+			continue // Mail inzwischen gelöscht oder nicht sichtbar
 		}
 		if accountID > 0 && !s.inAccount(ctx, m.FolderID, accountID) {
 			continue

@@ -96,12 +96,25 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
-	accs, err := s.st.Accounts(r.Context())
+	ctx := r.Context()
+	all, err := s.st.Accounts(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"user": u, "accounts": accs, "defaultTheme": s.defaultTheme(r), "brand": s.brand(r.Context())})
+	a, err := s.access(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	accs := []*store.Account{}
+	for _, acc := range all {
+		if a.Account(acc.ID) {
+			accs = append(accs, acc)
+		}
+	}
+	writeJSON(w, map[string]any{"user": u, "accounts": accs, "defaultTheme": s.defaultTheme(r), "brand": s.brand(ctx),
+		"idle": s.idleFor(ctx, u), "ownAccounts": s.ownAccountsAllowed(ctx)})
 }
 
 // --- Ordner & Listen -------------------------------------------------------------
@@ -114,6 +127,10 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
 		httpError(w, http.StatusBadRequest, "ungültige ID")
+		return
+	}
+	if a, err := s.access(r); err != nil || !a.Account(id) {
+		httpError(w, http.StatusNotFound, "Postfach nicht gefunden")
 		return
 	}
 	fs, err := s.st.Folders(r.Context(), id)
@@ -135,13 +152,18 @@ func (s *Server) handleFolderMessages(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "ungültige ID")
 		return
 	}
+	a, err := s.access(r)
+	if err != nil || !a.Folder(id) {
+		httpError(w, http.StatusNotFound, "Ordner nicht gefunden")
+		return
+	}
 	qs := r.URL.Query()
 	msgs, next, err := s.st.ListFolder(r.Context(), id, store.ParseSort(qs.Get("sort"), qs.Get("dir")), qs.Get("after"), pageSize)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"messages": msgs, "more": next != "", "next": next})
+	writeJSON(w, map[string]any{"messages": visible(a, msgs), "more": next != "", "next": next})
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
@@ -156,9 +178,26 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"messages": []any{}, "more": false})
 		return
 	}
+	a, err := s.access(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	// nur in erlaubten Postfächern suchen
 	q.FolderID, _ = strconv.ParseInt(qs.Get("folder"), 10, 64)
+	if q.FolderID != 0 && !a.Folder(q.FolderID) {
+		q.FolderID = -1
+	}
+	q.AccountIDs = a.AccountIDs()
 	if acc, _ := strconv.ParseInt(qs.Get("account"), 10, 64); acc > 0 {
 		q.AccountIDs = []int64{acc}
+		if !a.Account(acc) {
+			q.AccountIDs = nil
+		}
+	}
+	if len(q.AccountIDs) == 0 || q.FolderID == -1 {
+		writeJSON(w, map[string]any{"messages": []any{}, "more": false})
+		return
 	}
 	start := time.Now()
 	msgs, next, err := s.st.Search(r.Context(), q, store.ParseSort(qs.Get("sort"), qs.Get("dir")), qs.Get("after"), pageSize)
@@ -166,18 +205,15 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"messages": msgs, "more": next != "", "next": next, "ms": time.Since(start).Milliseconds()})
+	writeJSON(w, map[string]any{"messages": visible(a, msgs), "more": next != "", "next": next, "ms": time.Since(start).Milliseconds()})
 }
 
 // --- Einzelne Nachricht -------------------------------------------------------------
 
 // loadMessage holt Metadaten aus dem Index und die vollständige Nachricht vom Server.
-func (s *Server) loadMessage(ctx context.Context, id int64) (*store.Message, *store.Folder, *mailparse.Parsed, error) {
-	m, err := s.st.Message(ctx, id)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	f, err := s.st.Folder(ctx, m.FolderID)
+func (s *Server) loadMessage(r *http.Request, id int64) (*store.Message, *store.Folder, *mailparse.Parsed, error) {
+	ctx := r.Context()
+	m, f, err := s.allowedMessage(r, id)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -202,7 +238,7 @@ func (s *Server) msgOr404(w http.ResponseWriter, r *http.Request) (*store.Messag
 		httpError(w, http.StatusBadRequest, "ungültige ID")
 		return nil, nil, nil, false
 	}
-	m, f, p, err := s.loadMessage(r.Context(), id)
+	m, f, p, err := s.loadMessage(r, id)
 	if errors.Is(err, store.ErrNotFound) {
 		httpError(w, http.StatusNotFound, "Nachricht nicht gefunden")
 		return nil, nil, nil, false
@@ -240,8 +276,11 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		_ = s.st.SetRisk(r.Context(), m.ID, rk.Phish, rk.Spam)
 		m.Phish, m.Spam = rk.Phish, rk.Spam
 	}
+	// Eigene Postfächer haben keine Team-Funktionen (Notizen, Zuweisung)
+	acc, _ := s.access(r)
 	writeJSON(w, map[string]any{
-		"message": m, "folder": f, "attachments": atts, "text": text,
+		"personal": acc != nil && acc.PersonalFolder(f.ID),
+		"message":  m, "folder": f, "attachments": atts, "text": text,
 		"references": p.References, "hasHtml": p.HTML != "",
 		"trusted": s.st.IsSafeSender(r.Context(), m.FromAddr),
 		"risk":    rk,
@@ -323,14 +362,9 @@ func (s *Server) handleFlag(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}
-	m, err := s.st.Message(r.Context(), id)
+	m, f, err := s.allowedMessage(r, id)
 	if err != nil {
 		httpError(w, http.StatusNotFound, "Nachricht nicht gefunden")
-		return
-	}
-	f, err := s.st.Folder(r.Context(), m.FolderID)
-	if err != nil {
-		s.internalError(w, r, err)
 		return
 	}
 	if err := s.pool.SetFlag(r.Context(), f.AccountID, f.Name, m.UID, req.Flag, req.Value); err != nil {
@@ -351,14 +385,13 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}
-	m, err := s.st.Message(r.Context(), id)
+	m, src, err := s.allowedMessage(r, id)
 	if err != nil {
 		httpError(w, http.StatusNotFound, "Nachricht nicht gefunden")
 		return
 	}
-	src, err1 := s.st.Folder(r.Context(), m.FolderID)
 	dst, err2 := s.st.Folder(r.Context(), req.FolderID)
-	if err1 != nil || err2 != nil || src.AccountID != dst.AccountID || dst.NoSelect {
+	if err2 != nil || src.AccountID != dst.AccountID || dst.NoSelect {
 		httpError(w, http.StatusBadRequest, "ungültiger Zielordner")
 		return
 	}
@@ -384,14 +417,9 @@ func (s *Server) moveMessage(ctx context.Context, m *store.Message, src, dst *st
 // handleDelete verschiebt in den Papierkorb; im Papierkorb wird endgültig gelöscht.
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathID(r, "id")
-	m, err := s.st.Message(r.Context(), id)
+	m, src, err := s.allowedMessage(r, id)
 	if err != nil {
 		httpError(w, http.StatusNotFound, "Nachricht nicht gefunden")
-		return
-	}
-	src, err := s.st.Folder(r.Context(), m.FolderID)
-	if err != nil {
-		s.internalError(w, r, err)
 		return
 	}
 	trash, err := s.st.FolderBySpecialUse(r.Context(), src.AccountID, string(imap.MailboxAttrTrash), "Trash", "Papierkorb", "INBOX.Trash")
@@ -435,7 +463,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ident, err := s.st.Identity(r.Context(), req.IdentityID)
-	if err != nil || (ident.UserID != 0 && ident.UserID != u.ID) {
+	if err != nil || !s.identityAllowed(r, ident) {
 		httpError(w, http.StatusBadRequest, "Absender nicht erlaubt")
 		return
 	}
@@ -443,7 +471,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		From:          &mail.Address{Name: ident.Name, Address: ident.Email},
 		Subject:       req.Subject,
 		Body:          req.Body,
-		SignatureHTML: mailparse.SanitizeSignature(expandSignature(ident.SignatureHTML, u)),
+		SignatureHTML: mailparse.SanitizeSignature(expandSignature(s.signatureOf(r.Context(), ident), u)),
 	}
 	if ident.ReplyTo != "" {
 		d.ReplyTo = &mail.Address{Address: ident.ReplyTo}
@@ -464,8 +492,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	var orig *store.Message
 	var origFolder *store.Folder
 	if req.ReplyToID > 0 {
-		if orig, err = s.st.Message(r.Context(), req.ReplyToID); err == nil {
-			origFolder, _ = s.st.Folder(r.Context(), orig.FolderID)
+		if orig, origFolder, err = s.allowedMessage(r, req.ReplyToID); err == nil {
 			if orig.MessageID != "" {
 				d.InReplyTo = orig.MessageID
 				refs := orig.References
@@ -530,12 +557,20 @@ func htmlEsc(s string) string {
 
 func (s *Server) handleIdentities(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
-	ids, err := s.st.Identities(r.Context(), u.ID, u.IsAdmin() && r.URL.Query().Get("all") == "1")
+	all := u.IsAdmin() && r.URL.Query().Get("all") == "1"
+	ids, err := s.st.Identities(r.Context(), u.ID, all)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, ids)
+	out := []*store.Identity{}
+	for _, i := range ids {
+		// Verwaltung: alle Absender der Firmenpostfächer; sonst nur, was man benutzen darf
+		if (all && s.companyAccount(r, i.AccountID)) || s.identityAllowed(r, i) {
+			out = append(out, i)
+		}
+	}
+	writeJSON(w, out)
 }
 
 // handleIdentityPreview zeigt die Signatur so, wie sie verschickt wird.
@@ -543,17 +578,11 @@ func (s *Server) handleIdentityPreview(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	id, _ := pathID(r, "id")
 	ident, err := s.st.Identity(r.Context(), id)
-	if err != nil || (ident.UserID != 0 && ident.UserID != u.ID && !u.IsAdmin()) {
+	if err != nil || !(s.identityAllowed(r, ident) || (u.IsAdmin() && s.companyAccount(r, ident.AccountID))) {
 		httpError(w, http.StatusNotFound, "nicht gefunden")
 		return
 	}
-	h := w.Header()
-	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; frame-ancestors 'self'")
-	h.Set("X-Frame-Options", "SAMEORIGIN")
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font:13px Arial,Helvetica,sans-serif;margin:6px;color:#222}p{margin:0 0 6px}</style></head><body>`)
-	fmt.Fprint(w, mailparse.SanitizeSignature(expandSignature(ident.SignatureHTML, u)))
-	fmt.Fprint(w, `</body></html>`)
+	writeSignaturePreview(w, expandSignature(s.signatureOf(r.Context(), ident), u))
 }
 
 func (s *Server) handleSaveIdentity(w http.ResponseWriter, r *http.Request) {
@@ -576,9 +605,16 @@ func (s *Server) handleSaveIdentity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := s.st.Account(r.Context(), in.AccountID); err != nil {
+	// Verwaltung: nur Absender von Firmenpostfächern (eigene Postfächer pflegt der Mitarbeiter selbst)
+	if !s.companyAccount(r, in.AccountID) {
 		httpError(w, http.StatusBadRequest, "unbekanntes Konto")
 		return
+	}
+	if in.ID != 0 {
+		if old, err := s.st.Identity(r.Context(), in.ID); err != nil || !s.companyAccount(r, old.AccountID) {
+			httpError(w, http.StatusNotFound, "Absender nicht gefunden")
+			return
+		}
 	}
 	in.SignatureHTML = mailparse.SanitizeSignature(in.SignatureHTML)
 	if err := s.st.SaveIdentity(r.Context(), &in); err != nil {
@@ -595,9 +631,23 @@ func (s *Server) handleDeleteIdentity(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "ungültige ID")
 		return
 	}
+	if old, err := s.st.Identity(r.Context(), id); err != nil || !s.companyAccount(r, old.AccountID) {
+		httpError(w, http.StatusNotFound, "Absender nicht gefunden")
+		return
+	}
 	if err := s.st.DeleteIdentity(r.Context(), id); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})
+}
+
+func writeSignaturePreview(w http.ResponseWriter, sig string) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; frame-ancestors 'self'")
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font:13px Arial,Helvetica,sans-serif;margin:6px;color:#222}p{margin:0 0 6px}</style></head><body>`)
+	fmt.Fprint(w, mailparse.SanitizeSignature(sig))
+	fmt.Fprint(w, `</body></html>`)
 }

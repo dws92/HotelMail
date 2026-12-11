@@ -250,6 +250,13 @@ func TestOIDCLogin(t *testing.T) {
 	if code, who := fb.me(e.ts.URL); code != 200 || who != "fritz/user" {
 		t.Fatalf("fritz: %d %s", code, who)
 	}
+	// automatisch angelegt = noch kein Zugriff auf Postfächer
+	fc := &client{t: t, hc: fb.hc, base: e.ts.URL}
+	var fm meResp
+	fc.json("GET", "/api/me", "", &fm)
+	if len(fm.Accounts) != 0 {
+		t.Fatalf("neuer Authelia-Benutzer sieht Postfächer: %+v", fm.Accounts)
+	}
 	fa.as("sub-fritz", "fritz-umbenannt", "Fritz Koch", "hotel", "hotel-admins") // Name egal, sub zählt
 	if fb.loginFlow(e.ts.URL); true {
 		if _, who := fb.me(e.ts.URL); who != "fritz/admin" {

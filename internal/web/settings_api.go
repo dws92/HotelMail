@@ -191,14 +191,15 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 type userIn struct {
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-	Role        string `json:"role"`
-	Disabled    bool   `json:"disabled"`
-	Password    string `json:"password"`
-	Position    string `json:"position"`
-	Phone       string `json:"phone"`
-	Email       string `json:"email"`
+	Username    string   `json:"username"`
+	DisplayName string   `json:"displayName"`
+	Role        string   `json:"role"`
+	Disabled    bool     `json:"disabled"`
+	Password    string   `json:"password"`
+	Position    string   `json:"position"`
+	Phone       string   `json:"phone"`
+	Email       string   `json:"email"`
+	AccountIDs  *[]int64 `json:"accountIds"` // freigeschaltete Firmenpostfächer (nil = unverändert)
 }
 
 func (in *userIn) clean() error {
@@ -255,6 +256,12 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	if in.AccountIDs != nil {
+		if err := s.st.SetUserAccounts(r.Context(), id, *in.AccountIDs); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
 	s.st.Audit(r.Context(), userFrom(r).ID, "user.create", in.Username+" ("+in.Role+")", s.clientIP(r))
 	writeJSON(w, map[string]any{"id": id})
 }
@@ -290,6 +297,13 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.internalError(w, r, err)
 		return
+	}
+	if in.AccountIDs != nil {
+		if err := s.st.SetUserAccounts(r.Context(), id, *in.AccountIDs); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		s.st.Audit(r.Context(), me.ID, "user.access", fmt.Sprintf("#%d %v", id, *in.AccountIDs), s.clientIP(r))
 	}
 	s.st.Audit(r.Context(), me.ID, "user.update", fmt.Sprintf("#%d role=%s disabled=%v", id, in.Role, in.Disabled), s.clientIP(r))
 	writeJSON(w, map[string]any{"ok": true})
@@ -332,20 +346,21 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 // --- Postfächer (Admin) --------------------------------------------------------
 
 type accountView struct {
-	ID           int64  `json:"id"`
-	Name         string `json:"name"`
-	Email        string `json:"email"`
-	IMAPHost     string `json:"imapHost"`
-	IMAPPort     int    `json:"imapPort"`
-	IMAPSecurity string `json:"imapSecurity"`
-	IMAPUser     string `json:"imapUser"`
-	SMTPHost     string `json:"smtpHost"`
-	SMTPPort     int    `json:"smtpPort"`
-	SMTPSecurity string `json:"smtpSecurity"`
-	SMTPUser     string `json:"smtpUser"`
-	LastSync     int64  `json:"lastSync"`
-	LastError    string `json:"lastError"`
-	SMTPSamePass bool   `json:"smtpSamePass"`
+	ID           int64   `json:"id"`
+	Name         string  `json:"name"`
+	Email        string  `json:"email"`
+	IMAPHost     string  `json:"imapHost"`
+	IMAPPort     int     `json:"imapPort"`
+	IMAPSecurity string  `json:"imapSecurity"`
+	IMAPUser     string  `json:"imapUser"`
+	SMTPHost     string  `json:"smtpHost"`
+	SMTPPort     int     `json:"smtpPort"`
+	SMTPSecurity string  `json:"smtpSecurity"`
+	SMTPUser     string  `json:"smtpUser"`
+	LastSync     int64   `json:"lastSync"`
+	LastError    string  `json:"lastError"`
+	SMTPSamePass bool    `json:"smtpSamePass"`
+	UserIDs      []int64 `json:"userIds,omitempty"` // Mitarbeiter mit Zugriff (nur Verwaltung)
 }
 
 func (s *Server) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
@@ -356,32 +371,32 @@ func (s *Server) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []accountView{}
 	for _, a := range accs {
-		v := accountView{a.ID, a.Name, a.Email, a.IMAPHost, a.IMAPPort, a.IMAPSecurity, a.IMAPUser,
-			a.SMTPHost, a.SMTPPort, a.SMTPSecurity, a.SMTPUser, a.LastSync, a.LastError, false}
-		// nur ob beide Passwörter gleich sind – die Passwörter selbst verlassen den Server nie
-		ip, err1 := s.box.Open(a.IMAPPass)
-		sp, err2 := s.box.Open(a.SMTPPass)
-		v.SMTPSamePass = err1 == nil && (len(a.SMTPPass) == 0 || (err2 == nil && subtle.ConstantTimeCompare([]byte(ip), []byte(sp)) == 1))
+		if a.OwnerID != 0 {
+			continue // eigene Postfächer der Mitarbeiter gehen die Verwaltung nichts an
+		}
+		v := s.viewOf(a)
+		v.UserIDs, _ = s.st.AccountUsers(r.Context(), a.ID)
 		out = append(out, v)
 	}
-	writeJSON(w, out)
+	writeJSON(w, map[string]any{"accounts": out, "ownAccounts": s.ownAccountsAllowed(r.Context())})
 }
 
 type accountIn struct {
-	ID           int64  `json:"id"`
-	Name         string `json:"name"`
-	Email        string `json:"email"`
-	IMAPHost     string `json:"imapHost"`
-	IMAPPort     int    `json:"imapPort"`
-	IMAPSecurity string `json:"imapSecurity"`
-	IMAPUser     string `json:"imapUser"`
-	IMAPPass     string `json:"imapPass"`
-	SMTPHost     string `json:"smtpHost"`
-	SMTPPort     int    `json:"smtpPort"`
-	SMTPSecurity string `json:"smtpSecurity"`
-	SMTPUser     string `json:"smtpUser"`
-	SMTPPass     string `json:"smtpPass"`
-	SMTPSamePass bool   `json:"smtpSamePass"` // SMTP-Passwort = IMAP-Passwort (bei Plesk üblich)
+	ID           int64    `json:"id"`
+	Name         string   `json:"name"`
+	Email        string   `json:"email"`
+	IMAPHost     string   `json:"imapHost"`
+	IMAPPort     int      `json:"imapPort"`
+	IMAPSecurity string   `json:"imapSecurity"`
+	IMAPUser     string   `json:"imapUser"`
+	IMAPPass     string   `json:"imapPass"`
+	SMTPHost     string   `json:"smtpHost"`
+	SMTPPort     int      `json:"smtpPort"`
+	SMTPSecurity string   `json:"smtpSecurity"`
+	SMTPUser     string   `json:"smtpUser"`
+	SMTPPass     string   `json:"smtpPass"`
+	SMTPSamePass bool     `json:"smtpSamePass"` // SMTP-Passwort = IMAP-Passwort (bei Plesk üblich)
+	UserIDs      *[]int64 `json:"userIds"`      // Verwaltung: Mitarbeiter mit Zugriff (nil = unverändert)
 }
 
 var hostRe = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}$|^\[?[0-9a-fA-F:.]+\]?$`)
@@ -437,7 +452,7 @@ func (s *Server) toAccount(r *http.Request, in *accountIn) (*store.Account, erro
 	}
 	if a.ID != 0 {
 		old, err := s.st.Account(r.Context(), a.ID)
-		if err != nil {
+		if err != nil || (old.OwnerID != 0 && old.OwnerID != userFrom(r).ID) {
 			return nil, store.ErrNotFound
 		}
 		// für den Verbindungstest die gespeicherten Passwörter verwenden
@@ -507,6 +522,9 @@ func (s *Server) handleSaveAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, err := s.toAccount(r, &in)
+	if err == nil && a.ID != 0 && !s.companyAccount(r, a.ID) {
+		err = store.ErrNotFound // eigene Postfächer werden unter „Meine Postfächer“ gepflegt
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		httpError(w, http.StatusNotFound, "Postfach nicht gefunden")
 		return
@@ -543,6 +561,13 @@ func (s *Server) handleSaveAccount(w http.ResponseWriter, r *http.Request) {
 		s.pool.Forget(a.ID)
 		s.st.Audit(r.Context(), me.ID, "account.update", a.Name, s.clientIP(r))
 	}
+	if in.UserIDs != nil {
+		if err := s.st.SetAccountUsers(r.Context(), a.ID, *in.UserIDs); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		s.st.Audit(r.Context(), me.ID, "account.access", fmt.Sprintf("%s: %v", a.Name, *in.UserIDs), s.clientIP(r))
+	}
 	s.syncer.Trigger()
 	writeJSON(w, map[string]any{"id": a.ID, "smtp": se})
 }
@@ -551,6 +576,10 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r, "id")
 	if err != nil {
 		httpError(w, http.StatusBadRequest, "ungültige ID")
+		return
+	}
+	if !s.companyAccount(r, id) {
+		httpError(w, http.StatusNotFound, "Postfach nicht gefunden")
 		return
 	}
 	s.pool.Forget(id)

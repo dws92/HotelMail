@@ -232,6 +232,7 @@ func main() {
 	st.UpdateProfile(ctx, maxID, "Max Bankett", "Bankett & Veranstaltungen", "01234 5678-20", "")
 	lenaID, _ := st.CreateUser(ctx, "lena", "Lena Küche", hash, "user")
 	st.UpdateProfile(ctx, lenaID, "Lena Küche", "Küchenchefin", "", "")
+	st.GrantAccountToAll(ctx, acc.ID)
 	for _, t := range []store.Template{
 		{Name: "Zimmerangebot", Category: "Reservierung", Subject: "Ihr Angebot für {{anreise}} bis {{abreise}}",
 			Body: "Sehr geehrte/r {{gast}},\n\nvielen Dank für Ihre Anfrage. Gerne bieten wir Ihnen für den Zeitraum vom {{anreise}} bis {{abreise}} folgendes an:\n\n{{zimmerkategorie}} für {{personen}} Personen inkl. Frühstück\nGesamtpreis: {{preis}} EUR\n\nDas Angebot halten wir Ihnen bis zum {{option_bis}} unverbindlich frei.\n\n"},

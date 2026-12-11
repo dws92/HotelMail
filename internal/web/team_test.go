@@ -17,6 +17,9 @@ func (e *testEnv) addUser(t *testing.T, name, display, role string) int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := e.st.GrantAllAccounts(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
 	return id
 }
 
