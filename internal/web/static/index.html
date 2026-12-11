@@ -89,6 +89,7 @@
       <button data-tab="benutzer" class="admin-only">Benutzer</button>
       <button data-tab="postfaecher" class="admin-only">Postfächer</button>
       <button data-tab="system" class="admin-only">System &amp; Port</button>
+      <button data-tab="absenderliste" class="admin-only">Bekannte Absender (Phishing-Schutz)</button>
     </nav>
     <div class="set-body">
 
@@ -348,6 +349,47 @@
           <button type="submit" class="primary">Speichern</button>
         </div>
       </form>
+    </div>
+
+    <div class="set-panel" data-panel="absenderliste" hidden>
+      <h2>Bekannte Absender (Phishing-Schutz)</h2>
+      <p class="hint">Steht einer dieser Namen im Absender einer Mail, muss die Mail von einer der eingetragenen echten Domains kommen –
+        sonst warnt HotelMail vor Phishing („gibt sich als … aus“). Nachgemachte Domains wie <code>firma-zahlung.de</code> oder
+        <code>flrma.de</code> fallen ebenfalls auf. Tragen Sie hier ein, wessen Namen Betrüger bei Ihnen missbrauchen könnten:
+        Channel-Manager, Hotelsoftware, Kassensystem, Bank, Lieferanten. Ein Eintrag mit dem Namen einer eingebauten Marke
+        (z. B. „Booking.com“) ergänzt diese um weitere echte Domains.</p>
+
+      <form id="sender-form" class="set-form">
+        <h3 id="sender-form-title">Neuer Eintrag</h3>
+        <div class="grid2">
+          <label>Name<input name="name" maxlength="60" placeholder="z. B. Hotelsoftware Muster" required></label>
+          <label>Echte Domains (mit Komma trennen)<input name="domains" placeholder="z. B. muster-software.de, muster.cloud" required></label>
+        </div>
+        <label>Weitere Namen, die im Absender stehen können (optional, mit Komma trennen)
+          <input name="keywords" placeholder="z. B. Muster PMS, Muster Support"></label>
+        <p class="hint">Gesucht wird nach dem Namen und den weiteren Namen im Absender (ganze Wörter, Groß-/Kleinschreibung egal).
+          Domains dürfen auch als Adresse eingegeben werden (<code>info@firma.de</code>); Unterdomains wie <code>mail.firma.de</code> gehören automatisch dazu.</p>
+        <p id="sender-error" class="error" hidden></p>
+        <div class="actions left">
+          <button class="primary" id="sender-save">Hinzufügen</button>
+          <button type="button" id="sender-cancel" hidden>Abbrechen</button>
+        </div>
+      </form>
+
+      <h3>Eigene Einträge</h3>
+      <ul id="sender-list" class="identity-list sender-list"></ul>
+
+      <h3>Ausprobieren</h3>
+      <form id="sender-check" class="row">
+        <input name="from" placeholder="z. B. Booking.com &lt;service@booking-verify.com&gt;" required>
+        <button>Prüfen</button>
+      </form>
+      <div id="sender-check-result"></div>
+
+      <details class="builtin-senders">
+        <summary id="sender-builtin-title">Eingebaute Liste</summary>
+        <ul id="sender-builtin" class="identity-list sender-list"></ul>
+      </details>
     </div>
 
     <div class="set-panel" data-panel="system" hidden>

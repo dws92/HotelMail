@@ -193,7 +193,6 @@ func cmdServe(cfg config, log *slog.Logger) error {
 		}
 	}
 	syncer.AllowInsecure = cfg.allowInsecure
-	go syncer.Run(ctx)
 	pool := imapx.NewPool(st, box, cfg.allowInsecure)
 	defer pool.Close()
 
@@ -201,6 +200,7 @@ func cmdServe(cfg config, log *slog.Logger) error {
 		SecureCookies: cfg.secureCookies, TrustProxy: cfg.trustProxy,
 		SessionIdle: cfg.sessionIdle, AllowInsecure: cfg.allowInsecure, SyncLocked: cfg.syncLocked,
 	}, st, box, pool, syncer, log)
+	go syncer.Run(ctx) // erst jetzt: Server hat die Liste bekannter Absender geladen
 	lst := web.NewListener(srv.Handler(), log)
 	lst.Locked = cfg.listenLocked
 	srv.AttachListener(lst)

@@ -268,9 +268,9 @@ func main() {
 	if lena, err := st.UserByID(ctx, lenaID); err == nil {
 		st.AddComment(ctx, "tagung1@demo", lena, "Angebot mit 189 € p. P. raus. Achtung: am 12.03. ist der Seminarraum ab 17 Uhr für die Weinprobe belegt.")
 	}
-	go syncer.Run(ctx)
 	pool := imapx.NewPool(st, box, true)
 	srv := web.New(web.Config{SecureCookies: false, AllowInsecure: true}, st, box, pool, syncer, log)
+	go syncer.Run(ctx) // erst jetzt: Server hat die Liste bekannter Absender geladen
 	lst := web.NewListener(srv.Handler(), log)
 	lst.Locked = os.Getenv("HM_LISTEN") != ""
 	srv.AttachListener(lst)

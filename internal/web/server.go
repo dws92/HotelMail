@@ -57,12 +57,14 @@ func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer 
 	if cfg.SessionMax == 0 {
 		cfg.SessionMax = 7 * 24 * time.Hour
 	}
-	return &Server{
+	s := &Server{
 		cfg: cfg, st: st, box: box, pool: pool, syncer: syncer, log: log,
 		ipLim:   auth.NewLimiter(20, 15*time.Minute),
 		userLim: auth.NewLimiter(8, 15*time.Minute),
 		cache:   newMsgCache(64 << 20),
 	}
+	s.loadSenderList(context.Background())
+	return s
 }
 
 func (s *Server) cookieName() string {
@@ -150,6 +152,9 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/admin/brand", s.handleSaveBrand)
 	admin("POST /api/admin/brand/logo", s.handleUploadLogo)
 	admin("DELETE /api/admin/brand/logo", s.handleDeleteLogo)
+	admin("GET /api/admin/senderlist", s.handleSenderList)
+	admin("POST /api/admin/senderlist", s.handleSaveSenderList)
+	admin("POST /api/admin/senderlist/check", s.handleCheckSender)
 	admin("POST /api/identities", s.handleSaveIdentity)
 	admin("DELETE /api/identities/{id}", s.handleDeleteIdentity)
 

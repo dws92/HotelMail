@@ -1437,6 +1437,106 @@ $("#safesender-form").addEventListener("submit", async (e) => {
   }
 });
 
+// --- Bekannte Absender (Phishing-Schutz) ----------------------------------------------------
+// Die ganze Liste wird bei jeder Änderung gespeichert; der Server prüft jeden Eintrag.
+const senderList = { custom: [], editing: -1 };
+const splitList = (v) => v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+
+async function openSenderList() {
+  const data = await api("GET", "/api/admin/senderlist");
+  senderList.custom = data.custom;
+  resetSenderForm();
+  renderSenderList();
+  $("#sender-builtin-title").textContent = `Eingebaute Liste (${data.builtin.length} Absender, nicht änderbar)`;
+  $("#sender-builtin").replaceChildren(...data.builtin.map((b) => senderItem(b)));
+  $("#sender-check-result").replaceChildren();
+}
+
+function senderItem(b, buttons) {
+  const extra = b.keywords && b.keywords.length && !(b.keywords.length === 1 && b.keywords[0] === b.name.toLowerCase())
+    ? ` · Namen: ${b.keywords.join(", ")}` : "";
+  return h("li", {},
+    h("span", {}, h("b", {}, b.name), h("small", {}, `  ${b.domains.join(", ")}${extra}`)),
+    ...(buttons || []));
+}
+
+function renderSenderList() {
+  const list = senderList.custom;
+  $("#sender-list").replaceChildren(...list.map((b, i) => senderItem(b, [
+    h("button", { class: "ghost", onclick: () => editSender(i) }, "Bearbeiten"),
+    h("button", { class: "ghost danger", onclick: () => removeSender(i) }, "Entfernen"),
+  ])));
+  if (!list.length) $("#sender-list").append(h("li", {}, h("span", { class: "hint" }, "Noch keine eigenen Einträge – es gilt nur die eingebaute Liste.")));
+}
+
+function resetSenderForm() {
+  senderList.editing = -1;
+  $("#sender-form").reset();
+  $("#sender-form-title").textContent = "Neuer Eintrag";
+  $("#sender-save").textContent = "Hinzufügen";
+  $("#sender-cancel").hidden = true;
+  $("#sender-error").hidden = true;
+}
+
+function editSender(i) {
+  const b = senderList.custom[i];
+  const f = $("#sender-form");
+  senderList.editing = i;
+  f.name.value = b.name;
+  f.domains.value = b.domains.join(", ");
+  f.keywords.value = (b.keywords || []).join(", ");
+  $("#sender-form-title").textContent = `„${b.name}“ bearbeiten`;
+  $("#sender-save").textContent = "Speichern";
+  $("#sender-cancel").hidden = false;
+  $("#sender-error").hidden = true;
+  f.name.focus();
+}
+
+async function saveSenderList(list, msg) {
+  const data = await api("POST", "/api/admin/senderlist", { custom: list });
+  senderList.custom = data.custom;
+  renderSenderList();
+  status(msg);
+}
+
+async function removeSender(i) {
+  const b = senderList.custom[i];
+  if (!confirm(`„${b.name}“ aus der Liste entfernen?`)) return;
+  try {
+    await saveSenderList(senderList.custom.filter((_, j) => j !== i), "Eintrag entfernt");
+    resetSenderForm();
+  } catch (err) { status(err.message, true); }
+}
+
+$("#sender-cancel").addEventListener("click", resetSenderForm);
+$("#sender-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const entry = { name: f.name.value.trim(), domains: splitList(f.domains.value), keywords: splitList(f.keywords.value) };
+  const list = senderList.custom.slice();
+  if (senderList.editing >= 0) list[senderList.editing] = entry; else list.push(entry);
+  $("#sender-error").hidden = true;
+  try {
+    await saveSenderList(list, senderList.editing >= 0 ? "Eintrag gespeichert" : "Eintrag hinzugefügt");
+    resetSenderForm();
+  } catch (err) { showErr("#sender-error", err); }
+});
+
+$("#sender-check").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const out = $("#sender-check-result");
+  try {
+    const r = await api("POST", "/api/admin/senderlist/check", { from: e.target.from.value });
+    const bad = r.phish >= RISK_SUSPICIOUS;
+    out.replaceChildren(h("div", { class: "risk-banner " + (bad ? (r.phish >= RISK_LIKELY ? "high" : "mid") : "ok") },
+      h("strong", {}, bad ? `Würde gewarnt: Phishing-Risiko ${r.phish} %` : `Unauffällig (Phishing-Risiko ${r.phish} %)`),
+      (r.reasons || []).length ? h("ul", {}, r.reasons.map((x) => h("li", {}, x))) : null,
+      h("p", { class: "hint" }, "Geprüft werden hier nur Name und Adresse. Bei echten Mails kommen Links, Anhänge, Text und das Urteil des Mailservers hinzu.")));
+  } catch (err) {
+    out.replaceChildren(h("p", { class: "error" }, err.message));
+  }
+});
+
 // --- Mein Profil -----------------------------------------------------------------------------
 function openProfile() {
   const f = $("#profile-form");
@@ -1685,7 +1785,7 @@ $("#theme-reset").addEventListener("click", async () => {
 // --- Einstellungen ----------------------------------------------------------------------------
 // Eigene Seite mit Reitern. Adresse #einstellungen/<reiter>, damit Neuladen und
 // „Zurück“ im Browser funktionieren.
-const adminTabs = ["signaturen", "benutzer", "postfaecher", "system"];
+const adminTabs = ["signaturen", "benutzer", "postfaecher", "system", "absenderliste"];
 const tabLoaders = {
   regeln: openRules,
   profil: openProfile,
@@ -1696,6 +1796,7 @@ const tabLoaders = {
   benutzer: openUsers,
   postfaecher: openAccounts,
   system: openSystem,
+  absenderliste: openSenderList,
 };
 
 async function openSettings(tab, arg) {

@@ -6,13 +6,17 @@
 package risk
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/idna"
@@ -221,6 +225,9 @@ func Analyze(in Input) Result {
 	if trusted && auth.dmarc == "pass" {
 		s.phish -= 30
 	}
+	if s.reasons == nil {
+		s.reasons = []string{} // im JSON [] statt null
+	}
 	return Result{Phish: clamp(s.phish), Spam: clamp(s.spam), Reasons: s.reasons}
 }
 
@@ -294,7 +301,7 @@ func (b *brand) owns(domain string) bool {
 }
 
 // Marken, deren Namen Betrüger in Hotellerie und Gastronomie häufig missbrauchen.
-var brands = []*brand{
+var builtin = []*brand{
 	{"Booking.com", []string{"booking.com", "booking"}, []string{"booking.com", "bstatic.com"}},
 	{"Expedia", []string{"expedia"}, []string{"expedia.com", "expedia.de", "expediapartnercentral.com", "expediagroup.com"}},
 	{"Airbnb", []string{"airbnb"}, []string{"airbnb.com", "airbnb.de"}},
@@ -323,7 +330,7 @@ var brands = []*brand{
 
 func brandIn(name string) *brand {
 	n := strings.ToLower(name)
-	for _, b := range brands {
+	for _, b := range current() {
 		for _, k := range b.keywords {
 			if containsWord(n, k) {
 				return b
@@ -360,16 +367,16 @@ func lookalike(host string) (*brand, string) {
 	if host == "" {
 		return nil, ""
 	}
-	if u, err := idna.ToUnicode(host); err == nil && u != host {
-		host = u // Punycode → lesbare Form für den Vergleich
-	}
-	reg := registrable(host)
-	for _, b := range brands {
+	for _, b := range current() {
 		if b.owns(host) {
 			return nil, ""
 		}
 	}
-	for _, b := range brands {
+	if u, err := idna.ToUnicode(host); err == nil && u != host {
+		host = u // Punycode → lesbare Form für den Vergleich
+	}
+	reg := registrable(host)
+	for _, b := range current() {
 		for _, d := range b.domains {
 			bname := strings.SplitN(d, ".", 2)[0]
 			if len(bname) < 5 {
@@ -441,7 +448,7 @@ func registrable(host string) string {
 
 // related: zwei Domains gehören erkennbar zusammen (gleiche Marke).
 func related(a, b string) bool {
-	for _, br := range brands {
+	for _, br := range current() {
 		if br.owns(a) && br.owns(b) {
 			return true
 		}
@@ -576,4 +583,164 @@ func links(rawHTML, text string) []link {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].shown != "" && out[j].shown == "" })
 	return out
+}
+
+// Brand: ein bekannter Absender (Marke, Lieferant, Bank …) mit seinen echten Domains.
+// Steht einer der Namen im Absendernamen, muss die Mail von einer dieser Domains kommen.
+type Brand struct {
+	Name     string   `json:"name"`
+	Keywords []string `json:"keywords"` // weitere Namen im Absender (der Name selbst zählt immer)
+	Domains  []string `json:"domains"`
+}
+
+// Builtin: die fest eingebaute Liste (zur Anzeige in den Einstellungen).
+func Builtin() []Brand {
+	out := make([]Brand, len(builtin))
+	for i, b := range builtin {
+		out[i] = Brand{Name: b.label, Keywords: append([]string(nil), b.keywords...), Domains: append([]string(nil), b.domains...)}
+	}
+	return out
+}
+
+var active atomic.Pointer[[]*brand]
+
+func current() []*brand {
+	if p := active.Load(); p != nil {
+		return *p
+	}
+	return builtin
+}
+
+// SetCustom ergänzt die eingebaute Liste um eigene Einträge. Ein Eintrag mit
+// dem Namen einer eingebauten Marke erweitert diese (weitere echte Domains
+// oder Namen), statt sie zu ersetzen. Die Werte müssen geprüft sein (CleanBrand).
+func SetCustom(custom []Brand) {
+	list := make([]*brand, 0, len(builtin)+len(custom))
+	byName := map[string]*brand{}
+	for _, b := range builtin {
+		c := &brand{label: b.label, keywords: append([]string(nil), b.keywords...), domains: append([]string(nil), b.domains...)}
+		list = append(list, c)
+		byName[strings.ToLower(b.label)] = c
+	}
+	for _, cb := range custom {
+		kw := appendNew([]string{strings.ToLower(cb.Name)}, cb.Keywords...) // der Name selbst zählt immer
+		if b := byName[strings.ToLower(cb.Name)]; b != nil {
+			b.keywords = appendNew(b.keywords, kw...)
+			b.domains = appendNew(b.domains, cb.Domains...)
+			continue
+		}
+		b := &brand{label: cb.Name, keywords: kw, domains: append([]string(nil), cb.Domains...)}
+		list = append(list, b)
+		byName[strings.ToLower(cb.Name)] = b
+	}
+	active.Store(&list)
+}
+
+func appendNew(dst []string, vals ...string) []string {
+	for _, v := range vals {
+		found := false
+		for _, d := range dst {
+			if d == v {
+				found = true
+				break
+			}
+		}
+		if !found {
+			dst = append(dst, v)
+		}
+	}
+	return dst
+}
+
+const (
+	MaxBrands       = 300
+	maxBrandName    = 60
+	maxBrandItems   = 20
+	minKeywordRunes = 3
+)
+
+// CleanBrand prüft und vereinheitlicht einen eigenen Eintrag. Domains dürfen
+// auch als Adresse oder Link eingegeben werden ("info@firma.de", "https://www.firma.de/").
+func CleanBrand(b Brand) (Brand, error) {
+	var out Brand
+	out.Name = strings.Join(strings.Fields(b.Name), " ")
+	if out.Name == "" {
+		return out, errors.New("Bitte einen Namen angeben.")
+	}
+	if utf8.RuneCountInString(out.Name) > maxBrandName || hasControl(out.Name) {
+		return out, errors.New("Der Name darf höchstens 60 Zeichen lang sein.")
+	}
+	if len(b.Keywords) > maxBrandItems || len(b.Domains) > maxBrandItems {
+		return out, errors.New("Höchstens 20 Namen und 20 Domains pro Eintrag.")
+	}
+	for _, k := range b.Keywords {
+		k = strings.ToLower(strings.Join(strings.Fields(k), " "))
+		if k == "" {
+			continue
+		}
+		if utf8.RuneCountInString(k) < minKeywordRunes || utf8.RuneCountInString(k) > maxBrandName || hasControl(k) {
+			return out, fmt.Errorf("„%s“: Namen müssen 3 bis 60 Zeichen lang sein.", k)
+		}
+		out.Keywords = appendNew(out.Keywords, k)
+	}
+	if len(out.Keywords) == 0 && utf8.RuneCountInString(out.Name) < minKeywordRunes {
+		return out, errors.New("Der Name ist zu kurz für die Prüfung – bitte mindestens 3 Zeichen oder eigene Namen angeben.")
+	}
+	for _, d := range b.Domains {
+		if strings.TrimSpace(d) == "" {
+			continue
+		}
+		n, err := cleanDomain(d)
+		if err != nil {
+			return out, err
+		}
+		out.Domains = appendNew(out.Domains, n)
+	}
+	if len(out.Domains) == 0 {
+		return out, errors.New("Bitte mindestens eine echte Domain angeben, z. B. firma.de.")
+	}
+	return out, nil
+}
+
+func hasControl(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanDomain(raw string) (string, error) {
+	d := strings.ToLower(strings.TrimSpace(raw))
+	if i := strings.Index(d, "://"); i >= 0 {
+		d = d[i+3:]
+	}
+	if i := strings.LastIndex(d, "@"); i >= 0 {
+		d = d[i+1:]
+	}
+	if i := strings.IndexAny(d, "/?#:"); i >= 0 {
+		d = d[:i]
+	}
+	d = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(d, "*."), "www."), ".")
+	bad := fmt.Errorf("„%s“ ist keine gültige Domain (Beispiel: firma.de).", strings.TrimSpace(raw))
+	if a, err := idna.Lookup.ToASCII(d); err == nil {
+		d = a // Umlaut-Domains so speichern, wie sie in Mails ankommen (xn--…)
+	} else {
+		return "", bad
+	}
+	if !strings.Contains(d, ".") || len(d) > 253 || net.ParseIP(d) != nil {
+		return "", bad
+	}
+	for _, part := range strings.Split(d, ".") {
+		if part == "" || strings.HasPrefix(part, "-") || strings.HasSuffix(part, "-") {
+			return "", bad
+		}
+		for _, r := range part {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return "", bad
+			}
+		}
+	}
+	return d, nil
 }

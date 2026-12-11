@@ -53,6 +53,10 @@ Millisekunden antwortet.
   zeigt als ihr Ziel, gefährliche Anhänge und typische Formulierungen. In der Liste erscheint
   „Phishing?“, „Verdächtig“ oder „Spam?“. Bei starkem Verdacht wird die Mail als Text ohne anklickbare
   Links angezeigt, Bilder bleiben blockiert – auch bei „sicheren Absendern“.
+- **Bekannte Absender (Phishing-Schutz)** unter Einstellungen → Verwaltung: Zu den 24 eingebauten Marken
+  (Booking.com, Expedia, PayPal, Sparkasse …) eigene Einträge hinzufügen – Channel-Manager, Hotelsoftware,
+  Bank, Lieferanten – mit ihren echten Domains. Steht der Name im Absender, die Mail kommt aber von einer
+  anderen Domain, wird gewarnt. Mit Probefeld zum Ausprobieren. Nur Administratoren können die Liste ändern.
 - **Schnellaktionen beim Überfahren** einer Mail in der Liste: roter Knopf = in den Papierkorb,
   oranger Knopf = in den Spam-Ordner. Im Spam-Ordner holt der orange Knopf die Mail zurück in den
   Posteingang, im Papierkorb löscht der rote endgültig (mit Rückfrage). Auf Touch-Geräten erscheinen

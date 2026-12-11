@@ -365,3 +365,13 @@ legend { font-weight: 600; padding: 0 6px; }
 .rule-conds legend { padding: 0 4px; color: var(--muted); font-size: .9em; }
 .cond-row { display: grid; grid-template-columns: 170px 1fr auto; gap: 6px; }
 .rule-conds > button { justify-self: start; }
+
+/* Bekannte Absender */
+.set-panel .sender-list { max-height: 320px; }
+.sender-list small { color: var(--muted); overflow-wrap: anywhere; }
+.builtin-senders { margin-top: 18px; }
+.builtin-senders summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
+#sender-check { margin-bottom: 8px; }
+#sender-check input { flex: 1; }
+#sender-check-result .risk-banner { border: 1px solid var(--line); border-radius: 4px; }
+.risk-banner.ok { border-left: 4px solid #2e7d32; }
