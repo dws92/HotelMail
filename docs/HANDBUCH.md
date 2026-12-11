@@ -225,6 +225,22 @@ docker run --rm -it -v hotelmail-data:/data hotelmail user add -name anna -admin
 docker run -d --name hotelmail -p 127.0.0.1:8080:8080 -v hotelmail-data:/data -e HM_TRUST_PROXY=1 hotelmail
 ```
 
+### Als App installieren (Handy, Tablet, PC)
+
+HotelMail lässt sich wie eine App auf den Startbildschirm legen – mit eigenem Symbol (weißer
+Brief auf Marineblau) und ohne Browserleiste. Als Name erscheint der Hausname aus *Einstellungen
+→ Darstellung* (bei mehr als 12 Zeichen „HotelMail“).
+
+- **Android (Chrome)**: HotelMail öffnen → Menü ⋮ → *App installieren* bzw. *Zum Startbildschirm hinzufügen*.
+- **iPhone/iPad (Safari)**: HotelMail öffnen → Teilen-Symbol → *Zum Home-Bildschirm*.
+- **PC (Chrome/Edge)**: Symbol „Installieren“ rechts in der Adressleiste.
+
+Voraussetzung ist HTTPS mit einem Zertifikat, dem das Gerät vertraut: entweder ein eigenes
+Zertifikat (z. B. für `mail.ihr-hotel.de`) oder das selbst erzeugte, das auf dem Gerät installiert
+wurde (siehe oben). Mit einer bloß weggeklickten Zertifikatswarnung bietet Chrome nur eine
+Verknüpfung statt einer richtigen App an; das Symbol erscheint trotzdem. Das Symbol selbst wird
+mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
+
 ### Einstellungen (Umgebungsvariablen)
 
 Port und Abruf-Intervall lassen sich auch in der Oberfläche ändern (Einstellungen → System & Port); sie werden

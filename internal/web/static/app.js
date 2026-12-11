@@ -280,6 +280,10 @@ let brand = { name: "HotelMail", logo: "", showName: false };
 function applyBrand(b) {
   if (b && b.name) brand = b;
   document.title = brand.name;
+  // Name unter dem Symbol, wenn man die Seite auf dem iPhone zum Home-Bildschirm hinzufügt
+  // (kurz halten, wie im Manifest)
+  const appName = [...brand.name].length > 12 ? "HotelMail" : brand.name;
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute("content", appName);
   const parts = () => [
     brand.logo ? h("img", { class: "brand-logo", src: brand.logo, alt: brand.name }) : null,
     !brand.logo || brand.showName ? h("span", { class: "brand-name" }, brand.name) : null,

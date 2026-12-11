@@ -104,6 +104,10 @@ func (s *Server) Handler() http.Handler {
 		http.ServeFileFS(w, r, sub, "index.html")
 	})
 
+	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
+	mux.HandleFunc("GET /favicon.ico", rootIcon(sub, "favicon.ico"))
+	mux.HandleFunc("GET /apple-touch-icon.png", rootIcon(sub, "apple-touch-icon.png"))
+	mux.HandleFunc("GET /apple-touch-icon-precomposed.png", rootIcon(sub, "apple-touch-icon.png"))
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("GET /api/info", s.handleInfo)
 	mux.HandleFunc("GET /api/oidc/start", s.handleOIDCStart)
