@@ -531,6 +531,7 @@ func links(rawHTML, text string) []link {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return
 		}
+		u, _ = unwrapURL(u) // Schutz-Links (Sophos, Safe Links …): das echte Ziel prüfen
 		l := link{host: strings.ToLower(u.Hostname())}
 		if m := shownDomainRe.FindStringSubmatch(strings.TrimSpace(shownText)); m != nil {
 			l.shown = strings.ToLower(m[1])

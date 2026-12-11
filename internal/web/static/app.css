@@ -414,3 +414,18 @@ a.btn:hover { background: var(--hover); }
 .tls-info .fp { font-family: ui-monospace, Consolas, monospace; font-size: .9em; }
 .tls-info p { margin: 8px 0 0; }
 .tls-custom { display: grid; gap: 10px; }
+/* Phishing-Warnung einklappbar */
+.risk-toggle { margin-left: auto; padding: 1px 8px; font-size: .9em; color: inherit; background: transparent; border-color: currentColor; opacity: .8; }
+.risk-toggle:hover { opacity: 1; background: transparent; }
+.risk-banner.collapsed { padding-top: 5px; padding-bottom: 5px; }
+/* Anhänge einklappbar */
+.rd-attach.foldable { display: block; }
+.rd-attach .att-toggle { border: 0; background: transparent; padding: 2px 4px; margin: 0 0 4px -4px; color: var(--muted); font-size: .92em; }
+.rd-attach .att-toggle:hover { color: var(--text); background: transparent; }
+.rd-attach .att-caret { display: inline-block; width: 1.1em; }
+.rd-attach.folded { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.rd-attach.folded .att-toggle { margin: 0; flex: none; }
+.rd-attach .att-line { display: flex; gap: 6px; overflow: hidden; flex-wrap: nowrap; min-width: 0; flex: 1 1 auto; mask-image: linear-gradient(to right, #000 85%, transparent); }
+.rd-attach .att-line a { flex: none; }
+.rd-attach .att-all { display: flex; flex-wrap: wrap; gap: 6px; }
+.rd-attach .att-name { max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -797,11 +797,7 @@ function renderReader(data, images) {
     parts.push(h("div", { class: "rd-notice" }, "Der Absender hat diese Mail als wichtig gekennzeichnet.",
       h("button", { onclick: () => setPriority(m, 2).then(() => renderReader(data, images)) }, "Priorität „Hoch“ setzen")));
   }
-  if (data.attachments.length) {
-    parts.push(h("div", { class: "rd-attach" }, data.attachments.map((a) =>
-      h("a", { href: `/api/messages/${m.id}/attachments/${a.index}`, download: a.filename },
-        icon("clip"), a.filename, h("small", {}, fmtSize(a.size))))));
-  }
+  if (data.attachments.length) parts.push(attachBar(m, data.attachments));
   // Bildleiste wie in Outlook
   if (data.hasHtml) {
     const domain = "@" + (m.fromAddr.split("@")[1] || "");
@@ -2686,6 +2682,38 @@ function riskTag(m) {
   return null;
 }
 
+// Eingeklappte Warnungen (je Mail) und Anhangsleiste (allgemein) merkt sich der Browser.
+const riskCollapsed = new Set(loadPref("hm-risk-eingeklappt", []));
+function setRiskCollapsed(id, on) {
+  riskCollapsed.delete(id);
+  if (on) riskCollapsed.add(id);
+  savePref("hm-risk-eingeklappt", [...riskCollapsed].slice(-500));
+}
+function loadPref(key, def) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v ?? def; } catch (_) { return def; }
+}
+function savePref(key, v) {
+  try { localStorage.setItem(key, JSON.stringify(v)); } catch (_) { /* privater Modus */ }
+}
+
+// Anhangsleiste: bei vielen Dateien auf eine Zeile eingeklappt (eingebettete
+// Logos und Signaturbilder zeigt der Server ohnehin nicht als Anhang).
+const ATTACH_FOLD = 4;
+function attachBar(m, all) {
+  const chip = (a) => h("a", { href: `/api/messages/${m.id}/attachments/${a.index}`, download: a.filename, title: a.filename },
+    icon("clip"), h("span", { class: "att-name" }, a.filename), h("small", {}, fmtSize(a.size)));
+  if (all.length <= ATTACH_FOLD) return h("div", { class: "rd-attach" }, all.map(chip));
+  const open = loadPref("hm-anhaenge-offen", false); // einmal aufgeklappt, bleibt es so
+  const total = all.reduce((n, a) => n + (a.size || 0), 0);
+  const bar = h("div", { class: "rd-attach foldable" + (open ? "" : " folded") });
+  const toggle = h("button", { class: "att-toggle", "aria-expanded": String(open),
+    title: open ? "Anhänge auf eine Zeile verkleinern" : "Alle Anhänge anzeigen",
+    onclick: () => { savePref("hm-anhaenge-offen", !open); bar.replaceWith(attachBar(m, all)); } },
+    h("span", { class: "att-caret" }, open ? "▾" : "▸"), `${all.length} Anhänge · ${fmtSize(total)}`);
+  bar.append(toggle, h("div", { class: open ? "att-all" : "att-line" }, all.map(chip)));
+  return bar;
+}
+
 function riskBanner(data) {
   const r = data.risk;
   const m = data.message;
@@ -2701,12 +2729,22 @@ function riskBanner(data) {
   const cls = "risk-banner " + (phish ? (r.phish >= RISK_LIKELY ? "high" : "mid") : "spam");
   const fill = h("span", { class: "risk-fill" });
   fill.style.width = pct + "%";
+  const label = `${phish ? "Phishing" : "Spam"}-Risiko ${pct} %`;
+  // Eingeklappt bleibt eine schmale Zeile stehen – ganz verschwinden soll die Warnung nie.
+  if (riskCollapsed.has(m.id)) {
+    return h("div", { class: cls + " collapsed", role: "note" },
+      h("div", { class: "risk-head" },
+        h("strong", {}, level), h("span", { class: "risk-meter" }, label),
+        h("button", { class: "risk-toggle", title: "Warnung wieder vollständig anzeigen",
+          onclick: (e) => { setRiskCollapsed(m.id, false); e.target.closest(".risk-banner").replaceWith(riskBanner(data)); } }, "Details")));
+  }
   return h("div", { class: cls, role: "alert" },
     h("div", { class: "risk-head" },
       h("strong", {}, level),
       h("span", { class: "risk-meter", title: "Einschätzung anhand der unten genannten Hinweise" },
-        h("span", { class: "risk-bar" }, fill),
-        `${phish ? "Phishing" : "Spam"}-Risiko ${pct} %`)),
+        h("span", { class: "risk-bar" }, fill), label),
+      h("button", { class: "risk-toggle", title: "Warnung auf eine Zeile verkleinern (für diese Mail)",
+        onclick: (e) => { setRiskCollapsed(m.id, true); e.target.closest(".risk-banner").replaceWith(riskBanner(data)); } }, "Einklappen")),
     h("ul", {}, r.reasons.map((x) => h("li", {}, x))),
     phish ? h("p", {}, "Keine Links anklicken, keine Anhänge öffnen und keine Zugangs- oder Kartendaten eingeben. "
       + "Im Zweifel direkt beim Absender nachsehen – z. B. im Booking.com-Extranet über die gewohnte Adresse, nicht über diese Mail."

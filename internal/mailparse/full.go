@@ -94,7 +94,28 @@ func Parse(raw []byte) (*Parsed, error) {
 			idx++
 		}
 	}
+	markEmbedded(p)
 	return p, nil
+}
+
+// markEmbedded: Bilder, die im HTML-Text per cid: eingebunden sind (Logos,
+// Signaturbilder), gelten als eingebettet – auch wenn der Absender sie als
+// normalen Anhang markiert hat, wie es Outlook/Exchange oft tun. Sie erscheinen
+// dann im Text statt als lange Reihe „image001.png, image002.png …“ bei den
+// Anhängen. Nur Bilder: ein eingebundenes Programm o. ä. bleibt sichtbar.
+func markEmbedded(p *Parsed) {
+	if p.HTML == "" {
+		return
+	}
+	used := map[string]bool{}
+	for _, m := range cidRe.FindAllStringSubmatch(p.HTML, -1) {
+		used[strings.ToLower(m[2])] = true
+	}
+	for _, a := range p.Attachments {
+		if !a.Inline && a.contentID != "" && used[strings.ToLower(a.contentID)] && strings.HasPrefix(a.ContentType, "image/") {
+			a.Inline = true
+		}
+	}
 }
 
 // --- Sichere HTML-Anzeige ----------------------------------------------------
