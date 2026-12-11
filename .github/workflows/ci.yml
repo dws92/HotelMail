@@ -29,3 +29,68 @@ jobs:
       - run: go test ./...
       - name: Bekannte Sicherheitslücken (govulncheck)
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  # Windows-Dienst auf einem echten Windows prüfen: einrichten, Start, Absturz
+  # (Windows startet neu), zweiter Start wird abgewiesen, sauber stoppen, entfernen.
+  windows-dienst:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+      - name: Tests (Windows-spezifische Teile)
+        run: go test ./internal/instance/ ./internal/winsvc/ ./internal/update/ -run "Lock|Supervise" -count=1
+      - name: Bauen
+        run: go build -o C:\hm\hotelmail.exe ./cmd/hotelmail
+      - name: Dienst einrichten und prüfen
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Show-Log { if (Test-Path C:\hm\data\hotelmail.log) { Get-Content C:\hm\data\hotelmail.log -Tail 60 } }
+          function Wait-Http([int]$sec) {
+            for ($i = 0; $i -lt $sec; $i++) {
+              try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:8080/api/info; if ($r.StatusCode -eq 200) { return $true } } catch {}
+              Start-Sleep 1
+            }
+            return $false
+          }
+
+          C:\hm\hotelmail.exe dienst installieren --daten=C:\hm\data
+          if ($LASTEXITCODE -ne 0) { throw "Einrichten fehlgeschlagen" }
+          $svc = Get-CimInstance Win32_Service -Filter "Name='HotelMail'"
+          "Dienst: $($svc.State), Start: $($svc.StartMode), Konto: $($svc.StartName)"
+          if ($svc.StartName -ne 'NT SERVICE\HotelMail') { throw "falsches Dienstkonto: $($svc.StartName)" }
+          if (-not (Wait-Http 60)) { Show-Log; throw "HotelMail antwortet nicht" }
+          "OK: Webserver antwortet"
+
+          # zweiter Start mit demselben Datenordner wird abgewiesen
+          $env:HM_DATA_DIR = "C:\hm\data"
+          $out = & C:\hm\hotelmail.exe serve 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0 -or $out -notmatch "bereits") { throw "zweiter Start nicht abgewiesen: $out" }
+          "OK: zweiter Start abgewiesen"
+          Remove-Item Env:HM_DATA_DIR
+
+          # Absturz: Windows startet den Dienst neu
+          $svcPid = (Get-CimInstance Win32_Service -Filter "Name='HotelMail'").ProcessId
+          Get-CimInstance Win32_Process -Filter "ParentProcessId=$svcPid" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+          Stop-Process -Id $svcPid -Force
+          Start-Sleep 5
+          if (-not (Wait-Http 60)) { Show-Log; throw "nach Absturz nicht neu gestartet" }
+          "OK: nach Absturz neu gestartet"
+
+          # sauber stoppen und wieder starten
+          Stop-Service HotelMail
+          if ((Get-Service HotelMail).Status -ne 'Stopped') { throw "nicht gestoppt" }
+          Start-Service HotelMail
+          if (-not (Wait-Http 60)) { Show-Log; throw "Neustart fehlgeschlagen" }
+          "OK: Stoppen und Starten"
+
+          C:\hm\hotelmail.exe dienst entfernen
+          if ($LASTEXITCODE -ne 0) { throw "Entfernen fehlgeschlagen" }
+          if (Get-Service HotelMail -ErrorAction SilentlyContinue) { throw "Dienst noch vorhanden" }
+          "OK: entfernt"
+          Show-Log

@@ -3,6 +3,7 @@ package update
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -29,6 +30,28 @@ const ChildEnv = "HM_CHILD"
 //   - Stürzt eine neue Version innerhalb einer Minute ab, wird sie gesperrt und
 //     die vorherige Version gestartet.
 func Supervise(dataDir, current string, args []string, log *slog.Logger) int {
+	return SuperviseWith(SuperviseOptions{DataDir: dataDir, Current: current, Args: args, Log: log})
+}
+
+// SuperviseOptions für den Betrieb als Dienst (Windows-Dienst): Stop beendet den
+// Server sauber, Output nimmt dessen Ausgaben auf (z. B. eine Protokolldatei).
+type SuperviseOptions struct {
+	DataDir, Current string
+	Args             []string
+	Log              *slog.Logger
+	Stop             <-chan struct{}
+	Output           io.Writer
+}
+
+// StopEnv: Der Server beendet sich sauber, sobald seine Standardeingabe endet.
+// So hält der Starter ihn an – auch unter Windows, wo es keine Signale gibt.
+const StopEnv = "HM_STOP_ON_EOF"
+
+// stopGrace: so lange darf der Server zum Herunterfahren brauchen.
+const stopGrace = 20 * time.Second
+
+func SuperviseWith(o SuperviseOptions) int {
+	dataDir, current, args, log := o.DataDir, o.Current, o.Args, o.Log
 	self, err := os.Executable()
 	if err != nil {
 		log.Error("Programmpfad unbekannt", "err", err)
@@ -47,7 +70,10 @@ func Supervise(dataDir, current string, args []string, log *slog.Logger) int {
 			log.Info("starte aktualisierte Version", "version", ver)
 		}
 		start := time.Now()
-		code, err := run(bin, args, sigs)
+		code, err := run(bin, args, sigs, o.Stop, o.Output)
+		if stopped(o.Stop) {
+			return 0
+		}
 		switch {
 		case code == RestartCode:
 			log.Info("Neustart", "grund", "Update oder Neustart angefordert")
@@ -71,10 +97,40 @@ func Supervise(dataDir, current string, args []string, log *slog.Logger) int {
 	}
 }
 
-func run(bin string, args []string, sigs <-chan os.Signal) (int, error) {
+func stopped(stop <-chan struct{}) bool {
+	if stop == nil {
+		return false
+	}
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
+}
+
+func run(bin string, args []string, sigs <-chan os.Signal, stop <-chan struct{}, output io.Writer) (int, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if output != nil {
+		cmd.Stdout, cmd.Stderr = output, output
+	}
+	// Starter-Pfad und Datenordner weitergeben (der Server läuft nach einem Update
+	// aus data/updates und braucht beides, z. B. für die Dienst-Einrichtung).
 	cmd.Env = append(os.Environ(), ChildEnv+"=1")
+	if self, err := os.Executable(); err == nil {
+		cmd.Env = append(cmd.Env, LauncherEnv+"="+self)
+	}
+	var stdin io.WriteCloser
+	if stop != nil {
+		cmd.Env = append(cmd.Env, StopEnv+"=1")
+		cmd.Stdin = nil
+		p, err := cmd.StdinPipe()
+		if err != nil {
+			return 1, err
+		}
+		stdin = p
+	}
 	if err := cmd.Start(); err != nil {
 		return 1, err
 	}
@@ -87,6 +143,15 @@ func run(bin string, args []string, sigs <-chan os.Signal) (int, error) {
 				if runtime.GOOS != "windows" {
 					_ = cmd.Process.Signal(s)
 				}
+			case <-stop:
+				// Eingabe schließen = Bitte um sauberes Beenden; notfalls hart beenden.
+				_ = stdin.Close()
+				select {
+				case <-done:
+				case <-time.After(stopGrace):
+					_ = cmd.Process.Kill()
+				}
+				return
 			case <-done:
 				return
 			}
@@ -106,6 +171,9 @@ func run(bin string, args []string, sigs <-chan os.Signal) (int, error) {
 	}
 	return 0, nil
 }
+
+// LauncherEnv: Pfad des Starter-Programms (für den Server, der aus data/updates läuft).
+const LauncherEnv = "HM_LAUNCHER"
 
 // Supervised meldet, ob dieser Prozess vom Starter gestartet wurde (dann ist ein
 // Neustart nach einem Update möglich).

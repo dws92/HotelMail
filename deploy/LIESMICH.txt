@@ -55,8 +55,17 @@ HotelMail – Demo und Programm
    (8090 durch Ihren Port ersetzen). Bitte den Port freigeben, nicht das
    Programm: nach einem Update startet HotelMail aus data\updates.
 
+   AUTOMATISCH MIT WINDOWS STARTEN (empfohlen):
+   Einstellungen -> System & Port -> "Als Windows-Dienst einrichten".
+   Am Bildschirm des Servers erscheint die Windows-Abfrage "Möchten Sie
+   zulassen ..." - mit "Ja" bestätigen. Danach schließt sich das Fenster
+   und HotelMail läuft im Hintergrund: startet mit Windows (auch ohne
+   Anmeldung) und nach einem Absturz von selbst neu. Das Protokoll steht
+   dann in data\hotelmail.log.
+
    WICHTIG: Den Ordner "data" sichern (vor allem data/master.key).
-   Das Programm muss laufen, solange jemand damit arbeitet.
+   Ohne Windows-Dienst muss das Fenster offen bleiben, solange jemand
+   mit HotelMail arbeitet.
 
 3) UPDATES
 

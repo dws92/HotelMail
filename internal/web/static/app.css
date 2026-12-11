@@ -429,3 +429,6 @@ a.btn:hover { background: var(--hover); }
 .rd-attach .att-line a { flex: none; }
 .rd-attach .att-all { display: flex; flex-wrap: wrap; gap: 6px; }
 .rd-attach .att-name { max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.service-state p { margin: 0 0 6px; }
+.ok-line { color: var(--ok-fg); background: var(--ok-bg); padding: 6px 10px; border-radius: 4px; }
+.busy-line { color: var(--warn-fg); background: var(--warn-bg); padding: 6px 10px; border-radius: 4px; }

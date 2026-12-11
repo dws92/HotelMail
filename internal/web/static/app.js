@@ -2418,10 +2418,11 @@ function splitAddr(addr) {
 }
 
 async function openSystem() {
-  const [sys, idleCfg, upd, tls] = await Promise.all([api("GET", "/api/admin/system"), api("GET", "/api/admin/idle"),
-    api("GET", "/api/admin/update"), api("GET", "/api/admin/tls")]);
+  const [sys, idleCfg, upd, tls, dienst] = await Promise.all([api("GET", "/api/admin/system"), api("GET", "/api/admin/idle"),
+    api("GET", "/api/admin/update"), api("GET", "/api/admin/tls"), api("GET", "/api/admin/dienst")]);
   fillUpdate(upd);
   fillTLS(tls);
+  fillService(dienst);
   systemInfo = sys;
   const fi = $("#idle-admin-form");
   fi.minutes.value = idleCfg.minutes;
@@ -2476,6 +2477,66 @@ function systemWarning() {
   $("#system-warning").hidden = !w.length;
 }
 $("#system-form").host.addEventListener("change", systemWarning);
+// --- Windows-Dienst ---
+function fillService(d) {
+  const f = $("#service-form");
+  f.hidden = !d.available;
+  if (!d.available) return;
+  const box = $("#service-state");
+  const btn = $("#service-install");
+  btn.disabled = false;
+  showErr("#service-error", d.error ? new Error(d.error) : null);
+  if (d.isService) {
+    box.replaceChildren(
+      h("p", { class: "ok-line" }, "✓ HotelMail läuft als Windows-Dienst: startet automatisch mit dem Server – auch ohne Anmeldung – und nach einem Absturz neu."),
+      h("p", { class: "hint" }, `Dienstkonto: ${d.account || "NT SERVICE\\HotelMail"} (ohne Administratorrechte). Protokoll: Datei „hotelmail.log“ im Datenordner. ` +
+        "Zum Entfernen am Server eine Eingabeaufforderung als Administrator öffnen, in den HotelMail-Ordner wechseln und „hotelmail.exe dienst entfernen“ eingeben " +
+        "(Dateinamen ggf. anpassen, z. B. hotelmail_windows_amd64.exe)."));
+    btn.hidden = true;
+    return;
+  }
+  btn.hidden = !d.canInstall;
+  box.replaceChildren(
+    h("p", {}, d.installed
+      ? "Der Windows-Dienst ist eingerichtet, aber gestoppt – HotelMail läuft gerade in einem Fenster."
+      : "HotelMail läuft gerade in einem Fenster. Wird es geschlossen, meldet sich jemand ab oder startet der Server neu, ist HotelMail nicht erreichbar."),
+    h("p", { class: "hint" }, "Als Windows-Dienst startet HotelMail automatisch mit dem Server – auch ohne dass jemand angemeldet ist – und nach einem Absturz von selbst neu. " +
+      "Er läuft mit einem eigenen Konto ohne Administratorrechte, das nur auf den HotelMail-Ordner zugreifen darf. Updates funktionieren weiter wie gewohnt."),
+    h("p", { class: "hint" }, "Haben Sie HotelMail in der Aufgabenplanung eingetragen, diese Aufgabe danach bitte löschen."));
+  btn.textContent = d.installed ? "Dienst neu einrichten und starten" : "Als Windows-Dienst einrichten";
+}
+$("#service-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showErr("#service-error", null);
+  if (!confirm("Gleich erscheint AM BILDSCHIRM DES SERVERS die Windows-Abfrage „Möchten Sie zulassen, dass durch diese App Änderungen an Ihrem Gerät vorgenommen werden?“. " +
+    "Bitte dort mit „Ja“ bestätigen.\n\nDanach schließt sich das HotelMail-Fenster und HotelMail läuft als Windows-Dienst weiter. Fortfahren?")) return;
+  const btn = $("#service-install");
+  btn.disabled = true;
+  $("#service-state").replaceChildren(h("p", { class: "busy-line" }, "Warte auf die Bestätigung am Server … (die Windows-Abfrage erscheint dort am Bildschirm)"));
+  try {
+    await api("POST", "/api/admin/dienst/einrichten", {});
+    $("#service-state").replaceChildren(h("p", { class: "busy-line" }, "Eingerichtet – HotelMail startet jetzt als Windows-Dienst neu …"));
+    await waitForRestart();
+    location.reload();
+  } catch (err) {
+    showErr("#service-error", err);
+    fillService(await api("GET", "/api/admin/dienst").catch(() => ({ available: true, canInstall: true })));
+  }
+});
+
+// Wartet, bis der Server weg war und wieder antwortet (höchstens 2 Minuten).
+async function waitForRestart() {
+  let wasDown = false;
+  for (let i = 0; i < 120; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      const r = await fetch("/api/info", { cache: "no-store" });
+      if (r.ok && (wasDown || i > 15)) return;
+      if (!r.ok) wasDown = true;
+    } catch (_) { wasDown = true; }
+  }
+}
+
 // --- HTTPS ---
 let tlsInfo = null;
 function fillTLS(t) {

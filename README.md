@@ -44,6 +44,7 @@ kein Node.js. Starten, im Browser einrichten, fertig.
 - **Anmeldung über Authelia** (OpenID Connect, Zwei-Faktor) für den sicheren Zugriff aus dem Internet
 - **Automatische Abmeldung** nach Inaktivität: zentral vorgegeben, pro Mitarbeiter kürzer einstellbar
 - Eigener Name, Logo und Farben; hell/dunkel; Port und Abruf-Intervall in der Oberfläche änderbar
+- **Windows-Dienst per Klick**: startet mit dem Server, Neustart nach Absturz, eigenes Konto ohne Administratorrechte
 - **Als App installierbar** auf Android, iPhone/iPad und PC (eigenes Symbol, ohne Browserleiste)
 - **HTTPS eingebaut**: selbst erzeugtes oder eigenes Zertifikat, ohne zusätzlichen Webserver; belegte Ports werden automatisch umgangen
 

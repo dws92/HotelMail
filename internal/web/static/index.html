@@ -522,6 +522,12 @@
         <p id="system-error" class="error" hidden></p>
         <div class="actions"><button type="submit" class="primary">Übernehmen</button></div>
       </form>
+      <form id="service-form" class="set-form" hidden>
+        <h3>Automatischer Start (Windows-Dienst)</h3>
+        <div id="service-state" class="service-state"></div>
+        <p id="service-error" class="error" hidden></p>
+        <div class="actions"><button type="submit" class="primary" id="service-install">Als Windows-Dienst einrichten</button></div>
+      </form>
       <form id="tls-form" class="set-form" hidden>
         <h3>Verschlüsselung (HTTPS)</h3>
         <p class="hint">Damit sich Kollegen von anderen Rechnern anmelden können, braucht HotelMail HTTPS – sonst gingen

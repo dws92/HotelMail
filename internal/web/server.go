@@ -26,6 +26,9 @@ import (
 var staticFS embed.FS
 
 type Config struct {
+	Service  ServiceControl // Windows-Dienst (nil = nicht verfügbar)
+	Shutdown func()         // Server beenden (ohne Neustart), z. B. wenn der Dienst übernimmt
+
 	SecureCookies bool          // false nur für lokale Entwicklung ohne HTTPS
 	TrustProxy    bool          // X-Forwarded-For/X-Real-IP vom Reverse-Proxy übernehmen
 	SessionIdle   time.Duration // Abmeldung nach Inaktivität
@@ -175,6 +178,8 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/admin/accounts/test", s.handleTestAccount)
 	admin("DELETE /api/admin/accounts/{id}", s.handleDeleteAccount)
 	admin("GET /api/admin/system", s.handleSystem)
+	admin("GET /api/admin/dienst", s.handleServiceStatus)
+	admin("POST /api/admin/dienst/einrichten", s.handleServiceInstall)
 	admin("GET /api/admin/tls", s.handleTLS)
 	admin("POST /api/admin/tls", s.handleSaveTLS)
 	admin("GET /api/admin/tls/zertifikat", s.handleTLSCert)

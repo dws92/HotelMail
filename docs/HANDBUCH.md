@@ -225,6 +225,29 @@ docker run --rm -it -v hotelmail-data:/data hotelmail user add -name anna -admin
 docker run -d --name hotelmail -p 127.0.0.1:8080:8080 -v hotelmail-data:/data -e HM_TRUST_PROXY=1 hotelmail
 ```
 
+### Windows: als Dienst betreiben
+
+Im Fenster läuft HotelMail nur, solange das Fenster offen ist und jemand angemeldet ist. Als
+**Windows-Dienst** startet es mit dem Server – auch ohne Anmeldung – und nach einem Absturz neu
+(nach 10 s, 30 s, 60 s).
+
+**Einrichten**: *Einstellungen → System & Port → „Als Windows-Dienst einrichten“*. Am Bildschirm des
+Servers erscheint die Windows-Abfrage (UAC) – mit „Ja“ bestätigen. HotelMail
+
+- kopiert sich als `hotelmail-dienst.exe` neben den Datenordner (diese Kopie startet immer die
+  neueste geprüfte Version aus `data\updates` – Updates funktionieren wie gewohnt),
+- legt den Dienst „HotelMail“ mit dem eigenen Konto `NT SERVICE\HotelMail` an – ohne
+  Administratorrechte, mit Schreibrecht nur auf den Datenordner,
+- öffnet die Windows-Firewall für den Port, wenn HotelMail im Netzwerk erreichbar ist,
+- beendet das Fenster und startet den Dienst. Die Seite lädt danach von selbst neu.
+
+Die Ausgaben stehen dann in `data\hotelmail.log` (ab 10 MB wird die alte Datei zu
+`hotelmail.log.1`). Ein zusätzlicher Doppelklick auf die exe startet keinen zweiten Server, sondern
+meldet, dass HotelMail bereits läuft. Eine eventuell angelegte Aufgabe in der Aufgabenplanung bitte löschen.
+
+Auf der Kommandozeile (als Administrator): `hotelmail.exe dienst installieren`, `hotelmail.exe dienst
+status`, `hotelmail.exe dienst entfernen`.
+
 ### Als App installieren (Handy, Tablet, PC)
 
 HotelMail lässt sich wie eine App auf den Startbildschirm legen – mit eigenem Symbol (weißer

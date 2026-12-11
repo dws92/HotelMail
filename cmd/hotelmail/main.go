@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -31,11 +32,13 @@ import (
 
 	"hotelmail/internal/auth"
 	"hotelmail/internal/imapx"
+	"hotelmail/internal/instance"
 	"hotelmail/internal/secret"
 	"hotelmail/internal/store"
 	"hotelmail/internal/update"
 	"hotelmail/internal/version"
 	"hotelmail/internal/web"
+	"hotelmail/internal/winsvc"
 )
 
 // errRestart: Server wurde für einen Neustart beendet (nach einem Update).
@@ -99,6 +102,9 @@ func main() {
 	case "init":
 		err = cmdInit(cfg)
 	case "serve":
+		if winsvc.IsService() { // vom Windows-Dienst-Manager gestartet
+			os.Exit(runService(cfg))
+		}
 		// Der Starter startet den eigentlichen Server als eigenen Prozess – so kann
 		// nach einem Update neu gestartet werden (siehe internal/update).
 		if !update.Supervised() && os.Getenv("HM_NO_LAUNCHER") != "1" {
@@ -108,6 +114,8 @@ func main() {
 		if errors.Is(err, errRestart) {
 			os.Exit(update.RestartCode)
 		}
+	case "dienst", "service":
+		err = cmdService(cfg, os.Args[2:])
 	case "sync":
 		err = cmdSync(cfg, log)
 	case "version":
@@ -299,6 +307,9 @@ func usage() {
   user list          Benutzer anzeigen
   account add        Postfach anlegen   (siehe 'hotelmail account add -h')
   account list       Postfächer anzeigen
+  dienst installieren   als Windows-Dienst einrichten (Start mit Windows, Neustart bei Absturz)
+  dienst entfernen      Windows-Dienst entfernen
+  dienst status         Zustand des Windows-Dienstes
 
 Umgebungsvariablen: HM_DATA_DIR, HM_LISTEN, HM_SYNC_INTERVAL, HM_TRUST_PROXY,
 HM_INSECURE_COOKIES (nur Entwicklung), HM_ALLOW_INSECURE_IMAP, HM_MASTER_KEY, HM_DEBUG,
@@ -356,6 +367,18 @@ func cmdServe(cfg config, log *slog.Logger) error {
 			}
 		}
 	}
+	// Nur ein Server je Datenordner (z. B. nicht Windows-Dienst und zusätzlich ein Fenster)
+	if err := os.MkdirAll(cfg.dataDir, 0o700); err != nil {
+		return err
+	}
+	unlock, err := instance.Lock(cfg.dataDir)
+	if err != nil {
+		if errors.Is(err, instance.ErrRunning) {
+			return fmt.Errorf("%w.\nIm Browser öffnen: %s", err, runningHint(cfg))
+		}
+		return err
+	}
+	defer unlock()
 	st, box, err := openAll(cfg)
 	if err != nil {
 		return err
@@ -364,6 +387,10 @@ func cmdServe(cfg config, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	restart := false
+	if os.Getenv(update.StopEnv) == "1" {
+		// vom Windows-Dienst gestartet: Ende der Eingabe = sauber beenden
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); stop() }()
+	}
 
 	// Einstellungen aus der Oberfläche – Umgebungsvariablen haben Vorrang.
 	syncer := imapx.NewSyncer(st, box, log)
@@ -387,6 +414,8 @@ func cmdServe(cfg config, log *slog.Logger) error {
 			SelfUpdate: os.Getenv("HM_SELF_UPDATE") != "0",
 			Restart:    func() { restart = true; stop() },
 		},
+		Service:  serviceControl(cfg),
+		Shutdown: stop,
 	}, st, box, pool, syncer, log)
 	go srv.RunUpdates(ctx)
 	// Klartext aus älteren Versionen einmalig nachverschlüsseln (im Hintergrund)
