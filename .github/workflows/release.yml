@@ -1,0 +1,41 @@
+# Baut und signiert die Programme, sobald auf GitHub ein Release veröffentlicht wird
+# (Releases → „Draft a new release“ → Tag z. B. v1.2.0 → „Publish release“).
+# Die HotelMail-Server holen sich das Update danach selbst (siehe docs/UPDATES.md).
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write # Dateien an das Release hängen
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # kein Cache: jeder Release-Build startet sauber
+      - name: Prüfen
+        run: |
+          go vet ./...
+          go test ./...
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Bauen
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: scripts/release.sh "$TAG"
+      - name: Signieren
+        env:
+          HOTELMAIL_SIGNING_KEY: ${{ secrets.HOTELMAIL_SIGNING_KEY }}
+        run: go run ./cmd/hotelmail-sign sign out/SHA256SUMS
+      - name: An das Release hängen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"

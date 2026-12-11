@@ -6,6 +6,7 @@
 //	hotelmail account add -name "Hotel" -email info@hotel.de -imap-host mail.hotel.de -imap-user info@hotel.de -smtp-host mail.hotel.de
 //	hotelmail sync                         einmaliger Abgleich (z. B. für den Erstimport)
 //	hotelmail serve                        Webserver starten
+//	hotelmail version                      Versionsnummer anzeigen
 package main
 
 import (
@@ -29,8 +30,13 @@ import (
 	"hotelmail/internal/imapx"
 	"hotelmail/internal/secret"
 	"hotelmail/internal/store"
+	"hotelmail/internal/update"
+	"hotelmail/internal/version"
 	"hotelmail/internal/web"
 )
+
+// errRestart: Server wurde für einen Neustart beendet (nach einem Update).
+var errRestart = errors.New("Neustart")
 
 type config struct {
 	dataDir       string
@@ -89,9 +95,19 @@ func main() {
 	case "init":
 		err = cmdInit(cfg)
 	case "serve":
+		// Der Starter startet den eigentlichen Server als eigenen Prozess – so kann
+		// nach einem Update neu gestartet werden (siehe internal/update).
+		if !update.Supervised() && os.Getenv("HM_NO_LAUNCHER") != "1" {
+			os.Exit(update.Supervise(cfg.dataDir, version.Version, os.Args[1:], log))
+		}
 		err = cmdServe(cfg, log)
+		if errors.Is(err, errRestart) {
+			os.Exit(update.RestartCode)
+		}
 	case "sync":
 		err = cmdSync(cfg, log)
+	case "version":
+		fmt.Println("HotelMail", version.Version)
 	case "user":
 		err = cmdUser(cfg, os.Args[2:])
 	case "account":
@@ -117,6 +133,7 @@ func usage() {
 
   init               Datenverzeichnis und Verschlüsselungsschlüssel anlegen
   serve              Webserver starten
+  version            Versionsnummer anzeigen
   sync               einmaliger Abgleich aller Postfächer
   user add           Benutzer anlegen   (-name, -display, -admin)
   user passwd        Passwort ändern    (-name)
@@ -187,6 +204,7 @@ func cmdServe(cfg config, log *slog.Logger) error {
 	defer st.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	restart := false
 
 	// Einstellungen aus der Oberfläche – Umgebungsvariablen haben Vorrang.
 	syncer := imapx.NewSyncer(st, box, log)
@@ -204,7 +222,14 @@ func cmdServe(cfg config, log *slog.Logger) error {
 		SecureCookies: cfg.secureCookies, TrustProxy: cfg.trustProxy,
 		SessionIdle: cfg.sessionIdle, AllowInsecure: cfg.allowInsecure, SyncLocked: cfg.syncLocked,
 		ForcePasswordLogin: cfg.passwordLogin,
+		Update: web.UpdateOptions{
+			DataDir: cfg.dataDir, Repo: os.Getenv("HM_UPDATE_REPO"), API: os.Getenv("HM_UPDATE_API"),
+			// HM_SELF_UPDATE=0 (z. B. im Docker-Image): Updates nur anzeigen
+			SelfUpdate: os.Getenv("HM_SELF_UPDATE") != "0",
+			Restart:    func() { restart = true; stop() },
+		},
 	}, st, box, pool, syncer, log)
+	go srv.RunUpdates(ctx)
 	// Klartext aus älteren Versionen einmalig nachverschlüsseln (im Hintergrund)
 	go func() {
 		if n, err := st.EncryptExisting(ctx); err != nil {
@@ -252,7 +277,7 @@ func cmdServe(cfg config, log *slog.Logger) error {
 		log.Warn("HM_INSECURE_COOKIES=1: Cookies ohne Secure-Flag – nur für lokale Tests verwenden!")
 	}
 	url := "http://" + strings.Replace(lst.Addr(), "0.0.0.0", "127.0.0.1", 1)
-	log.Info("HotelMail läuft", "adresse", url)
+	log.Info("HotelMail läuft", "adresse", url, "version", version.Version)
 	if n, err := st.CountUsers(ctx); err == nil && n == 0 {
 		code := srv.EnableSetup()
 		fmt.Fprintf(os.Stderr, "\n  ┌──────────────────────────────────────────────────┐\n"+
@@ -263,6 +288,9 @@ func cmdServe(cfg config, log *slog.Logger) error {
 	}
 	if err := lst.Wait(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	if restart {
+		return errRestart
 	}
 	return nil
 }

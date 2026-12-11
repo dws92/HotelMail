@@ -519,6 +519,31 @@
         <p id="idle-admin-error" class="error" hidden></p>
         <div class="actions"><button type="submit" class="primary">Speichern</button></div>
       </form>
+      <form id="update-form" class="set-form">
+        <h3>Updates</h3>
+        <p id="update-current" class="hint"></p>
+        <div id="update-latest"></div>
+        <p id="update-note" class="warn" hidden></p>
+        <div class="grid2">
+          <label>Neue Versionen
+            <select name="mode">
+              <option value="notify">nur anzeigen (Administrator installiert)</option>
+              <option value="auto">automatisch installieren (nachts)</option>
+              <option value="off">nicht nach Updates suchen</option>
+            </select>
+          </label>
+          <label>Automatisch frühestens … Tage nach Veröffentlichung<input name="delayDays" type="number" min="0" max="60" required></label>
+        </div>
+        <p class="hint">Installiert wird nur, was mit dem Schlüssel des Projekts unterschrieben ist. Die Wartezeit gibt Zeit,
+          ein fehlerhaftes Update zurückzuziehen, bevor es bei Ihnen ankommt. Der Neustart dauert wenige Sekunden;
+          angemeldete Mitarbeiter bleiben angemeldet. Startet eine neue Version nicht, läuft automatisch wieder die vorherige.</p>
+        <p id="update-error" class="error" hidden></p>
+        <div class="actions">
+          <button type="button" id="update-check" class="ghost">Jetzt suchen</button>
+          <button type="button" id="update-install" class="ghost" hidden>Jetzt installieren</button>
+          <button type="submit" class="primary">Speichern</button>
+        </div>
+      </form>
     </div>
 
     </div>

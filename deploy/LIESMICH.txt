@@ -1,0 +1,58 @@
+HotelMail – Demo und Programm
+==============================
+
+1) DEMO STARTEN (ohne echtes Postfach, mit Beispielmails)
+
+   Windows:  Doppelklick auf hotelmail-demo.exe
+             (Warnung "Der Computer wurde durch Windows geschützt":
+              "Weitere Informationen" -> "Trotzdem ausführen")
+   Mac:      Terminal im Ordner öffnen, dann:
+                 xattr -d com.apple.quarantine hotelmail-demo hotelmail
+                 ./hotelmail-demo
+   Linux:    ./hotelmail-demo
+
+   Dann im Browser öffnen:  http://127.0.0.1:8080
+   Anmeldung:               demo  /  demo-passwort
+   Beenden:                 Fenster schließen bzw. Strg+C
+
+   Die Demo hat eigene Test-Mailserver eingebaut. Gesendete Mails gehen
+   nirgendwohin, beim Beenden ist alles wieder weg.
+
+2) MIT ECHTEM POSTFACH
+
+   Windows:  Doppelklick auf hotelmail.exe
+   Mac:      ./hotelmail        Linux: ./hotelmail
+
+   Beim ersten Start legt HotelMail neben dem Programm den Ordner "data"
+   an und zeigt im Fenster einen EINRICHTUNGSCODE, z. B. K7QF-9XZP.
+
+   a) Browser öffnen:  http://127.0.0.1:8080
+   b) Einrichtungscode eingeben und den ersten Administrator anlegen
+   c) "Einstellungen" (oben rechts) -> Postfächer:
+      Server, Benutzername und Passwort eintragen (dieselben wie in
+      Outlook), "Verbindung testen", "Speichern".
+      Bei Plesk meist: Server mail.ihre-domain.de, SSL/TLS, Port 993
+      (Eingang) und 465 (Ausgang), Benutzer = E-Mail-Adresse.
+   d) Unter "Absender & Signaturen" die Signatur anlegen,
+      unter "Benutzer" die Kollegen.
+
+   Der Port lässt sich unter Einstellungen -> System & Port ändern.
+   Ist 8080 schon belegt (Fehlermeldung im Fenster), einmalig in der
+   Eingabeaufforderung bzw. im Terminal im Programmordner starten:
+       Windows:    set HM_LISTEN=127.0.0.1:8090
+                   hotelmail.exe
+       Mac/Linux:  HM_LISTEN=127.0.0.1:8090 ./hotelmail
+   und http://127.0.0.1:8090 öffnen.
+
+   WICHTIG: Den Ordner "data" sichern (vor allem data/master.key).
+   Das Programm muss laufen, solange jemand damit arbeitet.
+
+3) UPDATES
+
+   HotelMail sucht selbst nach neuen Versionen (Einstellungen -> System &
+   Port -> Updates). Je nach Einstellung wird ein Update nur angezeigt oder
+   nachts automatisch installiert. Installiert wird nur, was mit dem
+   Schlüssel des Projekts unterschrieben ist. Die neue Version liegt danach
+   im Ordner data/updates – das Programm hier im Ordner bleibt unverändert.
+   Startet eine neue Version nicht, nimmt HotelMail automatisch wieder die
+   vorherige.

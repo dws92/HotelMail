@@ -87,6 +87,19 @@ lassen sich mit `GOOS`/`GOARCH` ohne Weiteres erzeugen; ein Dockerfile liegt bei
 
 ---
 
+## Updates
+
+HotelMail aktualisiert sich selbst: Wird auf GitHub ein neues Release veröffentlicht, baut und
+signiert GitHub Actions die Programme, und jeder Server holt sich das Update – je nach Einstellung
+nur als Hinweis für den Administrator oder automatisch nachts nach einer Wartezeit. Installiert wird
+nur, was mit dem Projektschlüssel unterschrieben ist; startet eine neue Version nicht, läuft
+automatisch wieder die vorherige. Bibliotheken hält Dependabot aktuell – mit 14 Tagen Wartezeit
+gegen gehackte Pakete, Sicherheitskorrekturen sofort.
+
+➡ **Einrichtung und Ablauf: [docs/UPDATES.md](docs/UPDATES.md)**
+
+---
+
 ## Sicherheit und Datenschutz
 
 - **Go statt PHP**: speichersicher, statisch gebaut, wenige gut gepflegte Abhängigkeiten

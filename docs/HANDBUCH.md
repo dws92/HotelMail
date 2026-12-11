@@ -241,6 +241,9 @@ das Sitzungs-Cookie wird aus Sicherheitsgründen nie über unverschlüsseltes `h
 | `HM_DATA_DIR` | `./data` | Datenverzeichnis (DB + Schlüssel) |
 | `HM_LISTEN` | `127.0.0.1:8080` | Adresse des Webservers (sperrt die Einstellung in der Oberfläche) |
 | `HM_SYNC_INTERVAL` | `2m` | Abruf-Intervall (sperrt die Einstellung in der Oberfläche) |
+| `HM_SELF_UPDATE` | – | `0` = Updates nur anzeigen, nie installieren (siehe [UPDATES.md](UPDATES.md)) |
+| `HM_NO_LAUNCHER` | – | `1` = ohne Starter-Prozess (dann kein Neustart nach Updates) |
+| `HM_UPDATE_REPO` | `dws92/HotelMail` | GitHub-Repository für Updates |
 | `HM_SESSION_IDLE` | `10h` | Abmeldung nach Inaktivität, solange in den Einstellungen nichts festgelegt ist |
 | `HM_TRUST_PROXY` | – | `1` = Client-IP vom Reverse-Proxy übernehmen |
 | `HM_MASTER_KEY` | – | Schlüssel statt Datei (z. B. aus einem Secret-Store) |

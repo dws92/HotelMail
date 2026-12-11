@@ -19,6 +19,7 @@ import (
 	"hotelmail/internal/imapx"
 	"hotelmail/internal/secret"
 	"hotelmail/internal/store"
+	"hotelmail/internal/update"
 )
 
 //go:embed static
@@ -34,6 +35,7 @@ type Config struct {
 	// ForcePasswordLogin (HM_PASSWORD_LOGIN=1): Passwort-Anmeldung immer erlauben –
 	// Notzugang, falls Authelia ausfällt.
 	ForcePasswordLogin bool
+	Update             UpdateOptions
 }
 
 type Server struct {
@@ -52,6 +54,7 @@ type Server struct {
 	oidc      oidcState
 	setupMu   sync.Mutex
 	setupCode string // Ersteinrichtung im Browser, solange gesetzt
+	upd       updateState
 }
 
 func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer *imapx.Syncer, log *slog.Logger) *Server {
@@ -68,6 +71,11 @@ func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer 
 		cache:   newMsgCache(64 << 20),
 	}
 	s.oidc.pending = map[string]pendingLogin{}
+	repo := cfg.Update.Repo
+	if repo == "" {
+		repo = update.DefaultRepo
+	}
+	s.upd.client = &update.Client{Repo: repo, APIBase: cfg.Update.API}
 	s.loadSenderList(context.Background())
 	return s
 }
@@ -162,6 +170,10 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/admin/accounts/test", s.handleTestAccount)
 	admin("DELETE /api/admin/accounts/{id}", s.handleDeleteAccount)
 	admin("GET /api/admin/system", s.handleSystem)
+	admin("GET /api/admin/update", s.handleUpdateStatus)
+	admin("POST /api/admin/update/check", s.handleUpdateCheck)
+	admin("POST /api/admin/update/settings", s.handleUpdateSettings)
+	admin("POST /api/admin/update/install", s.handleUpdateInstall)
 	admin("POST /api/admin/system", s.handleSaveSystem)
 	admin("POST /api/admin/brand", s.handleSaveBrand)
 	admin("POST /api/admin/brand/logo", s.handleUploadLogo)

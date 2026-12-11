@@ -1,0 +1,36 @@
+# Bibliotheken aktuell halten – mit Wartezeit gegen Angriffe über die Lieferkette:
+# Eine neue Version wird erst 14 Tage nach ihrer Veröffentlichung vorgeschlagen.
+# Wird eine Bibliothek gehackt und eine Schadversion veröffentlicht, ist sie in
+# dieser Zeit meist längst entdeckt und zurückgezogen.
+#
+# Sicherheitskorrekturen (Dependabot security updates, in den Repository-
+# Einstellungen unter „Code security“ einschalten) kommen OHNE Wartezeit –
+# eine bekannte Lücke offen zu lassen wäre gefährlicher.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      bibliotheken:
+        patterns: ["*"]
+    commit-message:
+      prefix: "Bibliotheken"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14

@@ -264,6 +264,11 @@ async function start() {
   applyBrand(me.brand);
   setupIdle(me.idle);
   await initAccounts();
+  if (state.me.role === "admin") {
+    api("GET", "/api/admin/update").then((u) => {
+      if (u.available && !u.installed) status(`Neue HotelMail-Version ${u.latest.tag} verfügbar – Einstellungen → System & Port`);
+    }).catch(() => {});
+  }
   const tab = location.hash.match(/^#einstellungen(?:\/(\w+))?/);
   if (tab) openSettings(tab[1] || "");
   else if (!state.accounts.length && state.me.role === "admin") openSettings("postfaecher");
@@ -2413,7 +2418,8 @@ function splitAddr(addr) {
 }
 
 async function openSystem() {
-  const [sys, idleCfg] = await Promise.all([api("GET", "/api/admin/system"), api("GET", "/api/admin/idle")]);
+  const [sys, idleCfg, upd] = await Promise.all([api("GET", "/api/admin/system"), api("GET", "/api/admin/idle"), api("GET", "/api/admin/update")]);
+  fillUpdate(upd);
   systemInfo = sys;
   const fi = $("#idle-admin-form");
   fi.minutes.value = idleCfg.minutes;
@@ -2452,6 +2458,78 @@ function systemWarning() {
   $("#system-warning").hidden = !w.length;
 }
 $("#system-form").host.addEventListener("change", systemWarning);
+// --- Updates ---
+function fillUpdate(u) {
+  const f = $("#update-form");
+  f.mode.value = u.mode;
+  f.delayDays.value = u.delayDays;
+  $("#update-current").textContent = `Installiert: ${u.version === "dev" ? "eigener Build (dev)" : u.version}` +
+    (u.lastCheck ? ` · zuletzt gesucht ${fmtStamp(u.lastCheck)}` : "");
+  const notes = [];
+  if (!u.official) notes.push("Dieses Programm wurde selbst gebaut (Version „dev“) und aktualisiert sich nicht selbst.");
+  else if (!u.keys) notes.push("Im Programm ist noch kein Signaturschlüssel hinterlegt – Updates werden nur angezeigt (siehe docs/UPDATES.md).");
+  else if (!u.selfUpdate) notes.push("Selbst-Update ist abgeschaltet (z. B. im Docker-Container) – bitte das Image aktualisieren.");
+  if (u.error) notes.push("Suche fehlgeschlagen: " + u.error);
+  if (u.bad) notes.push(`Version ${u.latest.tag} ist nach dem Start abgestürzt und wurde gesperrt – es läuft die vorherige Version.`);
+  $("#update-note").textContent = notes.join(" ");
+  $("#update-note").hidden = !notes.length;
+  const box = $("#update-latest");
+  const l = u.latest;
+  if (u.installed) {
+    box.replaceChildren(h("p", { class: "ok" }, `Version ${u.installed} ist heruntergeladen und geprüft` +
+      (u.supervised ? " – HotelMail startet neu …" : " und wird beim nächsten Start von HotelMail aktiv.")));
+  } else if (u.available) {
+    box.replaceChildren(h("div", { class: "update-box" },
+      h("p", {}, h("b", {}, `Neue Version ${l.tag}`), ` vom ${fmtDate(l.published, false)}`,
+        !l.ready ? " – wird auf GitHub gerade noch gebaut" : u.mode === "auto" && u.dueAt ? ` · wird automatisch installiert ab ${fmtStamp(u.dueAt)} (nachts)` : "",
+        " · ", h("a", { href: l.url, target: "_blank", rel: "noopener noreferrer" }, "auf GitHub ansehen")),
+      l.notes ? h("pre", { class: "update-notes" }, l.notes) : null));
+  } else {
+    box.replaceChildren(h("p", { class: "hint" }, l ? `Aktuell – neueste Version ist ${l.tag}.` : u.mode === "off" ? "" : "Noch nicht gesucht."));
+  }
+  $("#update-install").hidden = !(u.available && u.canInstall && l.ready && !u.installed);
+  $("#update-install").disabled = u.installing;
+  showErr("#update-error", null);
+}
+
+$("#update-check").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  try { fillUpdate(await api("POST", "/api/admin/update/check")); } catch (err) { showErr("#update-error", err); }
+  e.target.disabled = false;
+});
+
+$("#update-install").addEventListener("click", async (e) => {
+  if (!confirm("Update jetzt installieren? HotelMail startet danach neu – alle Kollegen sind für wenige Sekunden nicht verbunden.")) return;
+  const btn = e.target;
+  btn.disabled = true;
+  btn.textContent = "Lädt und prüft …";
+  try {
+    const before = (await api("GET", "/api/admin/update")).version;
+    const r = await api("POST", "/api/admin/update/install");
+    if (!r.restarting) { fillUpdate(await api("GET", "/api/admin/update")); return; }
+    status("Update installiert – HotelMail startet neu …");
+    // Warten, bis die neue Version antwortet, dann neu laden
+    for (let i = 0; i < 90; i++) {
+      await new Promise((res) => setTimeout(res, 2000));
+      try {
+        const u = await api("GET", "/api/admin/update");
+        if (u.version !== before) { location.reload(); return; }
+      } catch (_) { /* startet gerade */ }
+    }
+    status("HotelMail antwortet nicht mehr – bitte im Fenster bzw. Protokoll des Servers nachsehen.", true);
+  } catch (err) { showErr("#update-error", err); }
+  finally { btn.disabled = false; btn.textContent = "Jetzt installieren"; }
+});
+
+$("#update-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    fillUpdate(await api("POST", "/api/admin/update/settings", { mode: f.mode.value, delayDays: +f.delayDays.value }, true));
+    status("Update-Einstellungen gespeichert");
+  } catch (err) { showErr("#update-error", err); }
+});
+
 $("#idle-admin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
