@@ -257,6 +257,19 @@ selbst mit (Einstellungen → System & Port → *Verschlüsselung (HTTPS)*):
 wird auf `https://` umgeleitet; am HotelMail-Rechner selbst bleibt `http://127.0.0.1:…` ohne
 Zertifikatswarnung möglich. Die Kollegen öffnen also z. B. `https://rezeption-pc:8080`.
 
+**Windows-Firewall**: Windows Server (und Windows ohne Administratorrechte) fragt nicht von selbst
+nach. Den **Port** freigeben – nicht das Programm, denn nach einem Update läuft HotelMail aus
+`data\updates\…` und eine Programm-Regel griffe nicht mehr. In einer Eingabeaufforderung als
+Administrator:
+
+```
+netsh advfirewall firewall add rule name="HotelMail" dir=in action=allow protocol=TCP localport=8090 profile=private,domain
+```
+
+Ist das Netzwerk in Windows als „Öffentlich“ eingestuft, gilt die Regel dort nicht: in PowerShell
+mit `Get-NetConnectionProfile` prüfen und das Hausnetz mit
+`Set-NetConnectionProfile -InterfaceAlias "Ethernet" -NetworkCategory Private` als privat einstufen.
+
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `HM_DATA_DIR` | `./data` | Datenverzeichnis (DB + Schlüssel) |

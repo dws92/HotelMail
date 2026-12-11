@@ -2466,7 +2466,7 @@ function systemWarning() {
   if (f.host.value !== "127.0.0.1" && f.host.value !== "localhost") {
     const https = systemInfo?.scheme === "https";
     const name = systemInfo?.hostname || "<Rechnername>";
-    w.push(`Im Netzwerk erreichbar: Kollegen öffnen dann ${https ? "https" : "http"}://${name}:${f.port.value}. Die Windows-Firewall fragt beim ersten Mal nach – „Private Netzwerke“ zulassen.`);
+    w.push(`Im Netzwerk erreichbar: Kollegen öffnen dann ${https ? "https" : "http"}://${name}:${f.port.value}. Unter Windows den Port ${f.port.value} in der Firewall freigeben (Windows Server fragt nicht von selbst nach – Befehl siehe Handbuch).`);
     if (!https && systemInfo?.secureCookies && !systemInfo?.trustProxy)
       w.push("HTTPS ist ausgeschaltet: Von anderen Rechnern klappt die Anmeldung so nicht. Bitte unten „Verschlüsselung (HTTPS)“ einschalten.");
   }

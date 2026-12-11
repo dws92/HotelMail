@@ -47,8 +47,13 @@ HotelMail – Demo und Programm
    Aufruf warnt der Browser einmal ("Erweitert" -> "Weiter zu ..."). Ohne
    Warnung: dort "Zertifikat herunterladen" und auf jedem Arbeitsplatz
    per Doppelklick unter "Vertrauenswürdige Stammzertifizierungsstellen"
-   (Lokaler Computer) installieren. Die Windows-Firewall fragt beim ersten
-   Mal nach: für "Private Netzwerke" zulassen.
+   (Lokaler Computer) installieren.
+
+   Windows-Firewall: Den Port freigeben (Windows Server fragt NICHT von
+   selbst nach). Eingabeaufforderung "Als Administrator ausführen":
+       netsh advfirewall firewall add rule name="HotelMail" dir=in action=allow protocol=TCP localport=8090 profile=private,domain
+   (8090 durch Ihren Port ersetzen). Bitte den Port freigeben, nicht das
+   Programm: nach einem Update startet HotelMail aus data\updates.
 
    WICHTIG: Den Ordner "data" sichern (vor allem data/master.key).
    Das Programm muss laufen, solange jemand damit arbeitet.
