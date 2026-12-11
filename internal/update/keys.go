@@ -7,4 +7,6 @@ package update
 // Schlüsselwechsel: neuen Schlüssel hier zusätzlich eintragen, mit dem ALTEN
 // Schlüssel ein Release signieren, erst danach den alten entfernen.
 // Ist die Liste leer, installiert HotelMail keine Updates (zeigt sie nur an).
-var TrustedKeys = []string{}
+var TrustedKeys = []string{
+	"/GjhvsXN6E/Vn9VvxMkwHaMdVm3ktHfLVz9gkWu4M8k=", // eingerichtet am 11.12.2026
+}

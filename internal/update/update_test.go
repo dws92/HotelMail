@@ -2,7 +2,9 @@ package update
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -230,5 +232,18 @@ func TestPrune(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "v1.3.0" {
 		t.Fatalf("alte Versionen nicht aufgeräumt: %v", names)
+	}
+}
+
+// Ein Tippfehler im eingebauten Schlüssel würde alle Updates blockieren.
+func TestTrustedKeysValid(t *testing.T) {
+	if len(TrustedKeys) == 0 {
+		t.Fatal("kein Signaturschlüssel eingebaut")
+	}
+	for _, k := range TrustedKeys {
+		raw, err := base64.StdEncoding.DecodeString(k)
+		if err != nil || len(raw) != ed25519.PublicKeySize {
+			t.Errorf("ungültiger Schlüssel %q", k)
+		}
 	}
 }
