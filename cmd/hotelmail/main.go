@@ -42,6 +42,7 @@ type config struct {
 	sessionIdle   time.Duration
 	listenLocked  bool // HM_LISTEN gesetzt -> Port in der Oberfläche nicht änderbar
 	syncLocked    bool
+	passwordLogin bool // HM_PASSWORD_LOGIN=1: Notzugang mit Passwort, auch wenn nur Authelia erlaubt ist
 }
 
 func env(key, def string) string {
@@ -69,6 +70,7 @@ func loadConfig() config {
 		sessionIdle:   dur("HM_SESSION_IDLE", 10*time.Hour),
 		listenLocked:  strings.TrimSpace(os.Getenv("HM_LISTEN")) != "",
 		syncLocked:    os.Getenv("HM_SYNC_INTERVAL") != "",
+		passwordLogin: env("HM_PASSWORD_LOGIN", "") == "1",
 	}
 }
 
@@ -123,7 +125,8 @@ func usage() {
   account list       Postfächer anzeigen
 
 Umgebungsvariablen: HM_DATA_DIR, HM_LISTEN, HM_SYNC_INTERVAL, HM_TRUST_PROXY,
-HM_INSECURE_COOKIES (nur Entwicklung), HM_ALLOW_INSECURE_IMAP, HM_MASTER_KEY, HM_DEBUG`)
+HM_INSECURE_COOKIES (nur Entwicklung), HM_ALLOW_INSECURE_IMAP, HM_MASTER_KEY, HM_DEBUG,
+HM_PASSWORD_LOGIN=1 (Notzugang mit Passwort, falls Authelia ausfällt)`)
 	os.Exit(2)
 }
 
@@ -199,6 +202,7 @@ func cmdServe(cfg config, log *slog.Logger) error {
 	srv := web.New(web.Config{
 		SecureCookies: cfg.secureCookies, TrustProxy: cfg.trustProxy,
 		SessionIdle: cfg.sessionIdle, AllowInsecure: cfg.allowInsecure, SyncLocked: cfg.syncLocked,
+		ForcePasswordLogin: cfg.passwordLogin,
 	}, st, box, pool, syncer, log)
 	go syncer.Run(ctx) // erst jetzt: Server hat die Liste bekannter Absender geladen
 	lst := web.NewListener(srv.Handler(), log)

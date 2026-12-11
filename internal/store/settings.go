@@ -32,13 +32,14 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 // AdminUser ist die ausführliche Sicht für die Verwaltung.
 type AdminUser struct {
 	User
-	CreatedAt int64 `json:"createdAt"`
-	LastSeen  int64 `json:"lastSeen"`
+	CreatedAt  int64 `json:"createdAt"`
+	LastSeen   int64 `json:"lastSeen"`
+	OIDCLinked bool  `json:"oidcLinked"` // mit Authelia-Konto verknüpft
 }
 
 func (s *Store) ListUsersAdmin(ctx context.Context) ([]AdminUser, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT u.id,u.username,u.display_name,u.role,u.disabled,u.position,u.phone,u.email,u.created_at,
-		COALESCE((SELECT max(last_seen) FROM sessions WHERE user_id=u.id),0)
+		COALESCE((SELECT max(last_seen) FROM sessions WHERE user_id=u.id),0), u.oidc_sub<>''
 		FROM users u ORDER BY u.disabled, u.display_name COLLATE NOCASE`)
 	if err != nil {
 		return nil, err
@@ -47,7 +48,7 @@ func (s *Store) ListUsersAdmin(ctx context.Context) ([]AdminUser, error) {
 	var out []AdminUser
 	for rows.Next() {
 		var u AdminUser
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.CreatedAt, &u.LastSeen); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.CreatedAt, &u.LastSeen, &u.OIDCLinked); err != nil {
 			return nil, err
 		}
 		out = append(out, u)

@@ -53,6 +53,8 @@ Millisekunden antwortet.
   zeigt als ihr Ziel, gefährliche Anhänge und typische Formulierungen. In der Liste erscheint
   „Phishing?“, „Verdächtig“ oder „Spam?“. Bei starkem Verdacht wird die Mail als Text ohne anklickbare
   Links angezeigt, Bilder bleiben blockiert – auch bei „sicheren Absendern“.
+- **Anmeldung über Authelia** (OpenID Connect) mit zweitem Faktor – für den sicheren Zugriff über das
+  Internet. Einrichtung in den Einstellungen, Passwort-Anmeldung danach abschaltbar (siehe unten).
 - **Bekannte Absender (Phishing-Schutz)** unter Einstellungen → Verwaltung: Zu den 24 eingebauten Marken
   (Booking.com, Expedia, PayPal, Sparkasse …) eigene Einträge hinzufügen – Channel-Manager, Hotelsoftware,
   Bank, Lieferanten – mit ihren echten Domains. Steht der Name im Absender, die Mail kommt aber von einer
@@ -210,6 +212,36 @@ das Sitzungs-Cookie wird aus Sicherheitsgründen nie über unverschlüsseltes `h
 | `HM_MASTER_KEY` | – | Schlüssel statt Datei (z. B. aus einem Secret-Store) |
 | `HM_ALLOW_INSECURE_IMAP` | – | `1` = unverschlüsselte Verbindungen erlauben (nur localhost!) |
 | `HM_INSECURE_COOKIES` | – | `1` = Betrieb ohne HTTPS (nur lokale Tests!) |
+| `HM_PASSWORD_LOGIN` | – | `1` = Notzugang: Anmeldung mit Passwort erlauben, auch wenn nur Authelia eingestellt ist |
+
+### Sicher über das Internet: Anmeldung mit Authelia
+
+Für den Zugriff von unterwegs gehört vor HotelMail eine zentrale Anmeldung mit zweitem Faktor.
+HotelMail spricht dafür **OpenID Connect** und arbeitet mit [Authelia](https://www.authelia.com)
+zusammen (ebenso mit Authentik oder Keycloak). Mitarbeiter klicken auf „Mit Authelia anmelden“,
+geben dort Passwort und Code aus der App ein und landen angemeldet in HotelMail.
+
+1. HotelMail wie oben hinter einen Reverse-Proxy mit HTTPS stellen, z. B. `https://mail.hotel.de`
+   (`HM_TRUST_PROXY=1` setzen). Authelia läuft unter eigener Adresse, z. B. `https://auth.hotel.de`.
+2. In HotelMail unter Einstellungen → „Anmeldung (Authelia)“ die beiden Adressen eintragen. Die Seite
+   zeigt den fertigen Eintrag für Authelias `configuration.yml` an (Rücksprung-Adresse
+   `https://mail.hotel.de/api/oidc/callback`, PKCE, `two_factor`).
+3. Ein langes Secret ausdenken (z. B. `openssl rand -hex 32`), in Authelia als Hash
+   (`authelia crypto hash generate pbkdf2 --password '…'`) und in HotelMail im Klartext eintragen.
+   HotelMail speichert es verschlüsselt. „Verbindung testen“, einschalten, speichern.
+4. Einmal selbst über Authelia anmelden. Danach „Anmeldung mit HotelMail-Passwort“ ausschalten –
+   dann gibt es keinen Weg mehr an Authelia vorbei.
+
+Zuordnung: Der Authelia-Benutzername muss dem HotelMail-Benutzernamen entsprechen; beim ersten Anmelden
+wird das Konto fest verknüpft (über die unveränderliche Konto-ID, nicht über den Namen). Optional legt
+HotelMail unbekannte Mitarbeiter selbst an, lässt nur eine bestimmte Authelia-Gruppe herein und übernimmt
+Administratoren aus einer Gruppe. Fällt Authelia aus, startet man HotelMail mit `HM_PASSWORD_LOGIN=1`
+und meldet sich mit dem Passwort an (Benutzer-Passwort notfalls mit `hotelmail user passwd` setzen).
+
+Geprüft wird bei jeder Anmeldung: state (an den Browser gebunden, nur einmal gültig, 10 Minuten),
+PKCE, Signatur, Aussteller, Empfänger, Ablaufzeit und nonce des ID-Tokens. Beim Abmelden in HotelMail
+bleibt die Authelia-Sitzung bestehen – an gemeinsam genutzten Rechnern in Authelia eine kurze
+`inactivity` (z. B. `5m`) einstellen.
 
 ## Suche
 

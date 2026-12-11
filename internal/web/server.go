@@ -31,6 +31,9 @@ type Config struct {
 	SessionMax    time.Duration // maximale Sitzungsdauer
 	AllowInsecure bool          // unverschlüsselte IMAP/SMTP-Verbindungen erlauben
 	SyncLocked    bool          // Abgleich-Intervall über HM_SYNC_INTERVAL fest vorgegeben
+	// ForcePasswordLogin (HM_PASSWORD_LOGIN=1): Passwort-Anmeldung immer erlauben –
+	// Notzugang, falls Authelia ausfällt.
+	ForcePasswordLogin bool
 }
 
 type Server struct {
@@ -46,6 +49,7 @@ type Server struct {
 	presence presence
 	lst      *Listener
 
+	oidc      oidcState
 	setupMu   sync.Mutex
 	setupCode string // Ersteinrichtung im Browser, solange gesetzt
 }
@@ -63,6 +67,7 @@ func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer 
 		userLim: auth.NewLimiter(8, 15*time.Minute),
 		cache:   newMsgCache(64 << 20),
 	}
+	s.oidc.pending = map[string]pendingLogin{}
 	s.loadSenderList(context.Background())
 	return s
 }
@@ -92,6 +97,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("GET /api/info", s.handleInfo)
+	mux.HandleFunc("GET /api/oidc/start", s.handleOIDCStart)
+	mux.HandleFunc("GET "+oidcCallback, s.handleOIDCCallback)
 	mux.HandleFunc("POST /api/setup", s.handleSetup)
 	mux.HandleFunc("GET /api/brand/logo", s.handleLogo)
 	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(h)) }
@@ -152,6 +159,10 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/admin/brand", s.handleSaveBrand)
 	admin("POST /api/admin/brand/logo", s.handleUploadLogo)
 	admin("DELETE /api/admin/brand/logo", s.handleDeleteLogo)
+	admin("GET /api/admin/oidc", s.handleOIDCSettings)
+	admin("POST /api/admin/oidc", s.handleSaveOIDC)
+	admin("POST /api/admin/oidc/test", s.handleTestOIDC)
+	admin("POST /api/admin/users/{id}/unlink", s.handleUnlinkOIDC)
 	admin("GET /api/admin/senderlist", s.handleSenderList)
 	admin("POST /api/admin/senderlist", s.handleSaveSenderList)
 	admin("POST /api/admin/senderlist/check", s.handleCheckSender)

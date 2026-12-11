@@ -13,11 +13,15 @@
 <section id="login-view" class="login" hidden>
   <form id="login-form" class="login-box" autocomplete="on" hidden>
     <h1 id="login-brand" class="login-brand">HotelMail</h1>
-    <label>Benutzername<input name="username" autocomplete="username" required autofocus></label>
-    <label>Passwort<input name="password" type="password" autocomplete="current-password" required></label>
+    <a id="sso-login" class="sso-button" href="/api/oidc/start" hidden>Mit Authelia anmelden</a>
+    <div id="sso-or" class="sso-or" hidden><span>oder mit HotelMail-Passwort</span></div>
+    <fieldset id="pw-fields" class="pw-fields">
+      <label>Benutzername<input name="username" autocomplete="username" required autofocus></label>
+      <label>Passwort<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary" id="pw-submit">Anmelden</button>
+    </fieldset>
     <p id="login-error" class="error" hidden></p>
     <p id="login-warning" class="warn" hidden></p>
-    <button type="submit" class="primary">Anmelden</button>
   </form>
   <form id="setup-form" class="login-box" hidden>
     <h1>HotelMail einrichten</h1>
@@ -90,6 +94,7 @@
       <button data-tab="postfaecher" class="admin-only">Postfächer</button>
       <button data-tab="system" class="admin-only">System &amp; Port</button>
       <button data-tab="absenderliste" class="admin-only">Bekannte Absender (Phishing-Schutz)</button>
+      <button data-tab="anmeldung" class="admin-only">Anmeldung (Authelia)</button>
     </nav>
     <div class="set-body">
 
@@ -390,6 +395,48 @@
         <summary id="sender-builtin-title">Eingebaute Liste</summary>
         <ul id="sender-builtin" class="identity-list sender-list"></ul>
       </details>
+    </div>
+
+    <div class="set-panel" data-panel="anmeldung" hidden>
+      <h2>Anmeldung über Authelia</h2>
+      <p class="hint">Mit Authelia melden sich alle Mitarbeiter zentral an – mit zweitem Faktor (App-Code, Sicherheitsschlüssel)
+        und Sperre nach Fehlversuchen. So lässt sich HotelMail sicher über das Internet erreichen.
+        HotelMail ist dabei ein „OpenID Connect“-Client von Authelia. Andere Anbieter wie Authentik oder Keycloak funktionieren genauso.</p>
+
+      <form id="oidc-form" class="set-form">
+        <label class="check"><input type="checkbox" name="enabled"> Anmeldung über Authelia einschalten</label>
+        <div class="grid2">
+          <label>Adresse von Authelia<input name="issuer" placeholder="https://auth.hotel.de" autocomplete="off"></label>
+          <label>Adresse von HotelMail (wie im Browser)<input name="publicUrl" placeholder="https://mail.hotel.de" autocomplete="off"></label>
+          <label>Client-ID<input name="clientId" placeholder="hotelmail" autocomplete="off"></label>
+          <label>Client-Secret<input name="secret" type="password" autocomplete="new-password" placeholder="bleibt unverändert, wenn leer"></label>
+        </div>
+        <p class="hint" id="oidc-secret-state"></p>
+        <div class="actions left"><button type="button" id="oidc-test">Verbindung zu Authelia testen</button> <span id="oidc-test-result" class="hint"></span></div>
+
+        <h3>Benutzer</h3>
+        <p class="hint">Mitarbeiter werden über ihren Authelia-Benutzernamen zugeordnet (z. B. „max“ in Authelia = „max“ in HotelMail)
+          und danach fest mit ihrem Authelia-Konto verknüpft.</p>
+        <label class="check"><input type="checkbox" name="autoCreate"> Unbekannte Mitarbeiter beim ersten Anmelden automatisch anlegen</label>
+        <div class="grid2">
+          <label>Nur Mitglieder dieser Authelia-Gruppe (leer = alle)<input name="requiredGroup" placeholder="z. B. hotelmail"></label>
+          <label>Mitglieder dieser Gruppe sind Administratoren (leer = in HotelMail festlegen)<input name="adminGroup" placeholder="z. B. hotelmail-admins"></label>
+          <label>Beschriftung des Knopfes<input name="button" placeholder="Mit Authelia anmelden" maxlength="100"></label>
+        </div>
+
+        <h3>Anmeldung mit HotelMail-Passwort</h3>
+        <label class="check"><input type="checkbox" name="passwordLogin"> Weiterhin erlauben (zusätzlich zu Authelia)</label>
+        <p class="hint">Für den Zugang aus dem Internet sollte diese Option aus sein, damit niemand Authelia umgehen kann. Ausschalten lässt sie sich
+          erst, nachdem Sie sich selbst einmal über Authelia angemeldet haben. Notzugang, falls Authelia ausfällt: HotelMail mit
+          <code>HM_PASSWORD_LOGIN=1</code> starten.<span id="oidc-forced"></span></p>
+        <p id="oidc-error" class="error" hidden></p>
+        <div class="actions left"><button class="primary">Speichern</button></div>
+      </form>
+
+      <h3>Eintrag für die Authelia-Konfiguration</h3>
+      <p class="hint">In Authelias <code>configuration.yml</code> unter <code>identity_providers.oidc.clients</code> einfügen. Das Secret dort nur als
+        Hash eintragen, das erzeugen Sie mit <code>authelia crypto hash generate pbkdf2 --password '…'</code>. Das gleiche Secret im Klartext gehört oben in „Client-Secret“.</p>
+      <pre id="oidc-snippet" class="code-snippet"></pre>
     </div>
 
     <div class="set-panel" data-panel="system" hidden>

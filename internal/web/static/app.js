@@ -93,6 +93,17 @@ async function showLogin() {
   applyBrand(info.brand);
   $("#setup-form").hidden = !info.setup;
   $("#login-form").hidden = !!info.setup;
+  const login = info.login || { password: true };
+  $("#sso-login").hidden = !login.oidc;
+  $("#sso-login").textContent = login.oidcButton || "Mit Authelia anmelden";
+  $("#sso-or").hidden = !(login.oidc && login.password);
+  $("#pw-fields").hidden = $("#pw-fields").disabled = !login.password;
+  const failed = location.hash.match(/^#anmeldung=([\w-]+)/);
+  if (failed) {
+    $("#login-error").textContent = ssoErrors[failed[1]] || ssoErrors.fehler;
+    $("#login-error").hidden = false;
+    history.replaceState(null, "", location.pathname);
+  }
   // Secure-Cookies funktionieren nur über HTTPS (oder localhost)
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   if (info.secureCookies && location.protocol === "http:" && !local) {
@@ -100,8 +111,23 @@ async function showLogin() {
       "(Reverse-Proxy, siehe Anleitung). Am HotelMail-Rechner selbst funktioniert http://127.0.0.1.";
     $("#login-warning").hidden = false;
   }
-  (info.setup ? $("#setup-form").code : $("#login-form").username).focus();
+  if (info.setup) $("#setup-form").code.focus();
+  else if (login.password) $("#login-form").username.focus();
+  else $("#sso-login").focus();
 }
+
+// Kürzel aus /api/oidc/callback – feste Texte, nichts aus der Adresse wird angezeigt
+const ssoErrors = {
+  aus: "Die Anmeldung über Authelia ist nicht eingerichtet.",
+  "nicht-erreichbar": "Authelia ist im Moment nicht erreichbar. Bitte später noch einmal versuchen oder die IT fragen.",
+  abgelaufen: "Die Anmeldung hat zu lange gedauert oder wurde in einem anderen Fenster begonnen. Bitte noch einmal anmelden.",
+  abgelehnt: "Die Anmeldung wurde bei Authelia abgebrochen.",
+  gruppe: "Ihr Authelia-Konto ist für HotelMail nicht freigeschaltet (fehlende Gruppe). Bitte an die Verwaltung wenden.",
+  unbekannt: "Zu Ihrem Authelia-Konto gibt es keinen HotelMail-Benutzer mit gleichem Namen. Bitte an die Verwaltung wenden.",
+  konflikt: "Der HotelMail-Benutzer mit Ihrem Namen ist bereits mit einem anderen Authelia-Konto verknüpft. Bitte an die Verwaltung wenden.",
+  gesperrt: "Ihr HotelMail-Zugang ist gesperrt.",
+  fehler: "Die Anmeldung über Authelia ist fehlgeschlagen. Bitte noch einmal versuchen – die Verwaltung findet Details im Protokoll.",
+};
 
 $("#setup-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1537,6 +1563,75 @@ $("#sender-check").addEventListener("submit", async (e) => {
   }
 });
 
+// --- Anmeldung über Authelia (OpenID Connect) ----------------------------------------------
+async function openOIDC() {
+  const v = await api("GET", "/api/admin/oidc");
+  const f = $("#oidc-form");
+  const c = v.config;
+  for (const k of ["issuer", "publicUrl", "clientId", "button", "requiredGroup", "adminGroup"]) f[k].value = c[k] || "";
+  for (const k of ["enabled", "autoCreate", "passwordLogin"]) f[k].checked = !!c[k];
+  if (!f.publicUrl.value && location.protocol === "https:") f.publicUrl.value = location.origin;
+  if (!f.clientId.value) f.clientId.value = "hotelmail";
+  f.secret.value = "";
+  $("#oidc-secret-state").textContent = v.hasSecret ? "Ein Client-Secret ist gespeichert (verschlüsselt)." : "Noch kein Client-Secret gespeichert.";
+  $("#oidc-forced").textContent = v.forcedPasswordLogin ? " Im Moment ist der Notzugang aktiv: die Passwort-Anmeldung ist erlaubt." : "";
+  $("#oidc-test-result").textContent = "";
+  showErr("#oidc-error", null);
+  oidcSnippet();
+}
+
+function oidcSnippet() {
+  const f = $("#oidc-form");
+  const base = (f.publicUrl.value.trim() || "https://mail.hotel.de").replace(/\/+$/, "");
+  const id = f.clientId.value.trim() || "hotelmail";
+  $("#oidc-snippet").textContent = [
+    "identity_providers:",
+    "  oidc:",
+    "    clients:",
+    `      - client_id: '${id}'`,
+    "        client_name: 'HotelMail'",
+    "        client_secret: '$pbkdf2-sha512$310000$…'   # Hash des Secrets",
+    "        public: false",
+    "        authorization_policy: 'two_factor'",
+    "        require_pkce: true",
+    "        pkce_challenge_method: 'S256'",
+    "        redirect_uris:",
+    `          - '${base}/api/oidc/callback'`,
+    "        scopes: ['openid', 'profile', 'email', 'groups']",
+    "        response_types: ['code']",
+    "        grant_types: ['authorization_code']",
+    "        token_endpoint_auth_method: 'client_secret_basic'",
+  ].join("\n");
+}
+for (const n of ["publicUrl", "clientId"]) $("#oidc-form")[n].addEventListener("input", oidcSnippet);
+
+$("#oidc-test").addEventListener("click", async () => {
+  const out = $("#oidc-test-result");
+  out.textContent = "Prüfe …";
+  out.classList.remove("error");
+  try {
+    await api("POST", "/api/admin/oidc/test", { issuer: $("#oidc-form").issuer.value });
+    out.textContent = "Authelia antwortet – Adresse stimmt.";
+  } catch (err) {
+    out.textContent = err.message;
+    out.classList.add("error");
+  }
+});
+
+$("#oidc-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { secret: f.secret.value };
+  for (const k of ["issuer", "publicUrl", "clientId", "button", "requiredGroup", "adminGroup"]) body[k] = f[k].value;
+  for (const k of ["enabled", "autoCreate", "passwordLogin"]) body[k] = f[k].checked;
+  showErr("#oidc-error", null);
+  try {
+    await api("POST", "/api/admin/oidc", body);
+    await openOIDC();
+    status("Anmelde-Einstellungen gespeichert");
+  } catch (err) { showErr("#oidc-error", err); }
+});
+
 // --- Mein Profil -----------------------------------------------------------------------------
 function openProfile() {
   const f = $("#profile-form");
@@ -1785,7 +1880,7 @@ $("#theme-reset").addEventListener("click", async () => {
 // --- Einstellungen ----------------------------------------------------------------------------
 // Eigene Seite mit Reitern. Adresse #einstellungen/<reiter>, damit Neuladen und
 // „Zurück“ im Browser funktionieren.
-const adminTabs = ["signaturen", "benutzer", "postfaecher", "system", "absenderliste"];
+const adminTabs = ["signaturen", "benutzer", "postfaecher", "system", "absenderliste", "anmeldung"];
 const tabLoaders = {
   regeln: openRules,
   profil: openProfile,
@@ -1797,6 +1892,7 @@ const tabLoaders = {
   postfaecher: openAccounts,
   system: openSystem,
   absenderliste: openSenderList,
+  anmeldung: openOIDC,
 };
 
 async function openSettings(tab, arg) {
@@ -1864,9 +1960,15 @@ async function openUsers() {
   $("#user-rows").replaceChildren(...users.map((u) => h("tr", { class: u.disabled ? "disabled" : "" },
     h("td", {}, u.displayName, u.position ? h("small", {}, " · " + u.position) : ""),
     h("td", {}, u.username),
-    h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "tag" }, "gesperrt") : ""),
+    h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "tag" }, "gesperrt") : "",
+      u.oidcLinked ? h("span", { class: "tag", title: "Mit Authelia-Konto verknüpft" }, "Authelia") : ""),
     h("td", {}, fmtAgo(u.lastSeen)),
-    h("td", {}, h("button", { class: "ghost", onclick: () => fillUser(u) }, "Bearbeiten")))));
+    h("td", {}, h("button", { class: "ghost", onclick: () => fillUser(u) }, "Bearbeiten"),
+      u.oidcLinked ? h("button", { class: "ghost", title: "Z. B. wenn das Authelia-Konto neu angelegt wurde. Beim nächsten Anmelden wird neu über den Benutzernamen verknüpft.",
+        onclick: async () => {
+          if (!confirm(`Verknüpfung von „${u.displayName}“ mit Authelia lösen?`)) return;
+          try { await api("POST", `/api/admin/users/${u.id}/unlink`); status("Verknüpfung gelöst"); openUsers(); } catch (err) { status(err.message, true); }
+        } }, "Verknüpfung lösen") : null))));
   fillUser(null);
 }
 

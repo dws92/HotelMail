@@ -64,7 +64,11 @@ func (s *Server) setupNeeded(ctx context.Context) bool {
 // handleInfo: öffentlich, nur was die Anmeldeseite braucht.
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	// Standardfarben, damit schon die Anmeldeseite im Hausdesign erscheint
-	writeJSON(w, map[string]any{"setup": s.setupNeeded(r.Context()), "secureCookies": s.cfg.SecureCookies, "theme": s.defaultTheme(r), "brand": s.brand(r.Context())})
+	ctx := r.Context()
+	oc := s.oidcConfig(ctx)
+	login := map[string]any{"password": s.passwordLoginAllowed(ctx), "oidc": oc.Enabled, "oidcButton": oc.button()}
+	writeJSON(w, map[string]any{"setup": s.setupNeeded(ctx), "secureCookies": s.cfg.SecureCookies, "theme": s.defaultTheme(r),
+		"brand": s.brand(ctx), "login": login})
 }
 
 var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,31}$`)

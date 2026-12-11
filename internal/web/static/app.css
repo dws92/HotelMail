@@ -375,3 +375,14 @@ legend { font-weight: 600; padding: 0 6px; }
 #sender-check input { flex: 1; }
 #sender-check-result .risk-banner { border: 1px solid var(--line); border-radius: 4px; }
 .risk-banner.ok { border-left: 4px solid #2e7d32; }
+
+/* Anmeldung über Authelia */
+.sso-button { display: block; text-align: center; text-decoration: none; padding: 8px 12px; border-radius: 4px;
+  background: var(--accent); color: var(--accent-fg); border: 1px solid var(--accent); }
+.sso-button:hover { filter: brightness(1.1); }
+.sso-or { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .85em; }
+.sso-or::before, .sso-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.pw-fields { border: 0; padding: 0; margin: 0; display: grid; gap: 14px; min-width: 0; }
+.pw-fields[hidden] { display: none; }
+.code-snippet { background: var(--hover); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px;
+  font-size: .85em; overflow: auto; white-space: pre; user-select: all; }

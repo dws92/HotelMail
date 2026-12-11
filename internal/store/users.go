@@ -22,6 +22,7 @@ type User struct {
 	Phone       string `json:"phone"`
 	Email       string `json:"email"`
 	Theme       string `json:"theme"` // JSON, von der Oberfläche geprüft (siehe web.Theme)
+	OIDCSub     string `json:"-"`     // Konto-ID beim Anmeldedienst (Authelia), "" = nicht verknüpft
 	pwHash      string
 }
 
@@ -56,14 +57,55 @@ func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
 
 func (s *Store) scanUser(row *sql.Row) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.Theme, &u.pwHash)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.Theme, &u.OIDCSub, &u.pwHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return u, err
 }
 
-const userCols = `id,username,display_name,role,disabled,position,phone,email,theme,pw_hash`
+const userCols = `id,username,display_name,role,disabled,position,phone,email,theme,oidc_sub,pw_hash`
+
+// UserByOIDC sucht den Benutzer, der mit diesem Konto beim Anmeldedienst verknüpft ist.
+func (s *Store) UserByOIDC(ctx context.Context, sub string) (*User, error) {
+	if sub == "" {
+		return nil, ErrNotFound
+	}
+	return s.scanUser(s.DB.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE oidc_sub=?`, sub))
+}
+
+// LinkOIDC verknüpft einen Benutzer fest mit seinem Konto beim Anmeldedienst.
+// Ein bereits verknüpfter Benutzer wird nicht umgehängt.
+func (s *Store) LinkOIDC(ctx context.Context, userID int64, sub string) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE users SET oidc_sub=? WHERE id=? AND (oidc_sub='' OR oidc_sub=?)`, sub, userID, sub)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("Benutzer ist bereits mit einem anderen Konto verknüpft")
+	}
+	return nil
+}
+
+// UnlinkOIDC hebt die Verknüpfung auf (z. B. wenn das Authelia-Konto neu angelegt wurde).
+func (s *Store) UnlinkOIDC(ctx context.Context, userID int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET oidc_sub='' WHERE id=?`, userID)
+	return err
+}
+
+// SetRole ändert die Rolle ("admin" oder "user"). Der letzte aktive
+// Administrator behält seine Rechte (ErrLastAdmin).
+func (s *Store) SetRole(ctx context.Context, userID int64, role string) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE users SET role=? WHERE id=? AND (?='admin' OR role<>'admin' OR disabled=1
+		OR EXISTS (SELECT 1 FROM users WHERE role='admin' AND disabled=0 AND id<>?))`, role, userID, role, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrLastAdmin
+	}
+	return nil
+}
 
 // SetTheme speichert die persönliche Darstellung ("" = Standard).
 func (s *Store) SetTheme(ctx context.Context, id int64, theme string) error {

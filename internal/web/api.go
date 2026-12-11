@@ -33,6 +33,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}
+	if !s.passwordLoginAllowed(r.Context()) {
+		httpError(w, http.StatusForbidden, "Die Anmeldung ist nur über Authelia möglich.")
+		return
+	}
 	ip := s.clientIP(r)
 	userKey := strings.ToLower(strings.TrimSpace(req.Username))
 	if s.ipLim.Blocked(ip) || s.userLim.Blocked(userKey) {

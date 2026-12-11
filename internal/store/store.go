@@ -267,6 +267,11 @@ CREATE TABLE rules (
 );
 CREATE INDEX rules_account ON rules(account_id, position, id);
 `,
+	// 9: Anmeldung über OpenID Connect (Authelia): feste Zuordnung zum Konto beim Anbieter
+	`
+ALTER TABLE users ADD COLUMN oidc_sub TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX users_oidc_sub ON users(oidc_sub) WHERE oidc_sub <> '';
+`,
 }
 
 func (s *Store) migrate() error {
