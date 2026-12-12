@@ -234,13 +234,14 @@ und Vorschautexte nicht mehr lesbar.
 
 ### Docker
 
-Ein fertiges Image wird (noch) nicht veröffentlicht – es wird aus dem Quelltext gebaut. Das Image
-ist klein (distroless, ohne Shell) und läuft als unprivilegierter Benutzer.
+Zu jedem Release gibt es ein fertiges Image (`ghcr.io/dws92/hotelmail`, für amd64 und arm64).
+Es ist klein (distroless, ohne Shell) und läuft als unprivilegierter Benutzer. Nötig ist nur die
+Datei `compose.yaml` aus dem Repository:
 
 ```bash
-git clone https://github.com/dws92/HotelMail.git hotelmail
-cd hotelmail
-docker compose up -d --build
+mkdir hotelmail && cd hotelmail
+curl -fsSLO https://raw.githubusercontent.com/dws92/HotelMail/main/compose.yaml
+docker compose up -d
 docker compose logs hotelmail      # zeigt beim ersten Start den Einrichtungscode
 ```
 
@@ -250,14 +251,18 @@ Einrichtungscode eingeben und das Administratorkonto anlegen.
 
 - **Daten**: alles liegt im Volume `hotelmail-data` (Datenbank, `master.key`, Zertifikate). Sichern,
   z. B. `docker run --rm -v hotelmail-data:/data -v "$PWD":/b alpine tar czf /b/hotelmail-backup.tgz -C /data .`
-- **Aktualisieren**: `git pull && docker compose up -d --build`. Die Update-Funktion in der
+- **Aktualisieren**: `docker compose pull && docker compose up -d`. Die Update-Funktion in der
   Oberfläche zeigt neue Versionen nur an – im Container wird das Image erneuert, nicht das Programm.
+- **Image-Tags**: `latest` (neuestes Release), `0.1` (neuester Patch dieser Reihe), `v0.1.8`
+  (genau diese Version), `main` (Entwicklungsstand, von Hand gebaut).
+- **Selbst bauen** statt herunterladen: Repository klonen, in `compose.yaml` die Zeile `build: .`
+  einkommentieren und `docker compose up -d --build`.
 - **Hinter einem Reverse-Proxy** (nginx, Traefik, Caddy): in `compose.yaml` `HM_TRUST_PROXY: "1"`
   setzen und den Port nur lokal freigeben (`"127.0.0.1:8080:8080"`); HTTPS macht dann der Proxy.
 - **Ordner statt Volume** (`./data:/data`): der Ordner muss dem Benutzer 65532 gehören –
   `mkdir data && sudo chown 65532:65532 data`.
-- Ohne Compose: `docker build -t hotelmail .` und
-  `docker run -d --name hotelmail --restart unless-stopped -p 8080:8080 -v hotelmail-data:/data hotelmail`.
+- Ohne Compose:
+  `docker run -d --name hotelmail --restart unless-stopped -p 8080:8080 -v hotelmail-data:/data ghcr.io/dws92/hotelmail:latest`.
 
 ### Windows: als Dienst betreiben
 

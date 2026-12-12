@@ -1,8 +1,8 @@
-# HotelMail mit Docker Compose
+# HotelMail mit Docker Compose – fertiges Image von GitHub (amd64 und arm64)
 #
-#   docker compose up -d --build        bauen und starten
-#   docker compose logs hotelmail       Einrichtungscode beim ersten Start anzeigen
-#   git pull && docker compose up -d --build   auf neue Version aktualisieren
+#   docker compose up -d                 herunterladen und starten
+#   docker compose logs hotelmail        Einrichtungscode beim ersten Start anzeigen
+#   docker compose pull && docker compose up -d     auf neue Version aktualisieren
 #
 # Danach im Browser: https://<IP-des-Servers>:8080 (selbst signiertes Zertifikat –
 # die Warnung des Browsers einmal bestätigen). Hinter einem Reverse-Proxy
@@ -10,8 +10,8 @@
 # nur lokal freigeben: "127.0.0.1:8080:8080".
 services:
   hotelmail:
-    build: .
-    image: hotelmail:latest
+    image: ghcr.io/dws92/hotelmail:latest   # :main = neuester Entwicklungsstand
+    # build: .                              # statt Image selbst aus dem Quelltext bauen
     container_name: hotelmail
     restart: unless-stopped
     ports:

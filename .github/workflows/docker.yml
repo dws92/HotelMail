@@ -1,0 +1,54 @@
+# Baut das Docker-Image und veröffentlicht es als ghcr.io/dws92/hotelmail,
+# sobald auf GitHub ein Release veröffentlicht wird (Tags: v1.2.3, 1.2, latest).
+# Von Hand (Actions → Docker → „Run workflow“): baut den aktuellen Stand von main
+# als ghcr.io/dws92/hotelmail:main – zum Ausprobieren vor dem nächsten Release.
+# Bewusst ohne fremde Actions – nur das Docker-Programm des Runners.
+name: Docker
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write # Image nach ghcr.io schreiben
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Version prüfen
+        if: env.TAG != ''
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Version muss die Form v1.2.3 haben: $TAG" >&2; exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG || 'main' }}
+          persist-credentials: false
+      - name: Anmelden bei ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Bauen und veröffentlichen (amd64 + arm64)
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hotelmail"
+          if [ -n "$TAG" ]; then
+            V="${TAG#v}"
+            TAGS=(-t "$IMAGE:$TAG" -t "$IMAGE:$V" -t "$IMAGE:${V%.*}" -t "$IMAGE:latest")
+            VERSION="$TAG"
+          else
+            TAGS=(-t "$IMAGE:main")
+            VERSION="main-$(git rev-parse --short HEAD)"
+          fi
+          docker buildx create --use --name hm
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="$VERSION" \
+            --pull --provenance=false \
+            "${TAGS[@]}" --push .
+          echo "Veröffentlicht: ${TAGS[*]}" >> "$GITHUB_STEP_SUMMARY"
