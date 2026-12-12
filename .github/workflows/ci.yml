@@ -27,6 +27,11 @@ jobs:
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go test ./...
+      - name: Lizenzliste aktuell (internal/web/static/lizenzen.txt)
+        run: |
+          go run ./scripts/notices
+          # nur Hinweis (Dependabot-PRs ändern go.mod) – der Release-Bau erzeugt die Liste ohnehin neu
+          git diff --quiet -- internal/web/static/lizenzen.txt || echo "::warning::Lizenzliste veraltet – bitte 'go run ./scripts/notices' ausführen und einchecken."
       - name: Bekannte Sicherheitslücken (govulncheck)
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 

@@ -12,6 +12,7 @@ if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; t
 fi
 OUT=out
 rm -rf "$OUT" && mkdir -p "$OUT/zip"
+go run ./scripts/notices   # Lizenzliste passend zu go.mod (wird ins Programm eingebettet)
 LDFLAGS="-s -w -X hotelmail/internal/version.Version=$VERSION"
 
 # os arch zip-name
@@ -32,6 +33,8 @@ for t in "${targets[@]}"; do
   cp "$OUT/hotelmail_${os}_${arch}${ext}" "$dir/hotelmail$ext"
   CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="$LDFLAGS" -o "$dir/hotelmail-demo$ext" ./cmd/hotelmail-demo
   cp deploy/LIESMICH.txt "$dir/"
+  cp LICENSE "$dir/LIZENZ.txt"                                  # GPL-3.0 von HotelMail
+  cp internal/web/static/lizenzen.txt "$dir/DRITTSOFTWARE.txt"   # enthaltene Bibliotheken + Lizenztexte
   (cd "$OUT/zip/$name" && zip -qr "../../hotelmail-$name.zip" hotelmail)
 done
 rm -rf "$OUT/zip"

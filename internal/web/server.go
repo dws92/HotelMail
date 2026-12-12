@@ -156,6 +156,7 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/important", s.handleImportant)
 	api("GET /api/messages/{id}/thread", s.handleThread)
 	api("GET /api/messages/{id}/forward", s.handleForward)
+	api("GET /api/about", s.handleAbout)
 	api("POST /api/messages/{id}/priority", s.handlePriority)
 	api("GET /api/counts", s.handleCounts)
 	api("GET /api/templates", s.handleTemplates)

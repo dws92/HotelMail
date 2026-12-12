@@ -1,4 +1,8 @@
-DOMPurify 3.5.0 – https://github.com/cure53/DOMPurify (Apache-2.0 oder MPL-2.0, hier unter Apache-2.0)
+DOMPurify 3.5.0 – https://github.com/cure53/DOMPurify
+Copyright (c) Cure53 and other contributors
+
+DOMPurify ist doppelt lizenziert (Apache License 2.0 oder Mozilla Public License 2.0);
+HotelMail nutzt es unter der Apache License 2.0:
 
 
                                  Apache License

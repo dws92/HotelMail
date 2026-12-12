@@ -104,6 +104,7 @@
       <button data-tab="sicher">Sichere Absender</button>
       <button data-tab="regeln">Regeln (Auto-Sortierer)</button>
       <button data-tab="meinepostfaecher">Meine Postfächer</button>
+      <button data-tab="ueber">Über HotelMail</button>
       <div class="set-nav-title admin-only">Verwaltung</div>
       <button data-tab="signaturen" class="admin-only">Absender &amp; Signaturen</button>
       <button data-tab="benutzer" class="admin-only">Benutzer</button>
@@ -502,6 +503,24 @@
       <p class="hint">In Authelias <code>configuration.yml</code> unter <code>identity_providers.oidc.clients</code> einfügen. Das Secret dort nur als
         Hash eintragen, das erzeugen Sie mit <code>authelia crypto hash generate pbkdf2 --password '…'</code>. Das gleiche Secret im Klartext gehört oben in „Client-Secret“.</p>
       <pre id="oidc-snippet" class="code-snippet"></pre>
+    </div>
+
+    <div class="set-panel" data-panel="ueber" hidden>
+      <h2>Über HotelMail</h2>
+      <p><b>HotelMail</b> <span id="about-version"></span> – Mailprogramm für Hotels und Restaurants.</p>
+      <p>Dieses Programm ist freie Software: Sie können es unter den Bedingungen der
+        <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">GNU General Public License,
+        Version 3</a> weitergeben und/oder verändern.</p>
+      <p>HotelMail wird in der Hoffnung verbreitet, dass es nützlich ist, aber <b>ohne jede Gewährleistung</b> –
+        sogar ohne die implizite Gewährleistung der Marktreife oder der Verwendbarkeit für einen bestimmten Zweck.
+        Einzelheiten stehen in der GNU General Public License.</p>
+      <p>Quelltext: <a id="about-source" target="_blank" rel="noopener noreferrer"></a></p>
+      <h3>Enthaltene Fremdsoftware</h3>
+      <p class="hint">HotelMail nutzt freie Bibliotheken anderer Urheber, u. a. go-imap, go-message und go-smtp (E-Mail),
+        modernc SQLite (Datenbank), bluemonday (HTML-Bereinigung), go-oidc und go-jose (Anmeldung über Authelia),
+        die Go-Standardbibliothek sowie im Browser Squire (Editor) und DOMPurify. Alle stehen unter MIT-, BSD-, ISC-
+        oder Apache-Lizenzen, die mit der GPL vereinbar sind.</p>
+      <p><a class="btn" href="/static/lizenzen.txt" target="_blank" rel="noopener">Alle Lizenzen und Urheber anzeigen</a></p>
     </div>
 
     <div class="set-panel" data-panel="system" hidden>

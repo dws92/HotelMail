@@ -1,4 +1,4 @@
-.PHONY: build test perf demo vuln release
+.PHONY: build test perf demo vuln release notices
 # Eigene Builds heißen "dev" und aktualisieren sich nicht selbst; Releases baut GitHub (scripts/release.sh).
 VERSION ?= dev
 build:
@@ -13,3 +13,6 @@ vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 release:
 	scripts/release.sh $(VERSION)
+
+notices:
+	go run ./scripts/notices

@@ -76,3 +76,9 @@ HotelMail – Demo und Programm
    im Ordner data/updates – das Programm hier im Ordner bleibt unverändert.
    Startet eine neue Version nicht, nimmt HotelMail automatisch wieder die
    vorherige.
+
+LIZENZ
+------
+HotelMail ist freie Software unter der GNU General Public License v3.0 (LIZENZ.txt),
+ohne jede Gewährleistung. Enthaltene Bibliotheken anderer Urheber und ihre Lizenzen:
+DRITTSOFTWARE.txt (auch in HotelMail unter Einstellungen → Über HotelMail).

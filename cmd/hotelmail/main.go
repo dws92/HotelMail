@@ -7,6 +7,7 @@
 //	hotelmail sync                         einmaliger Abgleich (z. B. für den Erstimport)
 //	hotelmail serve                        Webserver starten
 //	hotelmail version                      Versionsnummer anzeigen
+//	hotelmail lizenzen                     Lizenz und enthaltene Fremdsoftware anzeigen
 package main
 
 import (
@@ -120,6 +121,11 @@ func main() {
 		err = cmdSync(cfg, log)
 	case "version":
 		fmt.Println("HotelMail", version.Version)
+	case "lizenzen", "licenses":
+		fmt.Println("HotelMail", version.Version, "– GNU General Public License v3.0 (https://www.gnu.org/licenses/gpl-3.0.html)")
+		fmt.Println("Ohne jede Gewährleistung. Quelltext: https://github.com/" + update.DefaultRepo)
+		fmt.Println()
+		os.Stdout.Write(web.LicenseNotices())
 	case "user":
 		err = cmdUser(cfg, os.Args[2:])
 	case "account":
@@ -301,6 +307,7 @@ func usage() {
   init               Datenverzeichnis und Verschlüsselungsschlüssel anlegen
   serve              Webserver starten
   version            Versionsnummer anzeigen
+  lizenzen           Lizenz und enthaltene Fremdsoftware anzeigen
   sync               einmaliger Abgleich aller Postfächer
   user add           Benutzer anlegen   (-name, -display, -admin)
   user passwd        Passwort ändern    (-name)

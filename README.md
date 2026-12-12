@@ -150,8 +150,19 @@ Frameworks und ohne externe Server (kein CDN).
 
 ## Lizenz
 
-[GNU General Public License v3.0](LICENSE)
+HotelMail ist freie Software unter der [GNU General Public License v3.0](LICENSE) –
+ohne jede Gewährleistung.
 
-Enthaltene Fremdsoftware im Browser-Teil: [Squire](https://github.com/neilj/Squire) (MIT) und
-[DOMPurify](https://github.com/cure53/DOMPurify) (Apache-2.0) – Lizenztexte in
-`internal/web/static/vendor/`.
+HotelMail enthält freie Bibliotheken anderer Urheber (alle unter MIT-, BSD-, ISC- oder
+Apache-2.0-Lizenz und damit GPL-3.0-vereinbar). Die vollständige Liste mit Version, Quelle,
+Urheber und Lizenztext steht in [`internal/web/static/lizenzen.txt`](internal/web/static/lizenzen.txt);
+sie ist ins Programm eingebettet und erscheint
+
+- in der Oberfläche unter **Einstellungen → Über HotelMail**,
+- mit `hotelmail lizenzen` auf der Kommandozeile,
+- als `DRITTSOFTWARE.txt` (zusammen mit `LIZENZ.txt`) in jedem Download-Paket,
+- im Docker-Image unter `/usr/share/doc/hotelmail/`.
+
+Die Liste wird aus `go.mod` erzeugt (`make notices` bzw. `go run ./scripts/notices`), beim
+Release-Bau automatisch. Die Browser-Bibliotheken Squire (MIT) und DOMPurify (Apache-2.0) liegen
+mit ihren Lizenztexten in `internal/web/static/vendor/`.

@@ -2507,7 +2507,15 @@ const tabLoaders = {
   system: openSystem,
   absenderliste: openSenderList,
   anmeldung: openOIDC,
+  ueber: openAbout,
 };
+
+async function openAbout() {
+  const a = await api("GET", "/api/about");
+  $("#about-version").textContent = a.version === "dev" ? "(eigener Build)" : a.version;
+  $("#about-source").href = a.source;
+  $("#about-source").textContent = a.source;
+}
 
 async function openSettings(tab, arg) {
   $("#user-menu").hidden = true;
