@@ -1,0 +1,26 @@
+# HotelMail mit Docker Compose
+#
+#   docker compose up -d --build        bauen und starten
+#   docker compose logs hotelmail       Einrichtungscode beim ersten Start anzeigen
+#   git pull && docker compose up -d --build   auf neue Version aktualisieren
+#
+# Danach im Browser: https://<IP-des-Servers>:8080 (selbst signiertes Zertifikat –
+# die Warnung des Browsers einmal bestätigen). Hinter einem Reverse-Proxy
+# (nginx, Traefik, Caddy …) stattdessen HM_TRUST_PROXY=1 setzen und den Port
+# nur lokal freigeben: "127.0.0.1:8080:8080".
+services:
+  hotelmail:
+    build: .
+    image: hotelmail:latest
+    container_name: hotelmail
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - hotelmail-data:/data   # Datenbank, Schlüssel, Zertifikate – unbedingt sichern
+    environment:
+      HM_SYNC_INTERVAL: 2m
+      # HM_TRUST_PROXY: "1"    # nur hinter einem Reverse-Proxy mit HTTPS
+
+volumes:
+  hotelmail-data:

@@ -7,9 +7,13 @@ RUN go mod download
 COPY . .
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X hotelmail/internal/version.Version=${VERSION}" -o /hotelmail ./cmd/hotelmail
+# leerer Datenordner – im fertigen Image gehört er dem unprivilegierten Benutzer
+RUN mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /hotelmail /hotelmail
+# 65532 = Benutzer „nonroot“ im distroless-Image; ein neues Docker-Volume übernimmt diese Rechte
+COPY --from=build --chown=65532:65532 /out/data /data
 COPY LICENSE COPYRIGHT internal/web/static/lizenzen.txt /usr/share/doc/hotelmail/
 # Im Container wird das Image aktualisiert, nicht das Programm: Updates nur anzeigen.
 ENV HM_DATA_DIR=/data HM_LISTEN=0.0.0.0:8080 HM_SELF_UPDATE=0 HM_NO_LAUNCHER=1

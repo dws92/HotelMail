@@ -234,12 +234,30 @@ und Vorschautexte nicht mehr lesbar.
 
 ### Docker
 
+Ein fertiges Image wird (noch) nicht veröffentlicht – es wird aus dem Quelltext gebaut. Das Image
+ist klein (distroless, ohne Shell) und läuft als unprivilegierter Benutzer.
+
 ```bash
-docker build -t hotelmail .
-docker run --rm -it -v hotelmail-data:/data hotelmail init
-docker run --rm -it -v hotelmail-data:/data hotelmail user add -name anna -admin
-docker run -d --name hotelmail -p 127.0.0.1:8080:8080 -v hotelmail-data:/data -e HM_TRUST_PROXY=1 hotelmail
+git clone https://github.com/dws92/HotelMail.git hotelmail
+cd hotelmail
+docker compose up -d --build
+docker compose logs hotelmail      # zeigt beim ersten Start den Einrichtungscode
 ```
+
+Dann im Browser `https://<IP-des-Servers>:8080` öffnen (selbst signiertes Zertifikat: Warnung einmal
+bestätigen oder unter Einstellungen → System ein eigenes Zertifikat hinterlegen), den
+Einrichtungscode eingeben und das Administratorkonto anlegen.
+
+- **Daten**: alles liegt im Volume `hotelmail-data` (Datenbank, `master.key`, Zertifikate). Sichern,
+  z. B. `docker run --rm -v hotelmail-data:/data -v "$PWD":/b alpine tar czf /b/hotelmail-backup.tgz -C /data .`
+- **Aktualisieren**: `git pull && docker compose up -d --build`. Die Update-Funktion in der
+  Oberfläche zeigt neue Versionen nur an – im Container wird das Image erneuert, nicht das Programm.
+- **Hinter einem Reverse-Proxy** (nginx, Traefik, Caddy): in `compose.yaml` `HM_TRUST_PROXY: "1"`
+  setzen und den Port nur lokal freigeben (`"127.0.0.1:8080:8080"`); HTTPS macht dann der Proxy.
+- **Ordner statt Volume** (`./data:/data`): der Ordner muss dem Benutzer 65532 gehören –
+  `mkdir data && sudo chown 65532:65532 data`.
+- Ohne Compose: `docker build -t hotelmail .` und
+  `docker run -d --name hotelmail --restart unless-stopped -p 8080:8080 -v hotelmail-data:/data hotelmail`.
 
 ### Windows: als Dienst betreiben
 
