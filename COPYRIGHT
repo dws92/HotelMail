@@ -1,0 +1,28 @@
+HotelMail – Mailprogramm für Hotels und Restaurants
+Copyright (C) 2026 Dennis Westermann
+
+Entwickelt von Dennis Westermann mit Claude (KI-Assistent von Anthropic).
+
+Dieses Programm ist freie Software: Sie können es unter den Bedingungen der
+GNU General Public License, wie von der Free Software Foundation veröffentlicht,
+weitergeben und/oder verändern, entweder gemäß Version 3 der Lizenz oder (nach
+Ihrer Wahl) jeder neueren Version.
+
+Dieses Programm wird in der Hoffnung verbreitet, dass es nützlich ist, aber
+OHNE JEDE GEWÄHRLEISTUNG – sogar ohne die implizite Gewährleistung der
+MARKTREIFE oder der VERWENDBARKEIT FÜR EINEN BESTIMMTEN ZWECK. Einzelheiten
+stehen in der GNU General Public License (Datei LICENSE).
+
+Enthaltene Bibliotheken anderer Urheber und ihre Lizenzen:
+internal/web/static/lizenzen.txt (im Download-Paket: DRITTSOFTWARE.txt).
+
+---
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+details. You should have received a copy of the GNU General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.

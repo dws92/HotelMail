@@ -79,6 +79,7 @@ HotelMail – Demo und Programm
 
 LIZENZ
 ------
-HotelMail ist freie Software unter der GNU General Public License v3.0 (LIZENZ.txt),
+Copyright (C) 2026 Dennis Westermann – entwickelt mit Claude (KI-Assistent von Anthropic).
+HotelMail ist freie Software unter der GNU General Public License v3.0 (LIZENZ.txt, COPYRIGHT.txt),
 ohne jede Gewährleistung. Enthaltene Bibliotheken anderer Urheber und ihre Lizenzen:
 DRITTSOFTWARE.txt (auch in HotelMail unter Einstellungen → Über HotelMail).

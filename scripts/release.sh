@@ -34,6 +34,7 @@ for t in "${targets[@]}"; do
   CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="$LDFLAGS" -o "$dir/hotelmail-demo$ext" ./cmd/hotelmail-demo
   cp deploy/LIESMICH.txt "$dir/"
   cp LICENSE "$dir/LIZENZ.txt"                                  # GPL-3.0 von HotelMail
+  cp COPYRIGHT "$dir/COPYRIGHT.txt"
   cp internal/web/static/lizenzen.txt "$dir/DRITTSOFTWARE.txt"   # enthaltene Bibliotheken + Lizenztexte
   (cd "$OUT/zip/$name" && zip -qr "../../hotelmail-$name.zip" hotelmail)
 done

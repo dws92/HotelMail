@@ -150,8 +150,10 @@ Frameworks und ohne externe Server (kein CDN).
 
 ## Lizenz
 
+Copyright (C) 2026 Dennis Westermann – entwickelt mit Claude (KI-Assistent von Anthropic).
+
 HotelMail ist freie Software unter der [GNU General Public License v3.0](LICENSE) –
-ohne jede Gewährleistung.
+ohne jede Gewährleistung (siehe [COPYRIGHT](COPYRIGHT)).
 
 HotelMail enthält freie Bibliotheken anderer Urheber (alle unter MIT-, BSD-, ISC- oder
 Apache-2.0-Lizenz und damit GPL-3.0-vereinbar). Die vollständige Liste mit Version, Quelle,
