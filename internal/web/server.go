@@ -65,6 +65,9 @@ func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer 
 	if cfg.SessionIdle == 0 {
 		cfg.SessionIdle = 10 * time.Hour
 	}
+	if pool != nil && syncer != nil && pool.Guard == nil {
+		pool.Guard = syncer.Guard // Pause nach abgelehnter Anmeldung gilt auch beim Öffnen von Mails
+	}
 	if cfg.SessionMax == 0 {
 		cfg.SessionMax = 7 * 24 * time.Hour
 	}

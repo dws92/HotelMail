@@ -264,6 +264,19 @@ wurde (siehe oben). Mit einer bloß weggeklickten Zertifikatswarnung bietet Chro
 Verknüpfung statt einer richtigen App an; das Symbol erscheint trotzdem. Das Symbol selbst wird
 mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
 
+### Falsches Passwort: Pause beim Abruf
+
+Lehnt der Mailserver die Anmeldung eines Postfachs ab (falsches oder geändertes Passwort, gesperrtes
+Konto), versucht HotelMail es nicht mehr alle paar Minuten, sondern wartet 5, dann 15, dann 60 Minuten.
+Nach dem vierten Fehlversuch ist der automatische Abruf dieses Postfachs pausiert – auch das Öffnen von
+Mails meldet sich dann nicht mehr an. Hintergrund: Viele Mailanbieter sperren nach mehreren
+Fehlanmeldungen die IP-Adresse (z. B. mit fail2ban), und damit alle Postfächer und Rechner dahinter.
+
+Weiter geht es, sobald das Passwort in den Postfach-Einstellungen geändert wird (sofortiger neuer
+Versuch) oder jemand auf **Abrufen** klickt (ein Versuch, frühestens eine Minute nach dem letzten).
+Die Meldung oben in der Statuszeile nennt den nächsten Versuch. Netzwerkfehler wie Zeitüberschreitungen
+lösen keine Pause aus.
+
 ### Einstellungen (Umgebungsvariablen)
 
 Port und Abruf-Intervall lassen sich auch in der Oberfläche ändern (Einstellungen → System & Port); sie werden

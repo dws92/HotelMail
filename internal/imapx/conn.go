@@ -70,6 +70,10 @@ func Dial(a *store.Account, box *secret.Box, allowInsecure bool) (*imapclient.Cl
 	}
 	if err := c.Login(a.IMAPUser, pass).Wait(); err != nil {
 		c.Close()
+		var imapErr *imap.Error
+		if errors.As(err, &imapErr) {
+			return nil, &AuthError{Err: err} // Server hat abgelehnt
+		}
 		return nil, fmt.Errorf("IMAP-Anmeldung fehlgeschlagen: %w", err)
 	}
 	return c, nil
@@ -84,6 +88,9 @@ type Pool struct {
 	allowInsecure bool
 	mu            sync.Mutex
 	conns         map[int64]*pooled
+	// Guard verhindert Anmeldeversuche, solange ein Postfach nach abgelehnten
+	// Anmeldungen pausiert ist (gemeinsam mit dem Syncer genutzt).
+	Guard *AuthGuard
 }
 
 type pooled struct {
@@ -116,7 +123,7 @@ func (p *Pool) Do(ctx context.Context, accountID int64, folder string, fn func(c
 			if err != nil {
 				return err
 			}
-			c, err := Dial(acc, p.box, p.allowInsecure)
+			c, err := p.Guard.Dial(acc, p.box, p.allowInsecure)
 			if err != nil {
 				return err
 			}

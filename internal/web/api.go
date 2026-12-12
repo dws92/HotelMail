@@ -441,7 +441,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSyncNow(w http.ResponseWriter, r *http.Request) {
-	s.syncer.Trigger()
+	s.syncer.RetryNow()
 	writeJSON(w, map[string]any{"ok": true})
 }
 

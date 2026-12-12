@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/textproto"
@@ -45,6 +46,8 @@ type Syncer struct {
 	trigger       chan struct{}
 	running       sync.Mutex
 	interval      atomic.Int64 // zur Laufzeit geändert (Einstellungen), 0 = Interval
+	// Guard: Pause nach abgelehnten Anmeldungen (auch dem Pool zuweisen).
+	Guard *AuthGuard
 }
 
 // SetInterval ändert den Abstand zwischen zwei Abgleichen ab dem nächsten Durchlauf.
@@ -58,7 +61,8 @@ func (s *Syncer) CurrentInterval() time.Duration {
 }
 
 func NewSyncer(st *store.Store, box *secret.Box, log *slog.Logger) *Syncer {
-	return &Syncer{st: st, box: box, log: log, Interval: 2 * time.Minute, trigger: make(chan struct{}, 1)}
+	return &Syncer{st: st, box: box, log: log, Interval: 2 * time.Minute, trigger: make(chan struct{}, 1),
+		Guard: NewAuthGuard()}
 }
 
 // Trigger startet baldmöglichst einen Abgleich (z. B. nach dem Senden).
@@ -67,6 +71,13 @@ func (s *Syncer) Trigger() {
 	case s.trigger <- struct{}{}:
 	default:
 	}
+}
+
+// RetryNow: „Abrufen“ von Hand – erlaubt auch pausierten Postfächern einen
+// neuen Anmeldeversuch und startet den Abgleich.
+func (s *Syncer) RetryNow() {
+	s.Guard.Retry()
+	s.Trigger()
 }
 
 func (s *Syncer) Run(ctx context.Context) {
@@ -95,7 +106,12 @@ func (s *Syncer) SyncAll(ctx context.Context) {
 	for _, a := range accs {
 		start := time.Now()
 		if err := s.SyncAccount(ctx, a); err != nil {
-			s.log.Error("Abgleich fehlgeschlagen", "konto", a.Name, "err", err)
+			var wait *AuthWaitError
+			if errors.As(err, &wait) {
+				s.log.Debug("Abgleich ausgesetzt", "konto", a.Name, "err", err)
+			} else {
+				s.log.Error("Abgleich fehlgeschlagen", "konto", a.Name, "err", err)
+			}
 			s.st.SetAccountSyncState(ctx, a.ID, err.Error())
 			continue
 		}
@@ -105,7 +121,7 @@ func (s *Syncer) SyncAll(ctx context.Context) {
 }
 
 func (s *Syncer) SyncAccount(ctx context.Context, a *store.Account) error {
-	c, err := Dial(a, s.box, s.AllowInsecure)
+	c, err := s.Guard.Dial(a, s.box, s.AllowInsecure)
 	if err != nil {
 		return err
 	}

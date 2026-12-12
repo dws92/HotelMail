@@ -2,6 +2,7 @@ package imapx
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -355,5 +356,70 @@ func TestRiskOnSync(t *testing.T) {
 				t.Errorf("echte Booking-Mail markiert: %d/%d", m.Phish, m.Spam)
 			}
 		}
+	}
+}
+
+func TestAuthGuardPauses(t *testing.T) {
+	e := setup(t)
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	e.syncer.Guard.now = func() time.Time { return now }
+	e.acc.IMAPPass = e.box.Seal("falsch")
+	ctx := context.Background()
+
+	var ae *AuthError
+	if err := e.syncer.SyncAccount(ctx, e.acc); !errors.As(err, &ae) {
+		t.Fatalf("erwartet AuthError, bekam %v", err)
+	}
+	var wait *AuthWaitError
+	if err := e.syncer.SyncAccount(ctx, e.acc); !errors.As(err, &wait) || wait.Paused {
+		t.Fatalf("erwartet Wartezeit, bekam %v", err)
+	}
+	// Pausen 5, 15, 60 Minuten – danach ganz pausiert
+	for i, d := range authPauses {
+		now = now.Add(d)
+		if err := e.syncer.SyncAccount(ctx, e.acc); !errors.As(err, &ae) {
+			t.Fatalf("Versuch %d: erwartet AuthError, bekam %v", i+2, err)
+		}
+	}
+	now = now.Add(24 * time.Hour)
+	if err := e.syncer.SyncAccount(ctx, e.acc); !errors.As(err, &wait) || !wait.Paused {
+		t.Fatalf("erwartet Pausiert, bekam %v", err)
+	}
+	if !strings.Contains(wait.Error(), "pausiert") {
+		t.Fatalf("Meldung: %v", wait)
+	}
+	// Pool (Mail öffnen) respektiert die Pause ebenfalls
+	pool := NewPool(e.st, e.box, true)
+	pool.Guard = e.syncer.Guard
+	e.st.UpdateAccount(ctx, e.acc)
+	if err := pool.Do(ctx, e.acc.ID, "INBOX", func(*imapclient.Client) error { return nil }); !errors.As(err, &wait) {
+		t.Fatalf("Pool: erwartet Pause, bekam %v", err)
+	}
+
+	// „Abrufen“ von Hand: ein Versuch, schlägt er fehl, sofort wieder pausiert
+	e.syncer.Guard.Retry()
+	if err := e.syncer.SyncAccount(ctx, e.acc); !errors.As(err, &ae) {
+		t.Fatalf("nach Retry: erwartet AuthError, bekam %v", err)
+	}
+	if err := e.syncer.SyncAccount(ctx, e.acc); !errors.As(err, &wait) || !wait.Paused {
+		t.Fatalf("nach Retry: erwartet Pausiert, bekam %v", err)
+	}
+
+	// Neues (richtiges) Passwort: sofort neuer Versuch, Erfolg löscht den Zustand
+	e.acc.IMAPPass = e.box.Seal("geheim-passwort")
+	if err := e.syncer.SyncAccount(ctx, e.acc); err != nil {
+		t.Fatalf("mit richtigem Passwort: %v", err)
+	}
+	if len(e.syncer.Guard.m) != 0 {
+		t.Fatal("Zustand nicht gelöscht")
+	}
+}
+
+func TestAuthGuardIgnoresNetworkErrors(t *testing.T) {
+	g := NewAuthGuard()
+	a := &store.Account{ID: 1}
+	g.Result(a, errors.New("dial tcp: i/o timeout"))
+	if err := g.Check(a); err != nil {
+		t.Fatalf("Netzwerkfehler darf nicht pausieren: %v", err)
 	}
 }
