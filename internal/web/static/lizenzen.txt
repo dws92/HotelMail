@@ -1,7 +1,7 @@
 HotelMail – enthaltene Fremdsoftware und Lizenzen
 ==================================================
 
-HotelMail – Copyright (C) 2026 Dennis Westermann, entwickelt mit Claude (Anthropic) –
+HotelMail – Copyright (C) 2026 Dennis Westermann –
 steht unter der GNU General Public License v3.0 (Dateien LICENSE und COPYRIGHT).
 Es enthält die folgenden Bestandteile anderer Urheber. Alle Lizenzen sind mit
 der GPL-3.0 vereinbar. Diese Datei wird mit `go run ./scripts/notices` erzeugt.

@@ -122,7 +122,7 @@ func main() {
 	case "version":
 		fmt.Println("HotelMail", version.Version)
 	case "lizenzen", "licenses":
-		fmt.Println("HotelMail", version.Version, "– Copyright (C) 2026 Dennis Westermann, entwickelt mit Claude (Anthropic)")
+		fmt.Println("HotelMail", version.Version, "– Copyright (C) 2026 Dennis Westermann")
 		fmt.Println("GNU General Public License v3.0 (https://www.gnu.org/licenses/gpl-3.0.html)")
 		fmt.Println("Ohne jede Gewährleistung. Quelltext: https://github.com/" + update.DefaultRepo)
 		fmt.Println()
