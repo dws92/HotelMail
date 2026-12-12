@@ -29,6 +29,8 @@ kein Node.js. Starten, im Browser einrichten, fertig.
 - **Zuständigkeit und Status** („erledigt“), Ansicht „Für mich“, Priorität und Ansicht „Wichtig“
 - **Kollisionswarnung**: „Max antwortet gerade auf diese Mail“
 - **Vorlagen** mit Platzhaltern (Gast, Anreise, Zimmer …)
+- **Formatierte Mails** mit HTML-Editor (Schriften, Farben, Listen, Tabellen, Bilder, Links …),
+  aufbereitet für die Darstellung in Outlook
 - **Absender und HTML-Signaturen** mit Editor, zentrale **Firmensignatur** für alle
 
 **Schutz**
@@ -149,3 +151,7 @@ Frameworks und ohne externe Server (kein CDN).
 ## Lizenz
 
 [GNU General Public License v3.0](LICENSE)
+
+Enthaltene Fremdsoftware im Browser-Teil: [Squire](https://github.com/neilj/Squire) (MIT) und
+[DOMPurify](https://github.com/cure53/DOMPurify) (Apache-2.0) – Lizenztexte in
+`internal/web/static/vendor/`.

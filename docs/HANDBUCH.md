@@ -13,6 +13,14 @@ Millisekunden antwortet.
 
 - Klassische IMAP-Ordnerstruktur, 1:1 wie auf dem Server (auch Plesk-typisches `INBOX.Ordner`)
 - Lesen, Antworten, Allen antworten, Weiterleiten, Verschieben, Löschen (Papierkorb), Markieren
+- **Formatierte Mails schreiben** (HTML-Editor wie in Outlook/Thunderbird): Absatzformat
+  (Standard, Überschrift 1–3, Festbreite), Schriftart, Schriftgröße (pt), fett, kursiv, unterstrichen,
+  durchgestrichen, hoch-/tiefgestellt, Schriftfarbe, Textmarker, links/zentriert/rechts/Blocksatz,
+  Aufzählung, Nummerierung, Einzug, Zitat, Links (Strg+K), Bilder (Datei, Einfügen, Ziehen –
+  große Fotos werden automatisch auf 1600 px verkleinert), Tabellen (Zeilen/Spalten einfügen und
+  löschen, Tab springt zur nächsten Zelle), Trennlinie, Formatierung entfernen, Rückgängig/Wiederholen.
+  Aus Word oder Webseiten eingefügter Text behält seine Formatierung, wird aber bereinigt.
+  Siehe „Formatierte Mails und Outlook“.
 - Mehrere **Absender mit HTML-Signatur** und **Signatur-Editor** (fett, Schrift, Farbe, Links, Logo,
   Trennlinie, HTML-Quelltext). Platzhalter `{{name}}`, `{{position}}`, `{{telefon}}`, `{{email}}`
   werden mit dem Profil des sendenden Mitarbeiters gefüllt („Mein Profil“). Bilder in der Signatur
@@ -263,6 +271,25 @@ Zertifikat (z. B. für `mail.ihr-hotel.de`) oder das selbst erzeugte, das auf de
 wurde (siehe oben). Mit einer bloß weggeklickten Zertifikatswarnung bietet Chrome nur eine
 Verknüpfung statt einer richtigen App an; das Symbol erscheint trotzdem. Das Symbol selbst wird
 mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
+
+### Formatierte Mails und Outlook
+
+Der Editor beim Verfassen ist [Squire](https://github.com/neilj/Squire) (MIT-Lizenz, von Fastmail
+für Webmail entwickelt); was eingefügt wird, bereinigt [DOMPurify](https://github.com/cure53/DOMPurify)
+(Apache-2.0). Beide liegen im Programm (`internal/web/static/vendor/`), es wird nichts aus dem
+Internet geladen.
+
+Beim Senden bereinigt der Server das HTML noch einmal streng (nur Formatierungen, keine Skripte,
+Formulare, Klassen oder fremden Stylesheets) und bereitet es für **Outlook** auf: Outlook unter
+Windows stellt Mails mit der Word-Engine dar und ignoriert CSS-Klassen, `<style>`-Blöcke und
+Bildgrößen per CSS. Deshalb bekommt jedes Element seine Gestaltung als Inline-Style (z. B. Abstände
+von Listen, Zitaten, Überschriften), Bilder und Tabellen ihre Breite als HTML-Attribut, und Bilder
+werden als echte Inline-Anhänge (`cid:`) verschickt statt als `data:`-URL. Die Schriftarten im Menü
+sind auf jedem Windows-PC vorhanden; Größen werden in pt angegeben wie in Outlook. Jede Mail enthält
+zusätzlich eine Textfassung (Listen mit Spiegelstrichen, Zitate mit „> “, Links in spitzen Klammern)
+für Empfänger, die nur Text lesen.
+
+Grenzen: höchstens 40 Bilder bzw. 20 MB Bilder pro Mail, je Bild höchstens 5 MB.
 
 ### Falsches Passwort: Pause beim Abruf
 

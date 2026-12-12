@@ -456,9 +456,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		Bcc        string `json:"bcc"`
 		Subject    string `json:"subject"`
 		Body       string `json:"body"`
+		HTML       string `json:"html"` // aus dem Editor; hat Vorrang vor body
 		ReplyToID  int64  `json:"replyToId"`
 	}
-	if err := readJSON(w, r, &req, 2<<20); err != nil {
+	if err := readJSON(w, r, &req, 32<<20); err != nil { // Platz für eingefügte Bilder
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}
@@ -472,6 +473,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		Subject:       req.Subject,
 		Body:          req.Body,
 		SignatureHTML: mailparse.SanitizeSignature(expandSignature(s.signatureOf(r.Context(), ident), u)),
+	}
+	if strings.TrimSpace(req.HTML) != "" {
+		d.HTML = mailparse.SanitizeCompose(req.HTML)
+		d.Body = mailparse.ComposeText(d.HTML)
 	}
 	if ident.ReplyTo != "" {
 		d.ReplyTo = &mail.Address{Address: ident.ReplyTo}

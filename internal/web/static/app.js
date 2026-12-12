@@ -957,12 +957,385 @@ async function refreshCounts() {
   } catch (_) { /* ignorieren */ }
 }
 
-// --- Verfassen ----------------------------------------------------------------------
-let composeReplyTo = 0;
-
-function quote(text) {
-  return text.split("\n").map((l) => "> " + l).join("\n");
+function escapeHTML(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+
+// --- HTML-Editor (Squire) ----------------------------------------------------------
+// Squire (MIT, von Fastmail für E-Mail entwickelt) übernimmt die Bearbeitung,
+// DOMPurify bereinigt alles, was eingefügt wird. Der Server bereinigt beim Senden
+// noch einmal streng und bereitet das HTML für Outlook auf (Inline-Styles).
+const RTE_TAGS = ["div", "p", "br", "span", "b", "strong", "i", "em", "u", "s", "strike", "del", "sub", "sup",
+  "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "code", "hr", "a", "img",
+  "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "font", "small", "big", "center"];
+const RTE_ATTRS = ["style", "class", "href", "src", "alt", "title", "width", "height", "align", "valign", "dir",
+  "colspan", "rowspan", "border", "cellpadding", "cellspacing", "bgcolor", "color", "face", "size", "start", "type"];
+const RTE_COLORS = [
+  "#000000", "#444444", "#666666", "#999999", "#cccccc", "#eeeeee", "#f3f3f3", "#ffffff",
+  "#c00000", "#ff0000", "#ffc000", "#ffff00", "#92d050", "#00b050", "#00b0f0", "#0070c0",
+  "#002060", "#7030a0", "#1f3864", "#833c0b", "#385723", "#12294a", "#bf9000", "#7f6000",
+];
+const RTE_MAX_IMAGE = 5 * 1024 * 1024;
+
+function rtePurify(html) {
+  const frag = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: RTE_TAGS, ALLOWED_ATTR: RTE_ATTRS, ALLOW_DATA_ATTR: false,
+    ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|tel:|data:image\/(?:png|jpe?g|gif|webp);base64,|#)/i,
+    RETURN_DOM_FRAGMENT: true,
+  });
+  return frag ? document.importNode(frag, true) : document.createDocumentFragment();
+}
+
+// Große Fotos (Handy: 4000 px, 5 MB) auf eine mailtaugliche Größe bringen.
+async function rteImageURL(file) {
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error("Nur PNG-, JPEG-, GIF- oder WebP-Bilder.");
+  const read = (blob) => new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result);
+    r.onerror = () => fail(new Error("Bild konnte nicht gelesen werden."));
+    r.readAsDataURL(blob);
+  });
+  if (file.type === "image/gif") { // Animation erhalten
+    if (file.size > RTE_MAX_IMAGE) throw new Error("Das GIF ist zu groß (max. 5 MB).");
+    return read(file);
+  }
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) { // Browser kann es nicht verkleinern: kleine Dateien unverändert übernehmen
+    if (file.size <= 1.5 * 1024 * 1024) return read(file);
+    throw new Error("Bild konnte nicht gelesen werden.");
+  }
+  const MAX = 1600;
+  if (bmp.width <= MAX && bmp.height <= MAX && file.size <= 1.5 * 1024 * 1024) { bmp.close(); return read(file); }
+  const scale = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  const g = c.getContext("2d");
+  const jpeg = file.type === "image/jpeg" || file.size > 1.5 * 1024 * 1024;
+  if (jpeg) { g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); }
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  const url = c.toDataURL(jpeg ? "image/jpeg" : "image/png", 0.85);
+  if (url.length * 0.75 > RTE_MAX_IMAGE) throw new Error("Das Bild ist zu groß (max. 5 MB).");
+  return url;
+}
+
+function rteNormalizeURL(raw) {
+  const u = raw.trim();
+  if (!u) return "";
+  if (/^(https?:|mailto:|tel:)/i.test(u)) return u;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u)) return "mailto:" + u;
+  if (/^\+?[0-9][0-9 ()/-]{4,}$/.test(u)) return "tel:" + u.replace(/[^0-9+]/g, "");
+  if (/^[\w-]+(\.[\w-]+)+([/?#].*)?$/.test(u)) return "https://" + u;
+  return null;
+}
+
+function makeRichEditor(wrap) {
+  const area = wrap.querySelector(".rte-area");
+  const bar = wrap.querySelector(".rte-toolbar");
+  const fileInput = bar.querySelector("[data-rte=file]");
+  const pops = Object.fromEntries([...wrap.querySelectorAll(".rte-pop")].map((p) => [p.dataset.pop, p]));
+  const ed = new Squire(area, { blockTag: "DIV", sanitizeToDOMFragment: rtePurify });
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const lastColor = { color: "#c00000", highlight: "#ffff00" };
+  const path = () => ed.getPath() || "";
+  const inPath = (re) => re.test(path());
+  const blockTags = "div,p,h1,h2,h3,h4,h5,h6";
+
+  const closePops = () => { for (const p of Object.values(pops)) p.hidden = true; };
+  const openPop = (name, btn) => {
+    const p = pops[name];
+    const wasOpen = !p.hidden;
+    closePops();
+    if (wasOpen) return null;
+    p.style.left = Math.max(0, btn.offsetLeft) + "px";
+    p.style.top = btn.offsetTop + btn.offsetHeight + 2 + "px";
+    p.hidden = false;
+    return p;
+  };
+
+  function setBlock(tag) {
+    if (tag === "PRE") { if (!inPath(/PRE/)) ed.code(); return; }
+    if (inPath(/PRE/)) ed.removeCode();
+    ed.modifyBlocks((frag) => {
+      const leaves = [...frag.querySelectorAll(blockTags)].filter((b) => !b.querySelector(blockTags + ",ul,ol,blockquote,table,pre"));
+      for (const b of leaves) {
+        if (b.tagName === tag) continue;
+        const n = document.createElement(tag);
+        for (const a of ["style", "dir", "class"]) if (b.hasAttribute(a)) n.setAttribute(a, b.getAttribute(a));
+        while (b.firstChild) n.append(b.firstChild);
+        b.replaceWith(n);
+      }
+      return frag;
+    });
+    ed.focus();
+  }
+
+  function shiftMargin(delta) {
+    ed.forEachBlock((b) => {
+      const cur = parseInt(b.style.marginLeft, 10) || 0;
+      const next = Math.max(0, cur + delta);
+      b.style.marginLeft = next ? next + "px" : "";
+    }, true);
+    ed.focus();
+  }
+
+  async function insertFiles(files) {
+    for (const f of files) {
+      try {
+        ed.insertImage(await rteImageURL(f), { alt: "" });
+      } catch (err) { alert(err.message); }
+    }
+  }
+
+  function insertLink() {
+    const range = ed.getSelection();
+    const a = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)?.closest("a");
+    const raw = prompt("Link-Adresse (Webseite, E-Mail-Adresse oder Telefonnummer):", a ? a.getAttribute("href") : "https://");
+    if (raw === null) return;
+    const url = rteNormalizeURL(raw);
+    if (url === null) { alert("Das sieht nicht nach einer gültigen Adresse aus."); return; }
+    if (!url) { ed.removeLink(); return; }
+    if (range.collapsed && !a) {
+      const label = url.replace(/^(mailto:|tel:)/, "");
+      ed.insertHTML(`<a href="${escapeHTML(url)}">${escapeHTML(label)}</a>`);
+    } else {
+      ed.makeLink(url);
+    }
+  }
+
+  function tablePicker(btn) {
+    const p = openPop("table", btn);
+    if (!p) return;
+    const R = 8, C = 8;
+    const label = h("div", { class: "rte-grid-label" }, "Tabelle einfügen");
+    const grid = h("div", { class: "rte-grid" });
+    for (let r = 1; r <= R; r++) {
+      for (let c = 1; c <= C; c++) {
+        grid.append(h("button", { type: "button", "data-r": r, "data-c": c, "aria-label": `${r} × ${c}` }));
+      }
+    }
+    grid.addEventListener("mouseover", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      for (const x of grid.children) x.classList.toggle("on", +x.dataset.r <= +b.dataset.r && +x.dataset.c <= +b.dataset.c);
+      label.textContent = `${b.dataset.r} × ${b.dataset.c} Tabelle`;
+    });
+    grid.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      closePops();
+      const cell = '<td style="border:1px solid #999999;padding:4px;vertical-align:top"><br></td>';
+      const row = "<tr>" + cell.repeat(+b.dataset.c) + "</tr>";
+      const before = new Set(area.querySelectorAll("table"));
+      ed.insertHTML('<table border="1" cellpadding="4" cellspacing="0" width="100%" style="border-collapse:collapse;width:100%"><tbody>' +
+        row.repeat(+b.dataset.r) + "</tbody></table><div><br></div>");
+      const t = [...area.querySelectorAll("table")].find((x) => !before.has(x));
+      const first = t?.querySelector("td");
+      const toFirst = () => {
+        const r = document.createRange();
+        r.setStart(first, 0);
+        r.collapse(true);
+        ed.setSelection(r);
+      };
+      if (first) toFirst();
+    });
+    p.replaceChildren(label, grid);
+  }
+
+  function currentCell() {
+    const n = ed.getSelection().startContainer;
+    return (n.nodeType === 1 ? n : n.parentElement)?.closest("td,th");
+  }
+
+  function tableOp(op) {
+    const td = currentCell();
+    if (!td) return;
+    const tr = td.parentElement;
+    const table = td.closest("table");
+    const col = [...tr.children].indexOf(td);
+    const emptyCell = (like) => {
+      const c = document.createElement(like.tagName);
+      c.setAttribute("style", like.getAttribute("style") || "border:1px solid #999999;padding:4px;vertical-align:top");
+      c.append(document.createElement("br"));
+      return c;
+    };
+    ed.saveUndoState();
+    ed.modifyDocument(() => {
+      switch (op) {
+        case "rowAbove": case "rowBelow": {
+          const n = document.createElement("tr");
+          for (const c of tr.children) n.append(emptyCell(c));
+          op === "rowAbove" ? tr.before(n) : tr.after(n);
+          break;
+        }
+        case "colLeft": case "colRight":
+          for (const r of table.rows) {
+            const ref = r.children[Math.min(col, r.children.length - 1)];
+            if (ref) op === "colLeft" ? ref.before(emptyCell(ref)) : ref.after(emptyCell(ref));
+          }
+          break;
+        case "delRow":
+          if (table.rows.length > 1) tr.remove(); else table.remove();
+          break;
+        case "delCol":
+          if (tr.children.length > 1) { for (const r of table.rows) r.children[col]?.remove(); } else table.remove();
+          break;
+        case "delTable":
+          table.remove();
+          break;
+      }
+    });
+    ed.focus();
+  }
+
+  function colorPicker(kind, btn) {
+    const p = openPop("color", btn);
+    if (!p) return;
+    const choose = (c) => {
+      closePops();
+      if (c) { lastColor[kind] = c; bar.querySelector(`[data-bar=${kind}]`).style.background = c; }
+      kind === "color" ? ed.setTextColor(c) : ed.setHighlightColor(c);
+      ed.focus();
+    };
+    const custom = h("input", { type: "color", value: lastColor[kind], title: "Weitere Farben" });
+    custom.addEventListener("change", () => choose(custom.value));
+    p.replaceChildren(
+      h("button", { type: "button", class: "rte-nocolor", onclick: () => choose(null) },
+        kind === "color" ? "Automatisch" : "Keine Hervorhebung"),
+      h("div", { class: "rte-swatches" }, RTE_COLORS.map((c) =>
+        h("button", { type: "button", title: c, style: `background:${c}`, onclick: () => choose(c) }))),
+      h("label", { class: "rte-custom" }, "Weitere Farben: ", custom));
+  }
+
+  const actions = {
+    undo: () => ed.undo(),
+    redo: () => ed.redo(),
+    bold: () => ed.hasFormat("B") ? ed.removeBold() : ed.bold(),
+    italic: () => ed.hasFormat("I") ? ed.removeItalic() : ed.italic(),
+    underline: () => ed.hasFormat("U") ? ed.removeUnderline() : ed.underline(),
+    strike: () => ed.hasFormat("S") ? ed.removeStrikethrough() : ed.strikethrough(),
+    sub: () => ed.hasFormat("SUB") ? ed.removeSubscript() : ed.subscript(),
+    sup: () => ed.hasFormat("SUP") ? ed.removeSuperscript() : ed.superscript(),
+    left: () => ed.setTextAlignment("left"),
+    center: () => ed.setTextAlignment("center"),
+    right: () => ed.setTextAlignment("right"),
+    justify: () => ed.setTextAlignment("justify"),
+    ul: () => inPath(/>UL>/) ? ed.removeList() : ed.makeUnorderedList(),
+    ol: () => inPath(/>OL>/) ? ed.removeList() : ed.makeOrderedList(),
+    indent: () => inPath(/>LI/) ? ed.increaseListLevel() : shiftMargin(40),
+    outdent: () => inPath(/>LI/) ? ed.decreaseListLevel() : shiftMargin(-40),
+    quote: () => inPath(/BLOCKQUOTE/) ? ed.decreaseQuoteLevel() : ed.increaseQuoteLevel(),
+    link: insertLink,
+    unlink: () => ed.removeLink(),
+    image: () => fileInput.click(),
+    hr: () => { ed.insertElement(document.createElement("hr")); },
+    clear: () => ed.removeAllFormatting(),
+  };
+
+  bar.addEventListener("mousedown", (e) => {
+    if (e.target.closest("button")) e.preventDefault(); // Markierung im Text behalten
+  });
+  wrap.addEventListener("mousedown", (e) => {
+    if (e.target.closest(".rte-pop button")) e.preventDefault();
+  });
+  bar.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-rte]");
+    if (!b) return;
+    const name = b.dataset.rte;
+    if (name === "color" || name === "highlight") return colorPicker(name, b);
+    if (name === "table") return currentCell() ? openPop("tablemenu", b) : tablePicker(b);
+    closePops();
+    actions[name]?.();
+    updateState();
+  });
+  pops.tablemenu.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-tbl]");
+    if (!b) return;
+    closePops();
+    tableOp(b.dataset.tbl);
+  });
+  bar.querySelector("[data-rte=block]").addEventListener("change", (e) => setBlock(e.target.value));
+  for (const [sel, fn] of [["font", (v) => ed.setFontFace(v || null)], ["size", (v) => ed.setFontSize(v || null)]]) {
+    const el = bar.querySelector(`[data-rte=${sel}]`);
+    el.addEventListener("change", () => { fn(el.value); el.value = ""; ed.focus(); });
+  }
+  fileInput.addEventListener("change", () => {
+    const files = [...fileInput.files];
+    fileInput.value = "";
+    insertFiles(files);
+  });
+  ed.addEventListener("pasteImage", (e) => {
+    const files = [...(e.detail.clipboardData?.items || [])].filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile()).filter(Boolean);
+    insertFiles(files);
+  });
+  area.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+  area.addEventListener("drop", (e) => {
+    const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith("image/"));
+    if (!files.length) return;
+    e.preventDefault();
+    insertFiles(files);
+  });
+  ed.setKeyHandler((isMac ? "Meta-" : "Ctrl-") + "k", (self, ev) => { ev.preventDefault(); insertLink(); });
+  // Tab springt in Tabellen zur nächsten Zelle (am Ende: neue Zeile), sonst Squires Verhalten (Listen-Einzug)
+  for (const key of ["Tab", "Shift-Tab"]) {
+    const orig = ed._keyHandlers[key];
+    ed.setKeyHandler(key, (self, ev, range) => {
+      const td = currentCell();
+      if (!td) return orig ? orig(self, ev, range) : undefined;
+      ev.preventDefault();
+      const cells = [...td.closest("table").querySelectorAll("td,th")];
+      let next = cells[cells.indexOf(td) + (key === "Tab" ? 1 : -1)];
+      if (!next && key === "Tab") { tableOp("rowBelow"); next = td.parentElement.nextElementSibling?.firstElementChild; }
+      if (!next) return;
+      const r = document.createRange();
+      r.selectNodeContents(next);
+      r.collapse(false);
+      ed.setSelection(r);
+    });
+  }
+  // Nach einer Überschrift mit Enter geht es im Standardformat weiter (wie in Outlook)
+  area.addEventListener("keyup", (e) => {
+    if (e.key !== "Enter") return;
+    const n = ed.getSelection().startContainer;
+    const block = (n.nodeType === 1 ? n : n.parentElement)?.closest("h1,h2,h3,h4,h5,h6");
+    if (block && !block.textContent.trim()) setBlock("DIV");
+  });
+  document.addEventListener("mousedown", (e) => { if (!e.target.closest(".rte-pop, .rte-toolbar")) closePops(); });
+
+  const toggles = { bold: "B", italic: "I", underline: "U", strike: "S", sub: "SUB", sup: "SUP" };
+  function updateState() {
+    const p = path();
+    for (const [name, tag] of Object.entries(toggles)) bar.querySelector(`[data-rte=${name}]`).classList.toggle("active", ed.hasFormat(tag));
+    bar.querySelector("[data-rte=ul]").classList.toggle("active", />UL>/.test(p));
+    bar.querySelector("[data-rte=ol]").classList.toggle("active", />OL>/.test(p));
+    bar.querySelector("[data-rte=quote]").classList.toggle("active", /BLOCKQUOTE/.test(p));
+    const m = p.match(/(?:^|>)(H[1-6]|PRE)(?=[>.\[]|$)/);
+    bar.querySelector("[data-rte=block]").value = m && ["H1", "H2", "H3", "PRE"].includes(m[1]) ? m[1] : "DIV";
+    const align = (p.match(/\.align-(left|center|right|justify)/) || [])[1] || "left";
+    for (const a of ["left", "center", "right", "justify"]) bar.querySelector(`[data-rte=${a}]`).classList.toggle("active", a === align);
+  }
+  ed.addEventListener("pathChange", updateState);
+
+  return {
+    editor: ed,
+    setHTML(html) { ed.setHTML(html || "<div><br></div>"); closePops(); },
+    getHTML: () => ed.getHTML(),
+    insertHTML: (html) => ed.insertHTML(html),
+    text: () => area.innerText.replace(/​/g, ""),
+    isEmpty: () => !area.innerText.trim() && !area.querySelector("img,table,hr"),
+    focus(atStart) { ed.focus(); if (atStart) ed.moveCursorToStart(); },
+  };
+}
+
+// Klartext → Editor-HTML (eine Zeile = ein Absatz)
+function textToHTML(text) {
+  return text.split("\n").map((l) => `<div>${l ? escapeHTML(l) : "<br>"}</div>`).join("");
+}
+
+// --- Verfassen ----------------------------------------------------------------------
+const composeEd = makeRichEditor($("#compose-rte"));
+let composeReplyTo = 0;
 
 function prefixSubject(prefix, subj) {
   const s = subj || "";
@@ -981,12 +1354,13 @@ function openCompose(mode) {
   }
   $("#compose-title").textContent = { reply: "Antworten", replyAll: "Allen antworten", forward: "Weiterleiten" }[mode] || "Neue E-Mail";
   const cur = state.current;
+  let html = "";
   if (mode && cur) {
     const m = cur.message;
     const header = `Am ${fmtDate(m.date, true)} schrieb ${m.fromName || m.fromAddr}:`;
     if (mode === "forward") {
       f.subject.value = prefixSubject("WG: ", m.subject);
-      f.body.value = `\n\n---------- Weitergeleitete Nachricht ----------\nVon: ${m.fromName} <${m.fromAddr}>\nDatum: ${fmtDate(m.date, true)}\nBetreff: ${m.subject}\nAn: ${m.to}\n\n${cur.text}`;
+      html = textToHTML(`\n\n---------- Weitergeleitete Nachricht ----------\nVon: ${m.fromName} <${m.fromAddr}>\nDatum: ${fmtDate(m.date, true)}\nBetreff: ${m.subject}\nAn: ${m.to}\n\n${cur.text}`);
     } else {
       composeReplyTo = m.id;
       f.subject.value = prefixSubject("AW: ", m.subject);
@@ -998,19 +1372,20 @@ function openCompose(mode) {
           .filter((s) => s && !own.has((s.match(/<([^>]+)>/)?.[1] || s).toLowerCase()));
         f.cc.value = others.join(", ");
       }
-      f.body.value = `\n\n${header}\n${quote(cur.text)}`;
+      html = `<div><br></div><div><br></div><div>${escapeHTML(header)}</div><blockquote>${textToHTML(cur.text)}</blockquote>`;
     }
     const match = ids.find((i) => (m.to + " " + m.cc).toLowerCase().includes(i.email.toLowerCase()));
     if (match) f.identityId.value = match.id;
   }
+  composeEd.setHTML(html);
   updateSigPreview();
   fillTemplateSelect();
   $("#compose-error").hidden = true;
   $("#compose-warning").hidden = true;
   $("#compose").showModal();
   if (composeReplyTo) startPresence(composeReplyTo);
-  (mode && mode !== "forward" ? f.body : f.to).focus();
-  if (mode && mode !== "forward") f.body.setSelectionRange(0, 0);
+  if (mode && mode !== "forward") composeEd.focus(true);
+  else f.to.focus();
 }
 
 function updateSigPreview() {
@@ -1023,7 +1398,7 @@ function updateSigPreview() {
 $("#compose-btn").addEventListener("click", () => openCompose(null));
 $("#compose-cancel").addEventListener("click", () => {
   const f = $("#compose-form");
-  if (f.body.value.trim().length > 20 && !confirm("Entwurf verwerfen?")) return;
+  if (composeEd.text().trim().length > 20 && !confirm("Entwurf verwerfen?")) return;
   $("#compose").close();
 });
 $("#compose-form").identityId.addEventListener("change", updateSigPreview);
@@ -1037,7 +1412,7 @@ $("#compose-form").addEventListener("submit", async (e) => {
   try {
     const res = await api("POST", "/api/send", {
       identityId: +f.identityId.value, to: f.to.value, cc: f.cc.value, bcc: f.bcc.value,
-      subject: f.subject.value, body: f.body.value, replyToId: composeReplyTo,
+      subject: f.subject.value, body: composeEd.text(), html: composeEd.getHTML(), replyToId: composeReplyTo,
     });
     $("#compose").close();
     status(res.warning || "Nachricht gesendet", !!res.warning);
@@ -1485,11 +1860,9 @@ async function insertTemplate(id) {
   }
   const f = $("#compose-form");
   const text = fillTemplate(t.body, values);
-  const pos = f.body.selectionStart ?? 0;
-  f.body.value = f.body.value.slice(0, pos) + text + f.body.value.slice(pos);
-  f.body.setSelectionRange(pos + text.length, pos + text.length);
+  composeEd.insertHTML(textToHTML(text));
   if (t.subject && (!f.subject.value || /^(AW|WG): *$/.test(f.subject.value))) f.subject.value = fillTemplate(t.subject, values);
-  f.body.focus();
+  composeEd.focus();
   api("POST", `/api/templates/${id}/used`).catch(() => {});
 }
 
@@ -1501,7 +1874,7 @@ $("#tpl-select").addEventListener("change", (e) => {
 
 $("#tpl-save-from-compose").addEventListener("click", () => {
   const f = $("#compose-form");
-  const body = f.body.value.split(/\n\nAm .* schrieb .*:\n/)[0].trim();
+  const body = composeEd.text().split(/\n*Am [^\n]* schrieb [^\n]*:\n/)[0].trim();
   // Entwurf bleibt erhalten: Dialog nur ausblenden, über „Zurück zur E-Mail“ geht es weiter
   $("#compose").close();
   state.composeSuspended = true;

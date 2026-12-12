@@ -186,6 +186,54 @@ dialog h2 { margin-top: 0; font-size: 1.2em; font-weight: 600; }
 .compose h2 { margin-bottom: 4px; }
 .compose form, #identity-form { display: grid; gap: 10px; }
 .compose textarea { width: 100%; resize: vertical; font-family: var(--font); }
+.compose { width: 900px; }
+
+/* HTML-Editor beim Verfassen */
+.rte { position: relative; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+.rte-toolbar { display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 4px; border-bottom: 1px solid var(--line); background: var(--side); border-radius: 4px 4px 0 0; }
+.rte-group { display: flex; gap: 1px; align-items: center; }
+.rte-group + .rte-group { border-left: 1px solid var(--line); padding-left: 6px; }
+.rte-toolbar button { border: 1px solid transparent; background: transparent; padding: 0; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 3px; font-size: 14px; line-height: 1; }
+.rte-toolbar button:hover { background: var(--hover); border-color: var(--line); }
+.rte-toolbar button.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink); }
+.rte-toolbar button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rte-toolbar button svg circle { fill: currentColor; stroke: none; }
+.rte-toolbar button svg rect + circle, .rte-toolbar button svg rect ~ circle { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.rte-toolbar select { height: 28px; padding: 0 4px; font-size: 13px; max-width: 130px; }
+.rte-color { flex-direction: column; gap: 1px; }
+.rte-color .rte-a { font-weight: 700; font-size: 14px; }
+.rte-color svg { width: 15px !important; height: 15px !important; }
+.rte-bar { display: block; width: 18px; height: 4px; border-radius: 1px; }
+.rte-bar[data-bar=color] { background: #c00000; }
+.rte-bar[data-bar=highlight] { background: #ffff00; }
+.rte-area { position: relative; min-height: 260px; max-height: 52vh; overflow: auto; padding: 10px 12px; background: #fff; color: #222;
+  font: 11pt/1.4 Arial, Helvetica, sans-serif; border-radius: 0 0 4px 4px; cursor: text; }
+.rte-area:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.rte-area img { max-width: 100%; }
+.rte-area blockquote { margin: 0 0 0 .8ex; border-left: 2px solid #ccc; padding-left: 1ex; color: #444; }
+.rte-area pre { font: 10pt "Courier New", Courier, monospace; white-space: pre-wrap; margin: 0; }
+.rte-area h1 { font-size: 20pt; margin: 0 0 8px; } .rte-area h2 { font-size: 16pt; margin: 0 0 6px; } .rte-area h3 { font-size: 13pt; margin: 0 0 4px; }
+.rte-area ul, .rte-area ol { margin-top: 0; margin-bottom: 0; }
+.rte-area p { margin: 0 0 1em; }
+.rte-area a { color: #0563c1; }
+.rte-area table { border-collapse: collapse; }
+.rte-area td, .rte-area th { border: 1px dashed #bbb; min-width: 2em; }
+.rte-area hr { border: 0; border-top: 1px solid #ccc; margin: 8px 0; }
+.rte-pop { position: absolute; z-index: 20; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 14px rgba(0,0,0,.15); padding: 8px; }
+.rte-swatches { display: grid; grid-template-columns: repeat(8, 20px); gap: 3px; margin: 6px 0; }
+.rte-swatches button { width: 20px; height: 20px; padding: 0; border: 1px solid rgba(0,0,0,.2); border-radius: 2px; }
+.rte-swatches button:hover { outline: 2px solid var(--accent); }
+.rte-nocolor { width: 100%; font-size: 13px; padding: 3px 6px; }
+.rte-custom { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.rte-custom input { width: 36px; height: 24px; padding: 0; border: 0; background: none; }
+.rte-grid { display: grid; grid-template-columns: repeat(8, 16px); gap: 2px; }
+.rte-grid button { width: 16px; height: 16px; padding: 0; border: 1px solid var(--line); border-radius: 1px; background: var(--panel); }
+.rte-grid button.on { background: var(--accent-soft); border-color: var(--accent); }
+.rte-grid-label { font-size: 12px; margin-bottom: 6px; color: var(--muted); }
+.rte-tablemenu { display: grid; gap: 2px; padding: 4px; }
+.rte-tablemenu button { text-align: left; border: 0; background: none; padding: 4px 10px; font-size: 13px; }
+.rte-tablemenu button:hover { background: var(--hover); }
+.squire-image-resize-container { position: absolute; border: 1px dashed var(--accent); pointer-events: none; }
 .sig-label { font-size: .85em; color: var(--muted); }
 .sig-preview { width: 100%; height: 80px; border: 1px dashed var(--line); border-radius: 4px; background: #fff; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; }

@@ -247,6 +247,28 @@ func TestSendAndIdentity(t *testing.T) {
 	if strings.Contains(data, "x()") {
 		t.Error("Skript aus Signatur in gesendeter Mail")
 	}
+	// HTML aus dem Editor: bereinigt, für Outlook aufbereitet, mit Textfassung und Inline-Bild
+	png := "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFklEQVR42mNk+M9Qz0AEYBxVSF+FAAhKDveksOjmAAAAAElFTkSuQmCC"
+	hreq := map[string]any{"identityId": ident.ID, "to": "gast@example.org", "subject": "Angebot",
+		"body": "egal", "html": `<div>Hallo <b>Frau Müller</b></div><ul><li>Seeblick</li></ul>` +
+			`<img src="data:image/png;base64,` + png + `" style="width:80px"><script>alert(1)</script><a href="javascript:x()">böse</a>`}
+	rb, _ = json.Marshal(hreq)
+	if res, body := c.do("POST", "/api/send", string(rb), true); res.StatusCode != 200 {
+		t.Fatalf("HTML senden: %d %s", res.StatusCode, body)
+	}
+	hdata := strings.NewReplacer("=\r\n", "", "=3D", "=", "=C3=BC", "ü").Replace(string(e.sink.Last().Data))
+	for _, want := range []string{"<b>Frau Müller</b>", `<ul style="margin-top:0;margin-bottom:0">`, `width="80"`, "cid:bild",
+		"Hallo Frau Müller", "- Seeblick", "multipart/related"} {
+		if !strings.Contains(hdata, want) {
+			t.Errorf("HTML-Mail enthält %q nicht:\n%s", want, hdata)
+		}
+	}
+	for _, bad := range []string{"<script", "javascript:", "data:image", "egal"} {
+		if strings.Contains(hdata, bad) {
+			t.Errorf("HTML-Mail enthält %q", bad)
+		}
+	}
+
 	// Kopie in Gesendet + Original beantwortet
 	f, _ := e.st.FolderByName(context.Background(), e.accID, "Gesendet")
 	if n, _ := e.st.CountFolder(context.Background(), f.ID); n != 0 {

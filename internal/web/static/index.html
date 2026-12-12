@@ -17,6 +17,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="format-detection" content="telephone=no">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/vendor/purify.min.js" defer></script>
+<script src="/static/vendor/squire.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -631,7 +633,85 @@
       <button type="button" id="tpl-save-from-compose" class="ghost">Als Vorlage speichern</button>
       <span id="compose-warning" class="warn" hidden></span>
     </div>
-    <textarea name="body" rows="14"></textarea>
+    <div class="rte" id="compose-rte">
+      <div class="rte-toolbar" role="toolbar" aria-label="Formatierung">
+        <div class="rte-group">
+          <button type="button" data-rte="undo" title="Rückgängig (Strg+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+          <button type="button" data-rte="redo" title="Wiederholen (Strg+Y)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+        </div>
+        <div class="rte-group">
+          <select data-rte="block" title="Absatzformat">
+            <option value="DIV">Standard</option><option value="H1">Überschrift 1</option>
+            <option value="H2">Überschrift 2</option><option value="H3">Überschrift 3</option>
+            <option value="PRE">Festbreite</option>
+          </select>
+          <select data-rte="font" title="Schriftart">
+            <option value="">Schriftart</option>
+            <option value="Arial, Helvetica, sans-serif">Arial</option>
+            <option value="Calibri, Arial, sans-serif">Calibri</option>
+            <option value="Cambria, Georgia, serif">Cambria</option>
+            <option value="'Courier New', Courier, monospace">Courier New</option>
+            <option value="Georgia, serif">Georgia</option>
+            <option value="Tahoma, Geneva, sans-serif">Tahoma</option>
+            <option value="'Times New Roman', Times, serif">Times New Roman</option>
+            <option value="'Trebuchet MS', Helvetica, sans-serif">Trebuchet MS</option>
+            <option value="Verdana, Geneva, sans-serif">Verdana</option>
+          </select>
+          <select data-rte="size" title="Schriftgröße">
+            <option value="">Größe</option>
+            <option>8pt</option><option>9pt</option><option>10pt</option><option>11pt</option><option>12pt</option>
+            <option>14pt</option><option>16pt</option><option>18pt</option><option>20pt</option><option>24pt</option>
+            <option>28pt</option><option>36pt</option>
+          </select>
+        </div>
+        <div class="rte-group">
+          <button type="button" data-rte="bold" title="Fett (Strg+B)"><b>F</b></button>
+          <button type="button" data-rte="italic" title="Kursiv (Strg+I)"><i>K</i></button>
+          <button type="button" data-rte="underline" title="Unterstrichen (Strg+U)"><u>U</u></button>
+          <button type="button" data-rte="strike" title="Durchgestrichen"><s>S</s></button>
+          <button type="button" data-rte="sub" title="Tiefgestellt">x₂</button>
+          <button type="button" data-rte="sup" title="Hochgestellt">x²</button>
+        </div>
+        <div class="rte-group">
+          <button type="button" data-rte="color" title="Schriftfarbe" class="rte-color"><span class="rte-a">A</span><span class="rte-bar" data-bar="color"></span></button>
+          <button type="button" data-rte="highlight" title="Hervorheben (Textmarker)" class="rte-color"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg><span class="rte-bar" data-bar="highlight"></span></button>
+        </div>
+        <div class="rte-group">
+          <button type="button" data-rte="left" title="Linksbündig"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h14"/></svg></button>
+          <button type="button" data-rte="center" title="Zentriert"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M7 12h10"/><path d="M5 18h14"/></svg></button>
+          <button type="button" data-rte="right" title="Rechtsbündig"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M10 12h10"/><path d="M6 18h14"/></svg></button>
+          <button type="button" data-rte="justify" title="Blocksatz"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg></button>
+        </div>
+        <div class="rte-group">
+          <button type="button" data-rte="ul" title="Aufzählung"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><circle cx="4.5" cy="6" r="1.3"/><circle cx="4.5" cy="12" r="1.3"/><circle cx="4.5" cy="18" r="1.3"/></svg></button>
+          <button type="button" data-rte="ol" title="Nummerierung"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h10"/><path d="M10 12h10"/><path d="M10 18h10"/><path d="M4 4.5h1.5V9"/><path d="M3.5 14.2c.4-.6 2.6-.9 2.5.6 0 1-2.5 1.7-2.5 3.2h2.6"/></svg></button>
+          <button type="button" data-rte="outdent" title="Einzug verkleinern"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 6h9"/><path d="M11 12h9"/><path d="M11 18h9"/><path d="M7 9l-3 3 3 3"/></svg></button>
+          <button type="button" data-rte="indent" title="Einzug vergrößern"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 6h9"/><path d="M11 12h9"/><path d="M11 18h9"/><path d="M4 9l3 3-3 3"/></svg></button>
+          <button type="button" data-rte="quote" title="Zitat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h4v5c0 2.5-1.5 4-4 4.5"/><path d="M14 7h4v5c0 2.5-1.5 4-4 4.5"/></svg></button>
+        </div>
+        <div class="rte-group">
+          <button type="button" data-rte="link" title="Link einfügen (Strg+K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
+          <button type="button" data-rte="unlink" title="Link entfernen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/><path d="M4 4l16 16"/></svg></button>
+          <button type="button" data-rte="image" title="Bild einfügen"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/></svg></button>
+          <button type="button" data-rte="table" title="Tabelle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 10h18"/><path d="M3 15h18"/><path d="M9 4v16"/><path d="M15 4v16"/></svg></button>
+          <button type="button" data-rte="hr" title="Trennlinie"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/></svg></button>
+          <button type="button" data-rte="clear" title="Formatierung entfernen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12"/><path d="M12 5 9 19"/><path d="M15 15l5 5"/><path d="M20 15l-5 5"/></svg></button>
+        </div>
+        <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-rte="file" multiple hidden>
+      </div>
+      <div class="rte-pop" data-pop="color" hidden></div>
+      <div class="rte-pop" data-pop="table" hidden></div>
+      <div class="rte-pop rte-tablemenu" data-pop="tablemenu" hidden>
+        <button type="button" data-tbl="rowAbove">Zeile oberhalb</button>
+        <button type="button" data-tbl="rowBelow">Zeile unterhalb</button>
+        <button type="button" data-tbl="colLeft">Spalte links</button>
+        <button type="button" data-tbl="colRight">Spalte rechts</button>
+        <button type="button" data-tbl="delRow">Zeile löschen</button>
+        <button type="button" data-tbl="delCol">Spalte löschen</button>
+        <button type="button" data-tbl="delTable">Tabelle löschen</button>
+      </div>
+      <div class="rte-area" id="compose-editor" aria-label="Nachricht" role="textbox" aria-multiline="true"></div>
+    </div>
     <div class="sig-label">Signatur</div>
     <iframe id="sig-preview" class="sig-preview" sandbox title="Signatur"></iframe>
     <p id="compose-error" class="error" hidden></p>
