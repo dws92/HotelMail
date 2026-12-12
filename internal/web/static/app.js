@@ -759,6 +759,7 @@ async function openMessage(id) {
 }
 
 function renderReader(data, images) {
+  state.readerImages = !!images; // fürs Weiterleiten: externe Bilder nur, wenn sie gerade geladen sind
   const m = data.message;
   const textMode = !!data.textMode;
   const q = new URLSearchParams();
@@ -1325,6 +1326,9 @@ function makeRichEditor(wrap) {
     text: () => area.innerText.replace(/​/g, ""),
     isEmpty: () => !area.innerText.trim() && !area.querySelector("img,table,hr"),
     focus(atStart) { ed.focus(); if (atStart) ed.moveCursorToStart(); },
+    root: () => area,
+    toolbar: bar,
+    setReadOnly(ro) { area.contentEditable = ro ? "false" : "true"; bar.hidden = ro; },
   };
 }
 
@@ -1334,7 +1338,44 @@ function textToHTML(text) {
 }
 
 // --- Verfassen ----------------------------------------------------------------------
+const tplRteEl = $("#compose-rte").cloneNode(true);
+for (const el of tplRteEl.querySelectorAll("[id]")) el.removeAttribute("id");
+tplRteEl.removeAttribute("id");
+$("#tpl-rte-slot").append(tplRteEl);
 const composeEd = makeRichEditor($("#compose-rte"));
+const tplEd = makeRichEditor(tplRteEl);
+{ // Platzhalter-Auswahl nur im Vorlagen-Editor
+  const sel = h("select", { title: "Platzhalter einfügen" }, h("option", { value: "" }, "Platzhalter …"),
+    ...["gast", "gast_vorname", "gast_nachname", "gast_email", "name", "position", "telefon", "datum", "betreff",
+      "anreise", "abreise", "naechte", "personen", "zimmer", "zimmerkategorie", "preis", "anlass", "uhrzeit", "option_bis"]
+      .map((k) => h("option", { value: k }, placeholderName(k))));
+  sel.addEventListener("change", () => {
+    if (sel.value) { tplEd.insertHTML(escapeHTML(`{{${sel.value}}}`)); }
+    sel.value = "";
+  });
+  tplEd.toolbar.append(h("div", { class: "rte-group" }, sel));
+}
+function placeholderName(k) {
+  return { gast: "Gast (Name)", gast_vorname: "Gast Vorname", gast_nachname: "Gast Nachname", gast_email: "Gast E-Mail",
+    name: "Mein Name", position: "Meine Position", telefon: "Mein Telefon", datum: "Datum heute", betreff: "Betreff",
+    anreise: "Anreise", abreise: "Abreise", naechte: "Nächte", personen: "Personen", zimmer: "Zimmer",
+    zimmerkategorie: "Zimmerkategorie", preis: "Preis", anlass: "Anlass", uhrzeit: "Uhrzeit", option_bis: "Option bis" }[k] || k;
+}
+
+// Eigener Text der Mail ohne Zitat bzw. weitergeleitete Nachricht (für „Als Vorlage speichern“)
+function composeOwnHTML() {
+  const root = composeEd.root().cloneNode(true);
+  root.querySelector(".squire-image-resize-container")?.remove();
+  const mark = root.querySelector(".hm-quote-head, .hm-fwd-head");
+  if (mark) {
+    let top = mark;
+    while (top.parentElement && top.parentElement !== root) top = top.parentElement;
+    while (top.nextSibling) top.nextSibling.remove();
+    top.remove();
+  }
+  while (root.lastChild && root.lastChild.nodeType === 1 && !root.lastChild.textContent.trim() && !root.lastChild.querySelector("img,table,hr")) root.lastChild.remove();
+  return root.innerHTML;
+}
 let composeReplyTo = 0;
 
 function prefixSubject(prefix, subj) {
@@ -1342,7 +1383,7 @@ function prefixSubject(prefix, subj) {
   return /^(aw|re|wg|fw|fwd):/i.test(s) && prefix !== "WG: " ? s : prefix + s;
 }
 
-function openCompose(mode) {
+async function openCompose(mode) {
   const f = $("#compose-form");
   f.reset();
   composeReplyTo = 0;
@@ -1360,7 +1401,15 @@ function openCompose(mode) {
     const header = `Am ${fmtDate(m.date, true)} schrieb ${m.fromName || m.fromAddr}:`;
     if (mode === "forward") {
       f.subject.value = prefixSubject("WG: ", m.subject);
-      html = textToHTML(`\n\n---------- Weitergeleitete Nachricht ----------\nVon: ${m.fromName} <${m.fromAddr}>\nDatum: ${fmtDate(m.date, true)}\nBetreff: ${m.subject}\nAn: ${m.to}\n\n${cur.text}`);
+      const head = ["---------- Weitergeleitete Nachricht ----------", `Von: ${m.fromName} <${m.fromAddr}>`,
+        `Datum: ${fmtDate(m.date, true)}`, `Betreff: ${m.subject}`, `An: ${m.to}`].map(escapeHTML).join("<br>");
+      let orig = "";
+      if (cur.hasHtml) {
+        // Original mit Formatierung und eingebetteten Bildern (externe Bilder wie in der Anzeige)
+        const r = await api("GET", `/api/messages/${m.id}/forward${state.readerImages ? "?images=1" : ""}`).catch(() => null);
+        orig = r?.html || "";
+      }
+      html = `<div><br></div><div><br></div><div class="hm-fwd-head">${head}</div><div><br></div>` + (orig || textToHTML(cur.text));
     } else {
       composeReplyTo = m.id;
       f.subject.value = prefixSubject("AW: ", m.subject);
@@ -1372,7 +1421,7 @@ function openCompose(mode) {
           .filter((s) => s && !own.has((s.match(/<([^>]+)>/)?.[1] || s).toLowerCase()));
         f.cc.value = others.join(", ");
       }
-      html = `<div><br></div><div><br></div><div>${escapeHTML(header)}</div><blockquote>${textToHTML(cur.text)}</blockquote>`;
+      html = `<div><br></div><div><br></div><div class="hm-quote-head">${escapeHTML(header)}</div><blockquote>${textToHTML(cur.text)}</blockquote>`;
     }
     const match = ids.find((i) => (m.to + " " + m.cc).toLowerCase().includes(i.email.toLowerCase()));
     if (match) f.identityId.value = match.id;
@@ -1821,6 +1870,10 @@ function deDate(d) {
 function fillTemplate(text, values) {
   return text.replace(/\{\{\s*([\p{L}0-9_]+)\s*\}\}/gu, (all, k) => (k in values ? values[k] : all));
 }
+// wie fillTemplate, aber für HTML: eingesetzte Werte werden maskiert, Zeilenumbrüche bleiben erhalten
+function fillTemplateHTML(html, values) {
+  return html.replace(/\{\{\s*([\p{L}0-9_]+)\s*\}\}/gu, (all, k) => (k in values ? escapeHTML(values[k]).replace(/\n/g, "<br>") : all));
+}
 
 // Fragt alle Platzhalter ab, die nicht automatisch gefüllt werden können.
 function askPlaceholders(names) {
@@ -1859,8 +1912,7 @@ async function insertTemplate(id) {
     Object.assign(values, extra);
   }
   const f = $("#compose-form");
-  const text = fillTemplate(t.body, values);
-  composeEd.insertHTML(textToHTML(text));
+  composeEd.insertHTML(t.bodyHtml ? fillTemplateHTML(t.bodyHtml, values) : textToHTML(fillTemplate(t.body, values)));
   if (t.subject && (!f.subject.value || /^(AW|WG): *$/.test(f.subject.value))) f.subject.value = fillTemplate(t.subject, values);
   composeEd.focus();
   api("POST", `/api/templates/${id}/used`).catch(() => {});
@@ -1874,11 +1926,12 @@ $("#tpl-select").addEventListener("change", (e) => {
 
 $("#tpl-save-from-compose").addEventListener("click", () => {
   const f = $("#compose-form");
-  const body = composeEd.text().split(/\n*Am [^\n]* schrieb [^\n]*:\n/)[0].trim();
+  const bodyHtml = composeOwnHTML();
+  const body = ""; // Textfassung erzeugt der Server aus dem HTML
   // Entwurf bleibt erhalten: Dialog nur ausblenden, über „Zurück zur E-Mail“ geht es weiter
   $("#compose").close();
   state.composeSuspended = true;
-  openSettings("vorlagen", { id: 0, name: "", category: "", subject: f.subject.value.replace(/^(AW|WG): */, ""), body });
+  openSettings("vorlagen", { id: 0, name: "", category: "", subject: f.subject.value.replace(/^(AW|WG): */, ""), body, bodyHtml });
 });
 
 async function openTemplates(prefill) {
@@ -1919,10 +1972,11 @@ function fillTemplateForm(t) {
     f.name.value = t.name;
     f.category.value = t.category;
     f.subject.value = t.subject;
-    f.body.value = t.body;
   }
+  tplEd.setHTML(t ? (t.bodyHtml || textToHTML(t.body || "")) : "");
   const editable = !t || !t.id || canEditTemplate(t);
   for (const el of f.elements) if (el.name) el.readOnly = !editable;
+  tplEd.setReadOnly(!editable);
   f.querySelector("button[type=submit]").disabled = !editable;
   $("#template-delete").hidden = !(t && t.id && editable);
   $("#template-error").hidden = true;
@@ -1943,7 +1997,8 @@ $("#template-form").addEventListener("submit", async (e) => {
   const f = e.target;
   try {
     const t = await api("POST", "/api/templates", {
-      id: +f.id.value || 0, name: f.name.value, category: f.category.value, subject: f.subject.value, body: f.body.value,
+      id: +f.id.value || 0, name: f.name.value, category: f.category.value, subject: f.subject.value,
+      body: tplEd.text(), bodyHtml: tplEd.getHTML(),
     });
     await openTemplates(t);
     fillTemplateSelect();

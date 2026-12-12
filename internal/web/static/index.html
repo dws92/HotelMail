@@ -207,7 +207,8 @@
       </div>
       <datalist id="tpl-categories"></datalist>
       <label>Betreff (optional)<input name="subject" placeholder="Ihr Angebot für {{anreise}}"></label>
-      <label>Text<textarea name="body" rows="12" required></textarea></label>
+      <div class="tpl-text">Text</div>
+      <div id="tpl-rte-slot"></div>
       <p class="hint">Automatisch gefüllt: <code>{{gast}}</code> <code>{{gast_email}}</code> <code>{{name}}</code>
         <code>{{position}}</code> <code>{{telefon}}</code> <code>{{datum}}</code> <code>{{betreff}}</code>.
         Alle anderen, z. B. <code>{{anreise}}</code> oder <code>{{preis}}</code>, werden beim Einfügen abgefragt.</p>

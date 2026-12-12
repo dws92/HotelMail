@@ -145,12 +145,16 @@ var cidRe = regexp.MustCompile(`(?i)(src\s*=\s*["']?)cid:([^"'\s>]+)`)
 // SafeHTML liefert bereinigtes HTML. Eingebettete Bilder (cid:) werden als
 // data:-URL eingesetzt, damit der Browser keine weiteren Anfragen stellt.
 func (p *Parsed) SafeHTML() string {
-	src := p.HTML
-	if src == "" {
+	if p.HTML == "" {
 		return "<pre class=\"hm-plain\">" + linkify(html.EscapeString(p.Text)) + "</pre>"
 	}
+	return policy.Sanitize(p.inlineCIDs())
+}
+
+// inlineCIDs setzt eingebettete Bilder (cid:) als data:-URL ein.
+func (p *Parsed) inlineCIDs() string {
 	total := 0
-	src = cidRe.ReplaceAllStringFunc(src, func(m string) string {
+	return cidRe.ReplaceAllStringFunc(p.HTML, func(m string) string {
 		sub := cidRe.FindStringSubmatch(m)
 		for _, a := range p.Attachments {
 			if a.contentID != "" && strings.EqualFold(a.contentID, sub[2]) && strings.HasPrefix(a.ContentType, "image/") && total+len(a.data) < 15<<20 {
@@ -160,7 +164,6 @@ func (p *Parsed) SafeHTML() string {
 		}
 		return sub[1] + "about:blank"
 	})
-	return policy.Sanitize(src)
 }
 
 var urlRe = regexp.MustCompile(`https?://[^\s<>"']+`)

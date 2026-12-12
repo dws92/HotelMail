@@ -66,6 +66,53 @@ func SanitizeCompose(s string) string {
 	return outlookify(composePolicy.Sanitize(s))
 }
 
+// SanitizeEditable bereinigt HTML für den Editor (Vorlagen, weitergeleitete
+// Mails) – gleiche Regeln wie beim Senden, aber ohne Outlook-Aufbereitung.
+func SanitizeEditable(s string) string { return composePolicy.Sanitize(s) }
+
+// ForwardHTML liefert den Inhalt einer HTML-Mail zum Weiterleiten im Editor:
+// streng bereinigt, eingebettete Bilder als data:-URL (beim Senden werden sie
+// wieder Inline-Anhänge). Externe Bilder nur mit remoteImages – sonst würde
+// schon das Öffnen des Editors Tracking-Pixel laden. Leer bei reinen Textmails.
+func (p *Parsed) ForwardHTML(remoteImages bool) string {
+	if p.HTML == "" {
+		return ""
+	}
+	out := composePolicy.Sanitize(p.inlineCIDs())
+	ctx := &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
+	nodes, err := html.ParseFragment(strings.NewReader(out), ctx)
+	if err != nil {
+		return ""
+	}
+	root := &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
+	for _, n := range nodes {
+		root.AppendChild(n)
+	}
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; {
+			next := c.NextSibling
+			if c.Type == html.ElementNode && c.DataAtom == atom.Img {
+				src := strings.ToLower(getAttr(c, "src"))
+				w, h := getAttr(c, "width"), getAttr(c, "height")
+				tiny := (w == "0" || w == "1") && (h == "0" || h == "1") // Tracking-Pixel
+				if !strings.HasPrefix(src, "data:") && (!remoteImages || tiny) {
+					n.RemoveChild(c)
+				}
+			} else {
+				walk(c)
+			}
+			c = next
+		}
+	}
+	walk(root)
+	var b strings.Builder
+	for c := root.FirstChild; c != nil; c = c.NextSibling {
+		_ = html.Render(&b, c)
+	}
+	return b.String()
+}
+
 // Gestaltung, die Outlook sonst nach eigenem Geschmack wählt (Word-Formatvorlagen).
 var inlineDefaults = map[atom.Atom]string{
 	atom.P:          "margin:0 0 1em 0",

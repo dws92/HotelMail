@@ -329,6 +329,18 @@ func (s *Server) handleMessageBody(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, `</body></html>`)
 }
 
+// handleForward liefert den Inhalt einer Mail als bearbeitbares HTML zum
+// Weiterleiten (Formatierung und eingebettete Bilder bleiben erhalten).
+// Externe Bilder nur nach den gleichen Regeln wie in der Anzeige.
+func (s *Server) handleForward(w http.ResponseWriter, r *http.Request) {
+	m, _, p, ok := s.msgOr404(w, r)
+	if !ok {
+		return
+	}
+	remote := r.URL.Query().Get("images") == "1" || (s.st.IsSafeSender(r.Context(), m.FromAddr) && m.Phish < risk.Suspicious)
+	writeJSON(w, map[string]any{"html": p.ForwardHTML(remote)})
+}
+
 func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
 	_, _, p, ok := s.msgOr404(w, r)
 	if !ok {

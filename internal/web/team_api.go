@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hotelmail/internal/mailparse"
 	"hotelmail/internal/store"
 )
 
@@ -394,11 +395,24 @@ func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSaveTemplate(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	var in store.Template
-	if err := readJSON(w, r, &in, 128<<10); err != nil {
+	if err := readJSON(w, r, &in, 8<<20); err != nil { // Platz für Bilder (Logo, Fotos)
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}
 	in.Name, in.Category = strings.TrimSpace(in.Name), strings.TrimSpace(in.Category)
+	if len(in.BodyHTML) > 6<<20 {
+		httpError(w, http.StatusBadRequest, "Vorlage zu groß (Bilder zusammen höchstens etwa 4 MB)")
+		return
+	}
+	if strings.TrimSpace(in.BodyHTML) != "" {
+		in.BodyHTML = mailparse.SanitizeEditable(in.BodyHTML)
+		in.Body = mailparse.ComposeText(in.BodyHTML)
+		if strings.TrimSpace(in.Body) == "" && strings.Contains(in.BodyHTML, "<img") {
+			in.Body = "[Bild]"
+		}
+	} else {
+		in.BodyHTML = ""
+	}
 	if in.Name == "" || strings.TrimSpace(in.Body) == "" {
 		httpError(w, http.StatusBadRequest, "Name und Text sind erforderlich")
 		return

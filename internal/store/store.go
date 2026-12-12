@@ -286,6 +286,7 @@ CREATE INDEX account_users_user ON account_users(user_id);
 INSERT INTO account_users(account_id, user_id) SELECT a.id, u.id FROM accounts a, users u;
 ALTER TABLE users ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 0; -- 0 = Vorgabe der Firma
 `,
+	`ALTER TABLE templates ADD COLUMN body_html TEXT NOT NULL DEFAULT ''; -- formatiert (leer = nur Text)`,
 }
 
 func (s *Store) migrate() error {

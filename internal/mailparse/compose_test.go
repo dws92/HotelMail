@@ -55,3 +55,35 @@ func TestComposeText(t *testing.T) {
 		t.Errorf("Textfassung:\n%s\n--- erwartet:\n%s", got, want)
 	}
 }
+
+func TestForwardHTML(t *testing.T) {
+	raw := "From: a@example.org\r\nTo: b@example.org\r\nSubject: x\r\nMIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/related; boundary=B\r\n\r\n--B\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" +
+		`<html><head><style>p{color:red}</style></head><body><p style="color:#c00000">Hallo <b>Welt</b></p>` +
+		`<img src="cid:logo@x"><img src="https://tracker.example/p.gif" width="1" height="1">` +
+		`<img src="https://cdn.example/foto.jpg" width="300"><script>alert(1)</script><a href="javascript:x()">x</a></body></html>` + "\r\n" +
+		"--B\r\nContent-Type: image/png\r\nContent-ID: <logo@x>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--B--\r\n"
+	p, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := p.ForwardHTML(false)
+	for _, want := range []string{"<b>Welt</b>", "color: #c00000", "data:image/png;base64,"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("fehlt %q: %s", want, out)
+		}
+	}
+	for _, bad := range []string{"<script", "javascript:", "tracker.example", "cdn.example", "<style", "color:red"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("%q nicht entfernt: %s", bad, out)
+		}
+	}
+	// mit externen Bildern: Foto ja, Tracking-Pixel nein
+	out = p.ForwardHTML(true)
+	if !strings.Contains(out, "cdn.example/foto.jpg") || strings.Contains(out, "tracker.example") {
+		t.Errorf("externe Bilder falsch behandelt: %s", out)
+	}
+	if (&Parsed{Text: "nur Text"}).ForwardHTML(true) != "" {
+		t.Error("Textmail sollte leeres HTML liefern")
+	}
+}

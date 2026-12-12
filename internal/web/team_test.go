@@ -170,6 +170,18 @@ func TestTemplatesPermissions(t *testing.T) {
 	if code := admin.json("DELETE", "/api/templates/"+id, "", nil); code != 200 {
 		t.Errorf("Admin darf löschen: %d", code)
 	}
+	// Formatierte Vorlage: HTML wird bereinigt, Textfassung kommt vom Server
+	var ft store.Template
+	if code := max.json("POST", "/api/templates", `{"name":"Formatiert","body":"",`+
+		`"bodyHtml":"<div>Hallo <b>{{gast}}</b><script>alert(1)</script><img src=x onerror=alert(2)></div><ul><li>Seeblick</li></ul>"}`, &ft); code != 200 {
+		t.Fatalf("formatierte Vorlage: %d", code)
+	}
+	if !strings.Contains(ft.BodyHTML, "<b>{{gast}}</b>") || strings.Contains(ft.BodyHTML, "script") || strings.Contains(ft.BodyHTML, "onerror") {
+		t.Errorf("Vorlagen-HTML nicht richtig bereinigt: %s", ft.BodyHTML)
+	}
+	if ft.Body != "Hallo {{gast}}\n- Seeblick" {
+		t.Errorf("Textfassung der Vorlage: %q", ft.Body)
+	}
 	if code := max.json("POST", "/api/templates", `{"name":"","body":""}`, nil); code != 400 {
 		t.Errorf("leere Vorlage angenommen: %d", code)
 	}

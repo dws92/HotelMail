@@ -20,7 +20,12 @@ Millisekunden antwortet.
   große Fotos werden automatisch auf 1600 px verkleinert), Tabellen (Zeilen/Spalten einfügen und
   löschen, Tab springt zur nächsten Zelle), Trennlinie, Formatierung entfernen, Rückgängig/Wiederholen.
   Aus Word oder Webseiten eingefügter Text behält seine Formatierung, wird aber bereinigt.
-  Siehe „Formatierte Mails und Outlook“.
+  **Weiterleiten** übernimmt die Original-Mail mit ihrer Formatierung und eingebetteten Bildern
+  (bereinigt wie beim Senden). Externe Bilder kommen nur mit, wenn sie in der Anzeige gerade geladen
+  sind bzw. der Absender als sicher gilt – sonst würde schon das Weiterleiten Tracking-Pixel abrufen;
+  1×1-Pixel werden immer entfernt. Gestaltung über `<style>`-Blöcke (z. B. bei Newslettern) geht dabei
+  verloren, Inline-Formatierung und Tabellen bleiben. Anhänge der Original-Mail werden (noch) nicht
+  mitgeschickt. Siehe „Formatierte Mails und Outlook“.
 - Mehrere **Absender mit HTML-Signatur** und **Signatur-Editor** (fett, Schrift, Farbe, Links, Logo,
   Trennlinie, HTML-Quelltext). Platzhalter `{{name}}`, `{{position}}`, `{{telefon}}`, `{{email}}`
   werden mit dem Profil des sendenden Mitarbeiters gefüllt („Mein Profil“). Bilder in der Signatur
@@ -31,7 +36,10 @@ Millisekunden antwortet.
   Kategorien sortiert. Automatisch gefüllt: `{{gast}}`, `{{gast_vorname}}`, `{{gast_email}}`,
   `{{name}}`, `{{position}}`, `{{telefon}}`, `{{datum}}`, `{{betreff}}`. Alle anderen Platzhalter
   (z. B. `{{anreise}}`, `{{preis}}`) werden beim Einfügen in einem kleinen Formular abgefragt.
-  „Als Vorlage speichern“ direkt aus dem Antwortfenster.
+  „Als Vorlage speichern“ direkt aus dem Antwortfenster (übernimmt nur den eigenen Text, nicht das
+  Zitat oder die weitergeleitete Mail). Vorlagen werden im selben **HTML-Editor** gestaltet wie Mails
+  (Schrift, Farben, Listen, Tabellen, Bilder …); Platzhalter fügt man über „Platzhalter …“ in der
+  Werkzeugleiste ein. Eingesetzte Werte werden als reiner Text eingefügt (kein HTML aus Eingaben).
 - **Interne Team-Kommunikation** pro Mail („Interne Notizen“, nie für den Gast sichtbar):
   Chat mit `@name`-Erwähnung (mit Vorschlagsliste), **Zuständigkeit** setzen, **Erledigt**-Status,
   Ansicht **„Für mich“** (mir zugewiesen + Erwähnungen), Hinweise in der Liste (Zuständig, Anzahl Notizen),
