@@ -1,11 +1,18 @@
 # Baut und signiert die Programme, sobald auf GitHub ein Release veröffentlicht wird
 # (Releases → „Draft a new release“ → Tag z. B. v1.2.0 → „Publish release“).
 # Die HotelMail-Server holen sich das Update danach selbst (siehe docs/UPDATES.md).
+# Ist der Lauf ausgeblieben oder fehlgeschlagen: Actions → Release → „Run workflow“
+# mit der Version des vorhandenen Releases.
 name: Release
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Vorhandenes Release, z. B. v0.1.9"
+        required: true
 
 permissions:
   contents: write # Dateien an das Release hängen
@@ -16,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -30,7 +38,7 @@ jobs:
           go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Bauen
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: scripts/release.sh "$TAG"
       - name: Signieren
         env:
@@ -39,5 +47,5 @@ jobs:
       - name: An das Release hängen
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
