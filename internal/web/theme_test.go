@@ -18,12 +18,14 @@ func TestTheme(t *testing.T) {
 		`{"theme":{"accent":"red;}body{display:none","mode":"hell","header":"neutral","size":"normal"}}`,
 		`{"theme":{"accent":"#123456","mode":"pink","header":"neutral","size":"normal"}}`,
 		`{"theme":{"accent":"#12345","mode":"hell","header":"neutral","size":"normal"}}`,
+		`{"theme":{"accent":"#123456","mode":"hell","header":"neutral","size":"normal","density":"riesig"}}`,
+		`{"theme":{"accent":"#123456","mode":"hell","header":"neutral","size":"normal","avatars":"x;}"}}`,
 	} {
 		if code := user.json("POST", "/api/theme", bad, nil); code != 400 {
 			t.Fatalf("ungültiges Design angenommen (%d): %s", code, bad)
 		}
 	}
-	good := `{"theme":{"accent":"#8a2846","mode":"dunkel","header":"farbig","size":"gross"}}`
+	good := `{"theme":{"accent":"#8a2846","mode":"dunkel","header":"farbig","size":"gross","density":"geraeumig","avatars":"an"}}`
 	if code := user.json("POST", "/api/theme", good, nil); code != 200 {
 		t.Fatalf("eigene Farben: %d", code)
 	}
@@ -32,7 +34,7 @@ func TestTheme(t *testing.T) {
 		DefaultTheme string
 	}
 	user.json("GET", "/api/me", "", &me)
-	if !strings.Contains(me.User.Theme, "#8a2846") || me.DefaultTheme != "" {
+	if !strings.Contains(me.User.Theme, "#8a2846") || !strings.Contains(me.User.Theme, `"density":"geraeumig"`) || me.DefaultTheme != "" {
 		t.Fatalf("me: %+v", me)
 	}
 

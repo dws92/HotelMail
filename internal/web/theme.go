@@ -17,6 +17,9 @@ type Theme struct {
 	Mode   string `json:"mode"`   // hell | dunkel
 	Header string `json:"header"` // neutral | farbig
 	Size   string `json:"size"`   // klein | normal | gross
+	// Mailliste; leer bei Darstellungen, die vor diesen Einstellungen gespeichert wurden
+	Density string `json:"density,omitempty"` // kompakt | normal | geraeumig
+	Avatars string `json:"avatars,omitempty"` // aus | an
 }
 
 var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -33,7 +36,8 @@ func (t *Theme) validate() error {
 		}
 		return false
 	}
-	if !ok(t.Mode, "hell", "dunkel") || !ok(t.Header, "neutral", "farbig") || !ok(t.Size, "klein", "normal", "gross") {
+	if !ok(t.Mode, "hell", "dunkel") || !ok(t.Header, "neutral", "farbig") || !ok(t.Size, "klein", "normal", "gross") ||
+		!ok(t.Density, "", "kompakt", "normal", "geraeumig") || !ok(t.Avatars, "", "aus", "an") {
 		return errors.New("ungültige Darstellung")
 	}
 	return nil

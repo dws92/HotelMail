@@ -287,6 +287,14 @@ meldet, dass HotelMail bereits läuft. Eine eventuell angelegte Aufgabe in der A
 Auf der Kommandozeile (als Administrator): `hotelmail.exe dienst installieren`, `hotelmail.exe dienst
 status`, `hotelmail.exe dienst entfernen`.
 
+### Mailliste
+
+Neue Mails haben einen Punkt vor dem Absender, einen farbigen Balken links und stehen fett. Bei
+Sortierung nach Eingang ist die Liste in **Heute, Gestern, Diese Woche, Letzte Woche** und danach
+nach Monaten gegliedert. Unter *Einstellungen → Farben & Darstellung* lässt sich der Abstand
+(**Kompakt** – ohne Vorschauzeile –, **Normal**, **Geräumig**) wählen und **Absender-Kreise** mit
+Initialen einschalten; jeder Absender behält dabei seine Farbe.
+
 ### Auf Handy und Tablet
 
 HotelMail passt sich der Bildschirmbreite an; alle Funktionen der PC-Ansicht sind vorhanden.

@@ -625,14 +625,14 @@ function renderList() {
   const so = currentSort();
   const items = [];
   let lastGroup = null;
+  const dayGroups = so.key === "eingang" && !forMe;
   for (const m of state.messages) {
-    // Bei Sortierung nach Priorität: Zwischenüberschriften wie in Outlook
-    if (so.key === "prio" && !forMe) {
-      const g = m.priority || 3;
-      if (g !== lastGroup) {
-        items.push(h("li", { class: "group-head" }, { 1: "Dringend", 2: "Hoch", 3: "Normal", 4: "Niedrig" }[g]));
-        lastGroup = g;
-      }
+    // Zwischenüberschriften wie in Outlook: nach Priorität bzw. nach Datum (Heute, Gestern …)
+    const g = so.key === "prio" && !forMe ? { 1: "Dringend", 2: "Hoch", 3: "Normal", 4: "Niedrig" }[m.priority || 3]
+      : dayGroups ? dateGroup(m.received || m.date) : null;
+    if (g && g !== lastGroup) {
+      items.push(h("li", { class: "group-head" }, g));
+      lastGroup = g;
     }
     items.push(msgItem(m, forMe));
   }
@@ -640,6 +640,43 @@ function renderList() {
     state.query ? "Keine Treffer" : forMe ? "Nichts zu tun – keine Zuweisungen oder Erwähnungen." : "Keine Nachrichten")));
   $("#msg-list").replaceChildren(...items);
   $("#more-btn").hidden = !state.more;
+}
+
+// Gruppe für die Liste: Heute, Gestern, Diese Woche, Letzte Woche, danach Monat und Jahr
+function dateGroup(ts) {
+  const d = new Date(ts * 1000);
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const today = day(new Date());
+  const diff = Math.round((today - day(d)) / 86400000);
+  const weekStart = new Date(today); weekStart.setDate(today.getDate() - ((today.getDay() + 6) % 7)); // Montag
+  if (diff <= 0) return "Heute";
+  if (diff === 1) return "Gestern";
+  if (d >= weekStart) return "Diese Woche";
+  const lastWeek = new Date(weekStart); lastWeek.setDate(weekStart.getDate() - 7);
+  if (d >= lastWeek) return "Letzte Woche";
+  return d.toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+}
+
+// Initialen-Kreis: Name „Max Muster“ → MM; ohne Namen zählt die Domain (no-reply@dirs21.de → DI).
+// Jeder Absender behält seine Farbe.
+function avatar(name, addr) {
+  addr = (addr || "").toLowerCase();
+  const n = (name || "").replace(/["'<>]/g, "").trim();
+  let ini;
+  if (n && !n.includes("@")) {
+    const words = n.split(/[\s,_/]+/).filter((w) => /\p{L}|\d/u.test(w));
+    ini = words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || "?").slice(0, 2);
+  } else {
+    const dom = (addr.split("@")[1] || addr).split(".");
+    ini = (dom.length > 2 ? dom[dom.length - 2] : dom[0] || "?").slice(0, 2);
+  }
+  // gleicher Name bzw. gleiche Domain = gleiche Farbe (Booking.com schreibt von mehreren Adressen)
+  const key = n && !n.includes("@") ? n.toLowerCase() : addr.split("@")[1] || addr;
+  let hash = 0;
+  for (const c of key) hash = (hash * 31 + c.codePointAt(0)) >>> 0;
+  const el = h("span", { class: "avatar", "aria-hidden": "true" }, ini.toUpperCase());
+  el.style.background = `hsl(${hash % 360} 42% 42%)`;
+  return el;
 }
 
 function specialFolder(use, ...names) {
@@ -668,31 +705,34 @@ function quickActions(m) {
 function msgItem(m, forMe) {
   const sent = state.folders.find((f) => f.id === m.folderId && f.specialUse === "\\Sent");
   const who = sent ? "An: " + (m.to || "") : (m.fromName || m.fromAddr);
+  const toAddr = sent ? ((m.to || "").match(/[^\s<>,"]+@[^\s<>,"]+/) || [""])[0] : "";
+  const note = forMe && state.notes[m.id]?.text ? state.notes[m.id] : null;
+  const showFolder = state.query || forMe;
   return h("li", {
     class: "msg" + (m.seen ? "" : " unread") + (m.id === state.selectedId ? " selected" : ""),
     "data-id": m.id, onclick: () => openMessage(m.id),
   },
   quickActions(m),
-  h("div", { class: "row1" }, h("span", { class: "from" }, who),
-    h("span", { class: "date", title: "Eingang: " + new Date((m.received || m.date) * 1000).toLocaleString("de-DE") }, fmtDate(m.received || m.date))),
-  h("div", { class: "subject" },
-    h("span", { class: "badges" },
-      m.flagged ? h("span", { class: "flag", title: "Markiert" }, icon("flag")) : null,
-      m.answered ? h("span", { title: "Beantwortet" }, icon("reply")) : null,
-      m.hasAttach ? h("span", { title: "Anhang" }, icon("clip")) : null),
-    prioTag(m.priority),
-    riskTag(m),
-    state.query || forMe ? h("span", { class: "folderchip" }, folderPath(m.folderId)) : null,
-    m.subject || "(kein Betreff)"),
-  forMe && state.notes[m.id]?.text
-    ? h("div", { class: "snippet note" + (state.notes[m.id].read ? "" : " fresh") },
-      `${noteLabel(state.notes[m.id].kind)}${state.notes[m.id].from ? state.notes[m.id].from + ": " : ""}${state.notes[m.id].text}`)
-    : h("div", { class: "snippet" }, m.snippet),
-  m.comments || m.assignee || m.threadSize > 1 ? h("div", { class: "teamline" },
-    m.assignee ? h("span", { class: "chip" + (m.status === "erledigt" ? " done" : "") },
-      m.status === "erledigt" ? "Erledigt: " : "Zuständig: ", h("b", {}, m.assignee)) : null,
-    m.comments ? h("span", { class: "chip" }, m.comments === 1 ? "1 interne Notiz" : `${m.comments} interne Notizen`) : null,
-    m.threadSize > 1 ? h("span", { class: "chip" }, `${m.threadSize} Mails im Verlauf`) : null) : null);
+  sent ? avatar((m.to || "").replace(/<.*?>/g, "").split(",")[0], toAddr) : avatar(m.fromName, m.fromAddr),
+  h("div", { class: "msg-main" },
+    h("div", { class: "row1" },
+      m.seen ? null : h("span", { class: "unread-dot", title: "Ungelesen" }),
+      h("span", { class: "from" }, who),
+      h("span", { class: "badges" },
+        m.answered ? h("span", { title: "Beantwortet" }, icon("reply")) : null,
+        m.hasAttach ? h("span", { title: "Anhang" }, icon("clip")) : null,
+        m.flagged ? h("span", { class: "flag", title: "Markiert" }, icon("flag")) : null),
+      h("span", { class: "date", title: "Eingang: " + new Date((m.received || m.date) * 1000).toLocaleString("de-DE") }, fmtDate(m.received || m.date))),
+    h("div", { class: "subject" }, prioTag(m.priority), riskTag(m), m.subject || "(kein Betreff)"),
+    note
+      ? h("div", { class: "snippet note" + (note.read ? "" : " fresh") }, `${noteLabel(note.kind)}${note.from ? note.from + ": " : ""}${note.text}`)
+      : h("div", { class: "snippet" }, m.snippet),
+    showFolder || m.comments || m.assignee || m.threadSize > 1 ? h("div", { class: "teamline" },
+      showFolder ? h("span", { class: "folderchip", title: "Ordner" }, folderPath(m.folderId)) : null,
+      m.assignee ? h("span", { class: "chip" + (m.status === "erledigt" ? " done" : "") },
+        m.status === "erledigt" ? "Erledigt: " : "Zuständig: ", h("b", {}, m.assignee)) : null,
+      m.comments ? h("span", { class: "chip" }, m.comments === 1 ? "1 interne Notiz" : `${m.comments} interne Notizen`) : null,
+      m.threadSize > 1 ? h("span", { class: "chip" }, `${m.threadSize} Mails im Verlauf`) : null) : null));
 }
 
 $("#more-btn").addEventListener("click", () => loadList(true));
@@ -2383,7 +2423,7 @@ setInterval(async () => {
 // --- Farben & Darstellung ---------------------------------------------------------------------
 // Gespeichert pro Benutzer auf dem Server; der Admin kann einen Standard für alle festlegen.
 // Aus der Akzentfarbe werden Textfarbe, helle Auswahlfarbe und Linienfarbe berechnet.
-const THEME_BUILTIN = { accent: "#2f5d8a", mode: "hell", header: "neutral", size: "normal" };
+const THEME_BUILTIN = { accent: "#2f5d8a", mode: "hell", header: "neutral", size: "normal", density: "normal", avatars: "aus" };
 const THEME_PRESETS = [
   ["#2f5d8a", "Blau"], ["#1f6f6b", "Petrol"], ["#2e7d4f", "Grün"], ["#8a2846", "Bordeaux"],
   ["#a3542a", "Terrakotta"], ["#8a6a2f", "Gold"], ["#5b4a9b", "Violett"], ["#3c4650", "Anthrazit"],
@@ -2416,6 +2456,9 @@ function applyTheme(t) {
   root.classList.toggle("head-color", t.header === "farbig");
   root.classList.remove("size-klein", "size-gross");
   if (t.size !== "normal") root.classList.add("size-" + t.size);
+  root.classList.remove("density-kompakt", "density-geraeumig");
+  if (t.density === "kompakt" || t.density === "geraeumig") root.classList.add("density-" + t.density);
+  root.classList.toggle("avatars", t.avatars === "an");
   const acc = hexRGB(t.accent);
   const lum = luminance(acc);
   const base = dark ? [30, 33, 37] : [255, 255, 255];
@@ -2443,7 +2486,8 @@ function applyTheme(t) {
 
 function themeFromForm() {
   const f = $("#theme-form");
-  return { accent: f.accent.value, mode: f.mode.value, header: f.header.value, size: f.size.value };
+  return { accent: f.accent.value, mode: f.mode.value, header: f.header.value, size: f.size.value,
+    density: f.density.value, avatars: f.avatars.value };
 }
 
 function fillThemeForm(t) {
@@ -2452,6 +2496,8 @@ function fillThemeForm(t) {
   f.mode.value = t.mode;
   f.header.value = t.header;
   f.size.value = t.size;
+  f.density.value = t.density || "normal";
+  f.avatars.value = t.avatars || "aus";
   for (const b of document.querySelectorAll("#theme-swatches .swatch")) b.classList.toggle("active", b.dataset.color === t.accent.toLowerCase());
 }
 

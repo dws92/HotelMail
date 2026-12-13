@@ -104,24 +104,39 @@ svg.i { width: 1em; height: 1em; vertical-align: -0.125em; fill: none; stroke: c
 .sort-select { padding: 2px 4px; font-size: 1em; }
 .sort-dir { display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; font-size: 1em; white-space: nowrap; }
 .sort-dir .i { width: 13px; height: 13px; }
-.group-head { list-style: none; padding: 5px 14px 4px; font-size: .8em; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); background: var(--side); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
 .msg-list { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; outline: none; }
-.msg { padding: 8px 12px 9px 14px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; cursor: pointer; }
+/* Mailliste: Abstand je nach Einstellung (Kompakt / Normal / Geräumig) */
+:root { --msg-pad-y: 10px; --msg-gap: 2px; }
+:root.density-kompakt { --msg-pad-y: 5px; --msg-gap: 0px; }
+:root.density-geraeumig { --msg-pad-y: 14px; --msg-gap: 4px; }
+.msg { display: flex; gap: 10px; align-items: flex-start; padding: var(--msg-pad-y) 12px calc(var(--msg-pad-y) + 1px) 13px;
+  border-bottom: 1px solid var(--line); border-left: 3px solid transparent; cursor: pointer; }
+.msg-main { flex: 1; min-width: 0; display: grid; gap: var(--msg-gap); }
 .msg:hover { background: var(--hover); }
 .msg.selected { background: var(--accent-soft); border-left-color: var(--accent); }
-.msg.unread { border-left-color: var(--accent-line); }
-.msg.unread.selected { border-left-color: var(--accent); }
-.msg.unread .from, .msg.unread .subject { font-weight: 600; }
-.msg.unread .subject { color: var(--accent-ink); }
-.msg .row1 { display: flex; gap: 8px; align-items: baseline; }
-.msg .from { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg.unread { border-left-color: var(--accent); }
+.msg .row1 { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.msg .from { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.02em; font-weight: 500; }
+.msg.unread .from { font-weight: 700; }
+.msg .unread-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .msg .date { color: var(--muted); font-size: .85em; white-space: nowrap; }
+.msg.unread .date { color: var(--accent-ink); font-weight: 600; }
 .msg .subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msg .snippet { color: var(--muted); font-size: .9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msg .badges { float: right; color: var(--muted); display: inline-flex; gap: 4px; margin-left: 6px; }
+.msg.unread .subject { font-weight: 600; }
+.msg .snippet { color: var(--muted); font-size: .88em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.density-kompakt .msg .snippet:not(.note) { display: none; }
+.msg .badges { flex: none; color: var(--muted); display: inline-flex; gap: 5px; align-items: center; }
+.msg .badges:empty { display: none; }
 .msg .badges .flag { color: var(--danger); }
-.msg .folderchip { font-size: .78em; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-right: 5px; color: var(--muted); font-weight: 400; }
-.teamline { display: flex; gap: 12px; margin-top: 3px; font-size: .82em; color: var(--muted); }
+.msg .folderchip { color: var(--muted); }
+.msg .folderchip::before { content: "in "; }
+.avatar { display: none; flex: none; width: 34px; height: 34px; border-radius: 50%; color: #fff; font-size: 13px; font-weight: 600;
+  align-items: center; justify-content: center; letter-spacing: .02em; margin-top: 1px; user-select: none; }
+.avatars .msg .avatar { display: inline-flex; }
+.density-kompakt .avatar { width: 26px; height: 26px; font-size: 11px; }
+.group-head { list-style: none; padding: 7px 14px 5px; font-size: .78em; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--muted); background: var(--side); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+.teamline { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 1px; font-size: .82em; color: var(--muted); }
 .chip { color: var(--muted); }
 .chip b { color: var(--text); font-weight: 600; }
 .chip.done { color: var(--ok-fg); }
@@ -384,7 +399,6 @@ legend { font-weight: 600; padding: 0 6px; }
   .folder { padding-top: 10px; padding-bottom: 10px; }
   .list-pane { border-right: 0; }
   .list-head { padding: 8px 10px 8px 12px; }
-  .msg { padding: 10px 12px 11px; }
   .qa { width: 34px; height: 34px; }
 
   .rd-head { padding: 12px 12px 10px; }
