@@ -170,26 +170,33 @@ type FlagUpdate struct {
 	Seen, Flagged, Answered bool
 }
 
-func (s *Store) UpdateFlags(ctx context.Context, folderID int64, ups []FlagUpdate) error {
+// UpdateFlags übernimmt Flags vom Server und meldet, bei wie vielen Mails sich etwas geändert hat.
+func (s *Store) UpdateFlags(ctx context.Context, folderID int64, ups []FlagUpdate) (int, error) {
 	if len(ups) == 0 {
-		return nil
+		return 0, nil
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
-	st, err := tx.PrepareContext(ctx, `UPDATE messages SET seen=?, flagged=?, answered=? WHERE folder_id=? AND uid=?`)
+	st, err := tx.PrepareContext(ctx, `UPDATE messages SET seen=?, flagged=?, answered=? WHERE folder_id=? AND uid=?
+		AND (seen IS NOT ? OR flagged IS NOT ? OR answered IS NOT ?)`)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer st.Close()
+	changed := 0
 	for _, u := range ups {
-		if _, err := st.ExecContext(ctx, u.Seen, u.Flagged, u.Answered, folderID, u.UID); err != nil {
-			return err
+		res, err := st.ExecContext(ctx, u.Seen, u.Flagged, u.Answered, folderID, u.UID, u.Seen, u.Flagged, u.Answered)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed++
 		}
 	}
-	return tx.Commit()
+	return changed, tx.Commit()
 }
 
 func (s *Store) SetMessageFlag(ctx context.Context, id int64, flag string, value bool) error {

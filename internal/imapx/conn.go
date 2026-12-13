@@ -25,14 +25,20 @@ import (
 // Verbindungen ("none") sind nur erlaubt, wenn allowInsecure gesetzt ist
 // (z. B. für localhost oder Tests).
 func Dial(a *store.Account, box *secret.Box, allowInsecure bool) (*imapclient.Client, error) {
+	return dial(a, box, allowInsecure, nil)
+}
+
+// dial wie Dial; uh empfängt Meldungen, die der Server von sich aus schickt (für IDLE).
+func dial(a *store.Account, box *secret.Box, allowInsecure bool, uh *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
 	pass, err := box.Open(a.IMAPPass)
 	if err != nil {
 		return nil, err
 	}
 	addr := net.JoinHostPort(a.IMAPHost, strconv.Itoa(a.IMAPPort))
 	opts := &imapclient.Options{
-		TLSConfig:   &tls.Config{ServerName: a.IMAPHost, MinVersion: tls.VersionTLS12},
-		WordDecoder: &mime.WordDecoder{CharsetReader: charset.Reader},
+		TLSConfig:             &tls.Config{ServerName: a.IMAPHost, MinVersion: tls.VersionTLS12},
+		WordDecoder:           &mime.WordDecoder{CharsetReader: charset.Reader},
+		UnilateralDataHandler: uh,
 	}
 	d := &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
 	var c *imapclient.Client

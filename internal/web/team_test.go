@@ -128,7 +128,13 @@ func TestTeamCommunication(t *testing.T) {
 	// Kommentare bleiben beim Verschieben erhalten (Schlüssel = Message-ID)
 	anna.json("POST", "/api/messages/"+id+"/comments", `{"body":"bleibt erhalten"}`, nil)
 	f, _ := e.st.FolderByName(context.Background(), e.accID, "Archiv")
+	var gen0, gen1 struct{ Gen string }
+	anna.json("GET", "/api/accounts/"+strconv.FormatInt(e.accID, 10)+"/changes", "", &gen0)
 	anna.json("POST", "/api/messages/"+id+"/move", `{"folderId":`+strconv.FormatInt(f.ID, 10)+`}`, nil)
+	anna.json("GET", "/api/accounts/"+strconv.FormatInt(e.accID, 10)+"/changes", "", &gen1)
+	if gen1.Gen == gen0.Gen { // die Listen der Kollegen sollen sofort nachziehen
+		t.Fatalf("Änderungszähler nach Verschieben unverändert: %q", gen1.Gen)
+	}
 	m, _ := e.st.Message(context.Background(), mustInt(id))
 	if m != nil {
 		t.Fatal("Mail sollte aus dem Index verschoben sein")

@@ -133,6 +133,7 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/ping", s.handlePing)
 	api("POST /api/idle", s.handleOwnIdle)
 	api("GET /api/accounts/{id}/folders", s.handleFolders)
+	api("GET /api/accounts/{id}/changes", s.handleChanges)
 	api("GET /api/folders/{id}/messages", s.handleFolderMessages)
 	api("GET /api/search", s.handleSearch)
 	api("GET /api/messages/{id}", s.handleMessage)

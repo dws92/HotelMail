@@ -144,6 +144,21 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, fs)
 }
 
+// handleChanges: Änderungszähler eines Postfachs. Die Oberfläche fragt ihn alle
+// paar Sekunden ab und lädt Liste und Ordner nur neu, wenn er sich geändert hat.
+func (s *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "ungültige ID")
+		return
+	}
+	if a, err := s.access(r); err != nil || !a.Account(id) {
+		httpError(w, http.StatusNotFound, "Postfach nicht gefunden")
+		return
+	}
+	writeJSON(w, map[string]any{"gen": strconv.FormatUint(s.syncer.Changes(id), 10)})
+}
+
 const pageSize = 60
 
 func (s *Server) handleFolderMessages(w http.ResponseWriter, r *http.Request) {
@@ -385,6 +400,7 @@ func (s *Server) handleFlag(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.st.SetMessageFlag(r.Context(), id, req.Flag, req.Value)
 	_ = s.st.RecountFolder(r.Context(), f.ID)
+	s.syncer.MarkChanged(f.AccountID)
 	writeJSON(w, map[string]any{"ok": true})
 }
 
@@ -422,6 +438,7 @@ func (s *Server) moveMessage(ctx context.Context, m *store.Message, src, dst *st
 	_ = s.st.DeleteMessages(ctx, []int64{m.ID})
 	_ = s.st.RecountFolder(ctx, src.ID)
 	s.cache.drop(m.ID)
+	s.syncer.MarkChanged(src.AccountID)
 	s.syncer.Trigger() // Zielordner neu einlesen
 	return nil
 }
@@ -442,6 +459,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			_ = s.st.DeleteMessages(r.Context(), []int64{m.ID})
 			_ = s.st.RecountFolder(r.Context(), src.ID)
+			s.syncer.MarkChanged(src.AccountID)
 		}
 	}
 	if err != nil {

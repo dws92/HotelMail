@@ -219,6 +219,7 @@ func (s *Server) runRuleNow(r *http.Request, rule *store.Rule) (int, bool, error
 	for _, id := range ids {
 		s.cache.drop(id)
 	}
+	s.syncer.MarkChanged(rule.AccountID)
 	s.st.RuleHit(ctx, rule.ID, len(ids))
 	s.st.Audit(ctx, userFrom(r).ID, "rule.run", fmt.Sprintf("#%d: %d Mails -> %s", rule.ID, len(ids), dst.Name), s.clientIP(r))
 	s.syncer.Trigger()

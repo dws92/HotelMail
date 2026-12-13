@@ -78,6 +78,7 @@ async function api(method, path, body, active) {
 }
 
 // --- Zustand ------------------------------------------------------------------------
+let changeSeen = null; // Änderungszähler des Postfachs beim letzten Laden (siehe checkChanges)
 const state = {
   me: null, accounts: [], accountId: 0, folders: [], folderId: 0,
   query: "", messages: [], more: false, selectedId: 0, current: null, identities: [],
@@ -436,6 +437,10 @@ function sortFolders(list) {
 }
 
 async function loadFolders(selectInbox) {
+  // Ausgangsstand für „Änderungen von außen“ vor dem Laden merken – sonst ginge eine
+  // Änderung genau in diesem Moment verloren
+  const accId = state.accountId;
+  await api("GET", `/api/accounts/${accId}/changes`).then((c) => { changeSeen = { acc: accId, gen: c.gen }; }).catch(() => {});
   state.folders = await api("GET", `/api/accounts/${state.accountId}/folders`);
   if (selectInbox || !state.folders.find((f) => f.id === state.folderId)) {
     const inbox = state.folders.find((f) => f.name.toUpperCase() === "INBOX") || state.folders[0];
@@ -3269,6 +3274,52 @@ function placeAccountSelect() {
 }
 phoneMQ.addEventListener("change", placeAccountSelect);
 placeAccountSelect();
+
+// --- Änderungen aus anderen Programmen sofort übernehmen ---------------------------------
+// Der Server zählt je Postfach mit, wenn sich etwas ändert (auch durch Outlook, Handy,
+// Kollegen). Alle paar Sekunden wird nur dieser Zähler abgefragt; Liste und Ordner
+// werden nur bei einer Änderung neu geladen.
+let changeBusy = false;
+async function checkChanges() {
+  if (changeBusy || $("#app-view").hidden || !state.accountId || document.visibilityState !== "visible") return;
+  changeBusy = true;
+  try {
+    const acc = state.accountId;
+    const { gen } = await api("GET", `/api/accounts/${acc}/changes`);
+    if (acc !== state.accountId) return;
+    if (!changeSeen || changeSeen.acc !== acc) { changeSeen = { acc, gen }; return; }
+    if (gen === changeSeen.gen) return;
+    changeSeen.gen = gen;
+    await refreshCounts();
+    if ($("#settings-view").hidden) await reloadListKeep();
+  } catch (_) { /* nächster Versuch */ } finally { changeBusy = false; }
+}
+setInterval(checkChanges, 5000);
+document.addEventListener("visibilitychange", checkChanges);
+
+// Liste neu laden, ohne dass sie springt: gleich viele Seiten, gleiche Scrollposition
+async function reloadListKeep() {
+  const list = $("#msg-list");
+  const top = list.scrollTop;
+  const had = state.messages.length;
+  const status0 = $("#status").textContent;
+  await loadList();
+  for (let i = 0; i < 10 && state.more && state.messages.length < had; i++) await loadList(true);
+  list.scrollTop = top;
+  if (status0 && /Verschoben|gelöscht|Papierkorb|gesendet/i.test(status0)) status(status0);
+  // Ist die geöffnete Mail woanders verschoben oder gelöscht worden?
+  const cur = state.current?.message;
+  if (!cur || state.messages.some((m) => m.id === cur.id)) return;
+  try {
+    await api("GET", `/api/messages/${cur.id}/thread`);
+  } catch (_) {
+    if (state.current?.message.id !== cur.id) return;
+    state.current = null;
+    state.selectedId = null;
+    $("#reader").replaceChildren(h("div", { class: "empty" },
+      "Diese Mail wurde inzwischen in einem anderen Programm verschoben oder gelöscht."));
+  }
+}
 
 // --- Sonstiges ------------------------------------------------------------------------
 $("#user-btn").addEventListener("click", () => { $("#user-menu").hidden = !$("#user-menu").hidden; });

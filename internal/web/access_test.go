@@ -45,6 +45,7 @@ func TestMailboxAccess(t *testing.T) {
 	}
 	for _, p := range []string{"/api/messages/" + id, "/api/messages/" + id + "/body", "/api/messages/" + id + "/thread",
 		"/api/messages/" + id + "/team", "/api/messages/" + id + "/attachments/0", "/api/accounts/" + acc + "/folders",
+		"/api/accounts/" + acc + "/changes",
 		fmt.Sprintf("/api/folders/%d/messages", inbox.ID), "/api/rules?account=" + acc} {
 		if code := neu.json("GET", p, "", nil); code != 404 {
 			t.Errorf("GET %s ohne Freischaltung: %d", p, code)

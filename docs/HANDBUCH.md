@@ -289,6 +289,11 @@ status`, `hotelmail.exe dienst entfernen`.
 
 ### Mailliste
 
+Was in Outlook, auf dem Handy oder von Kollegen geändert wird (gelesen, verschoben, gelöscht, neue
+Mails), erscheint im Posteingang nach wenigen Sekunden auch in HotelMail – ohne „Abrufen“. Andere
+Ordner folgen beim regelmäßigen Abgleich (Einstellungen → System & Port). Mails, die Outlook nur
+„zum Löschen markiert“, blendet HotelMail aus.
+
 Neue Mails haben einen Punkt vor dem Absender, einen farbigen Balken links und stehen fett. Bei
 Sortierung nach Eingang ist die Liste in **Heute, Gestern, Diese Woche, Letzte Woche** und danach
 nach Monaten gegliedert. Unter *Einstellungen → Farben & Darstellung* lässt sich der Abstand
@@ -487,6 +492,13 @@ Abgleich pro Ordner: `SELECT` liefert UIDVALIDITY/UIDNEXT/Anzahl (+ HIGHESTMODSE
 CONDSTORE). Unverändert → übersprungen. Sonst: fehlende Mails in Paketen à 100 laden
 (neueste zuerst, Abbruch jederzeit möglich), nur Kopf + Textteil (max. 256 KB), gelöschte
 entfernen, Flags abgleichen.
+Zum Löschen markierte Mails (`\Deleted`, noch nicht gelöscht) gelten als entfernt.
+
+Posteingang sofort: pro Postfach hält HotelMail eine zusätzliche Verbindung mit IMAP `IDLE`
+offen. Meldet der Server eine Änderung (neue Mail, gelesen, verschoben, gelöscht), wird der
+Posteingang sofort abgeglichen; ohne IDLE alle 30 s. Jede Änderung erhöht einen Zähler je
+Postfach (`GET /api/accounts/{id}/changes`), den die Oberfläche alle 5 s abfragt – Liste und
+Ordner werden nur dann neu geladen.
 
 ## Tests
 

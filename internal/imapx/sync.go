@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/textproto"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -48,6 +49,33 @@ type Syncer struct {
 	interval      atomic.Int64 // zur Laufzeit geändert (Einstellungen), 0 = Interval
 	// Guard: Pause nach abgelehnten Anmeldungen (auch dem Pool zuweisen).
 	Guard *AuthGuard
+	// NoWatch schaltet die Sofort-Benachrichtigung (IDLE) aus, z. B. in Tests.
+	NoWatch bool
+
+	genMu sync.Mutex
+	gens  map[int64]uint64 // Änderungszähler je Postfach – die Oberfläche lädt bei Änderung neu
+}
+
+// Changes liefert den Änderungszähler eines Postfachs. Er steigt, wenn sich im
+// Index etwas geändert hat (neue, entfernte, verschobene Mails, Flags).
+func (s *Syncer) Changes(accountID int64) uint64 {
+	s.genMu.Lock()
+	defer s.genMu.Unlock()
+	return s.gens[accountID]
+}
+
+// MarkChanged erhöht den Änderungszähler (auch für Aktionen aus der Oberfläche,
+// damit die Listen der Kollegen sofort nachziehen).
+func (s *Syncer) MarkChanged(accountID int64) {
+	s.genMu.Lock()
+	defer s.genMu.Unlock()
+	if s.gens == nil {
+		s.gens = map[int64]uint64{}
+	}
+	if s.gens[accountID] == 0 {
+		s.gens[accountID] = uint64(time.Now().UnixMilli()) // nach Neustart sicher ein anderer Wert
+	}
+	s.gens[accountID]++
 }
 
 // SetInterval ändert den Abstand zwischen zwei Abgleichen ab dem nächsten Durchlauf.
@@ -81,6 +109,9 @@ func (s *Syncer) RetryNow() {
 }
 
 func (s *Syncer) Run(ctx context.Context) {
+	if !s.NoWatch {
+		go s.watchAll(ctx)
+	}
 	t := time.NewTimer(0)
 	defer t.Stop()
 	for {
@@ -232,6 +263,12 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 	// sonst würde der erste Start den ganzen alten Posteingang umsortieren.
 	applyRules := strings.EqualFold(f.Name, "INBOX") && f.UIDNext != 0
 	var fresh []*store.Message
+	changed := false
+	defer func() {
+		if changed {
+			s.MarkChanged(f.AccountID)
+		}
+	}()
 	sel, err := c.Select(f.Name, &imap.SelectOptions{ReadOnly: true, CondStore: condstore}).Wait()
 	if err != nil {
 		return err
@@ -246,6 +283,7 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 		if err := s.st.ClearFolderMessages(ctx, f.ID); err != nil {
 			return err
 		}
+		changed = true
 		localCount = 0
 		f.HighestModSeq = 0
 	}
@@ -259,7 +297,8 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 		// UID-Liste vom Server holen und mit dem Index vergleichen.
 		var serverUIDs []imap.UID
 		if sel.NumMessages > 0 {
-			data, err := c.UIDSearch(&imap.SearchCriteria{}, nil).Wait()
+			// Zum Löschen markierte Mails (Outlook: „Als gelöscht markieren“) gelten als weg.
+			data, err := c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagDeleted}}, nil).Wait()
 			if err != nil {
 				return err
 			}
@@ -285,6 +324,9 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 		}
 		if err := s.st.DeleteMessages(ctx, gone); err != nil {
 			return err
+		}
+		if len(gone) > 0 || len(missing) > 0 {
+			changed = true
 		}
 		// Neueste zuerst laden
 		sort.Slice(missing, func(i, j int) bool { return missing[i] > missing[j] })
@@ -348,11 +390,38 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 				return err
 			}
 			ups := make([]store.FlagUpdate, 0, len(msgs))
+			var deleted []uint32
 			for _, m := range msgs {
+				if slices.Contains(m.Flags, imap.FlagDeleted) {
+					deleted = append(deleted, uint32(m.UID))
+					continue
+				}
 				ups = append(ups, flagUpdate(uint32(m.UID), m.Flags))
 			}
-			if err := s.st.UpdateFlags(ctx, f.ID, ups); err != nil {
+			n, err := s.st.UpdateFlags(ctx, f.ID, ups)
+			if err != nil {
 				return err
+			}
+			if n > 0 {
+				changed = true
+			}
+			if len(deleted) > 0 {
+				local, err := s.st.FolderUIDs(ctx, f.ID)
+				if err != nil {
+					return err
+				}
+				var ids []int64
+				for _, u := range deleted {
+					if id, ok := local[u]; ok {
+						ids = append(ids, id)
+					}
+				}
+				if len(ids) > 0 {
+					if err := s.st.DeleteMessages(ctx, ids); err != nil {
+						return err
+					}
+					changed = true
+				}
 			}
 		}
 	}

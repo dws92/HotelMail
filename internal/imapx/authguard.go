@@ -163,10 +163,14 @@ func (g *AuthGuard) Retry() {
 
 // Dial meldet sich an, sofern das Postfach nicht gerade pausiert ist.
 func (g *AuthGuard) Dial(a *store.Account, box *secret.Box, allowInsecure bool) (*imapclient.Client, error) {
+	return g.dial(a, box, allowInsecure, nil)
+}
+
+func (g *AuthGuard) dial(a *store.Account, box *secret.Box, allowInsecure bool, uh *imapclient.UnilateralDataHandler) (*imapclient.Client, error) {
 	if err := g.Check(a); err != nil {
 		return nil, err
 	}
-	c, err := Dial(a, box, allowInsecure)
+	c, err := dial(a, box, allowInsecure, uh)
 	g.Result(a, err)
 	return c, err
 }
