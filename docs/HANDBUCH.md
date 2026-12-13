@@ -287,6 +287,18 @@ meldet, dass HotelMail bereits läuft. Eine eventuell angelegte Aufgabe in der A
 Auf der Kommandozeile (als Administrator): `hotelmail.exe dienst installieren`, `hotelmail.exe dienst
 status`, `hotelmail.exe dienst entfernen`.
 
+### Auf Handy und Tablet
+
+HotelMail passt sich der Bildschirmbreite an; alle Funktionen der PC-Ansicht sind vorhanden.
+
+- **Handy**: ☰ oben links öffnet Ordner, „Für mich“, „Wichtig“ und die Postfach-Auswahl. Oben rechts:
+  Neue E-Mail (+), Abrufen, Einstellungen und das Benutzermenü. Eine angetippte Mail öffnet sich im
+  Vollbild; „Zurück“ (oder die Zurück-Taste des Handys) führt zur Liste, die Pfeile oben rechts zur
+  vorigen bzw. nächsten Mail. Die Knöpfe zum Löschen und für Spam erscheinen an der zuletzt
+  geöffneten Mail in der Liste. Schreiben läuft im Vollbild; die Formatierungsleiste lässt sich
+  seitlich wischen. Die Einstellungen zeigen erst die Übersicht, dann den gewählten Bereich.
+- **Tablet** (und Handy quer): Ordner und Liste nebeneinander, die Mail öffnet sich darüber.
+
 ### Als App installieren (Handy, Tablet, PC)
 
 HotelMail lässt sich wie eine App auf den Startbildschirm legen – mit eigenem Symbol (weißer

@@ -23,6 +23,7 @@ kein Node.js. Starten, im Browser einrichten, fertig.
 - **Gesprächsverlauf** über Ordnergrenzen hinweg (Anfrage im Archiv, Antwort in „Gesendet“)
 - Sortieren nach Eingang, Priorität, Absender, Empfänger; Schnellaktionen beim Überfahren
 - Mails bleiben auf dem Mailserver – Outlook und Handy sehen weiterhin alles
+- **Handy- und Tablet-Ansicht** mit allen Funktionen der PC-Ansicht, auch als App auf dem Startbildschirm
 
 **Team**
 - **Interne Notizen** mit @Erwähnung – werden nie an den Gast gesendet

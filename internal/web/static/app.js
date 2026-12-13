@@ -341,7 +341,8 @@ $("#brand-remove").addEventListener("click", async () => {
 });
 
 function setUserBtn() {
-  $("#user-btn").replaceChildren(state.me.displayName, icon("chev"));
+  $("#user-btn").replaceChildren(icon("user", "only-narrow"), h("span", { class: "lbl" }, state.me.displayName), icon("chev"));
+  $("#user-btn").title = state.me.displayName;
 }
 
 // initAccounts lädt Postfächer und alles, was davon abhängt (auch nach Änderungen
@@ -480,6 +481,7 @@ function renderFolders() {
 }
 
 async function openImportant() {
+  setSide(false);
   state.view = "important";
   state.query = "";
   $("#search").value = "";
@@ -488,6 +490,7 @@ async function openImportant() {
 }
 
 async function openForMe() {
+  setSide(false);
   state.view = "forme";
   state.query = "";
   $("#search").value = "";
@@ -496,6 +499,7 @@ async function openForMe() {
 }
 
 async function openFolder(id) {
+  setSide(false);
   state.view = "folder";
   state.folderId = id;
   state.query = "";
@@ -725,11 +729,13 @@ $("#search-scope").addEventListener("change", () => state.query && loadList());
 $("#search-help-btn").addEventListener("click", () => $("#search-help").showModal());
 
 // --- Nachricht anzeigen -------------------------------------------------------------
-async function openMessage(id) {
+// keepView: Ansicht nicht wechseln (auf dem Handy bleibt die Liste stehen, wenn sie gerade zu sehen ist)
+async function openMessage(id, keepView) {
   state.selectedId = id;
   for (const li of document.querySelectorAll(".msg")) li.classList.toggle("selected", li.dataset.id == id);
+  if (!keepView) setReading(true);
+  updateReaderBar();
   const reader = $("#reader");
-  reader.classList.remove("closed");
   reader.replaceChildren(h("div", { class: "empty" }, "Wird geladen …"));
   let data;
   try {
@@ -925,8 +931,11 @@ function removeFromList(id) {
   state.messages = state.messages.filter((x) => x.id !== id);
   renderList();
   const next = state.messages[Math.min(idx, state.messages.length - 1)];
-  if (next) openMessage(next.id);
-  else $("#reader").replaceChildren(h("div", { class: "empty" }, "Keine Nachricht ausgewählt"));
+  if (next) openMessage(next.id, true);
+  else {
+    $("#reader").replaceChildren(h("div", { class: "empty" }, "Keine Nachricht ausgewählt"));
+    setReading(false);
+  }
 }
 
 async function moveMessage(id, folderId) {
@@ -1049,11 +1058,19 @@ function makeRichEditor(wrap) {
     const wasOpen = !p.hidden;
     closePops();
     if (wasOpen) return null;
-    p.style.left = Math.max(0, btn.offsetLeft) + "px";
-    p.style.top = btn.offsetTop + btn.offsetHeight + 2 + "px";
+    // Lage aus dem Bildschirm berechnen: die Leiste kann auf dem Handy seitlich gescrollt sein
+    const wr = wrap.getBoundingClientRect(), br = btn.getBoundingClientRect();
+    p.style.top = br.bottom - wr.top + 2 + "px";
+    p.style.left = Math.max(0, br.left - wr.left) + "px";
     p.hidden = false;
+    // nach dem Füllen (Farben, Tabellenraster) nicht über den rechten Rand ragen lassen
+    queueMicrotask(() => {
+      const maxLeft = Math.max(0, wrap.clientWidth - p.offsetWidth);
+      if (parseFloat(p.style.left) > maxLeft) p.style.left = maxLeft + "px";
+    });
     return p;
   };
+  bar.addEventListener("scroll", closePops, { passive: true });
 
   function setBlock(tag) {
     if (tag === "PRE") { if (!inPath(/PRE/)) ed.code(); return; }
@@ -2519,6 +2536,9 @@ async function openAbout() {
 
 async function openSettings(tab, arg) {
   $("#user-menu").hidden = true;
+  setSide(false);
+  // Handy: ohne bestimmten Bereich zuerst die Übersicht aller Einstellungen zeigen
+  $("#settings-view").classList.toggle("show-nav", !tab);
   applyTheme(effectiveTheme()); // ungespeicherte Farbvorschau verwerfen
   if (!tab || !tabLoaders[tab] || (adminTabs.includes(tab) && state.me.role !== "admin")) tab = "profil";
   $(".panes").hidden = true;
@@ -2538,7 +2558,7 @@ function closeSettings() {
   history.replaceState(null, "", location.pathname);
   fillTemplateSelect();
   // Bilder sicherer Absender, geänderte Signaturen usw. sofort berücksichtigen
-  if (state.current) openMessage(state.current.message.id);
+  if (state.current) openMessage(state.current.message.id, true);
 }
 
 $("#settings-btn").addEventListener("click", () => ($("#settings-view").hidden ? openSettings("") : closeSettings()));
@@ -2549,6 +2569,7 @@ $("#settings-compose-back").addEventListener("click", () => {
   $("#compose").showModal();
 });
 for (const b of document.querySelectorAll(".set-nav [data-tab]")) b.addEventListener("click", () => openSettings(b.dataset.tab));
+$("#set-nav-open").addEventListener("click", () => { $("#settings-view").classList.add("show-nav"); $(".set-nav").scrollTop = 0; });
 for (const b of document.querySelectorAll("#user-menu [data-open]")) b.addEventListener("click", () => openSettings(b.dataset.open));
 
 $("#password-form").addEventListener("submit", async (e) => {
@@ -3148,6 +3169,61 @@ $("#system-form").addEventListener("submit", async (e) => {
   } catch (err) { showErr("#system-error", err); }
 });
 
+// --- Schmale Bildschirme (Handy, Tablet) -------------------------------------------------
+// Tablet: Liste und Mail wechseln sich ab. Handy zusätzlich: Ordner und Postfach-Auswahl
+// in einer Seitenleiste, die über ☰ eingeblendet wird. Funktionen bleiben dieselben.
+const narrowMQ = matchMedia("(max-width: 1000px)");
+const phoneMQ = matchMedia("(max-width: 700px)");
+
+function setReading(on) {
+  const app = $("#app-view");
+  if (app.classList.contains("reading") === on) return;
+  app.classList.toggle("reading", on);
+  // Zurück-Taste des Handys schließt die Mail statt HotelMail zu verlassen
+  if (on && narrowMQ.matches) history.pushState({ hmReader: 1 }, "");
+  else if (!on && history.state?.hmReader) history.back();
+  if (!on) document.querySelector("#msg-list .msg.selected")?.scrollIntoView({ block: "nearest" });
+}
+function updateReaderBar() {
+  const idx = state.messages.findIndex((m) => m.id === state.selectedId);
+  $("#reader-prev").disabled = idx <= 0;
+  $("#reader-next").disabled = idx < 0 || idx >= state.messages.length - 1;
+  $("#reader-where").textContent = $("#list-head .list-title")?.textContent || "";
+}
+function stepMessage(d) {
+  const idx = state.messages.findIndex((m) => m.id === state.selectedId);
+  const n = idx < 0 ? null : state.messages[idx + d];
+  if (n) openMessage(n.id);
+}
+addEventListener("popstate", () => {
+  const app = $("#app-view");
+  if (app.classList.contains("reading") && !history.state?.hmReader) app.classList.remove("reading");
+});
+$("#reader-back").addEventListener("click", () => setReading(false));
+$("#reader-prev").addEventListener("click", () => stepMessage(-1));
+$("#reader-next").addEventListener("click", () => stepMessage(1));
+
+function setSide(open) {
+  $("#app-view").classList.toggle("side-open", open);
+  $("#nav-btn").setAttribute("aria-expanded", open);
+}
+$("#nav-btn").addEventListener("click", () => {
+  if (!$("#settings-view").hidden) closeSettings();
+  setSide(!$("#app-view").classList.contains("side-open"));
+});
+$("#side-backdrop").addEventListener("click", () => setSide(false));
+$("#account-select").addEventListener("change", () => setSide(false));
+
+// Postfach-Auswahl: auf dem Handy in der Seitenleiste, sonst in der Kopfzeile
+function placeAccountSelect() {
+  const sel = $("#account-select");
+  if (phoneMQ.matches) $("#side-head").append(sel);
+  else $("#brand").after(sel);
+  if (!phoneMQ.matches) setSide(false);
+}
+phoneMQ.addEventListener("change", placeAccountSelect);
+placeAccountSelect();
+
 // --- Sonstiges ------------------------------------------------------------------------
 $("#user-btn").addEventListener("click", () => { $("#user-menu").hidden = !$("#user-menu").hidden; });
 document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) $("#user-menu").hidden = true; });
@@ -3172,6 +3248,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "r" && state.current) openCompose("reply");
   else if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
   else if (e.key === "Delete" && state.selectedId) deleteMessage(state.selectedId);
+  else if (e.key === "Escape" && narrowMQ.matches) { setReading(false); setSide(false); }
 });
 
 // --- Spam-/Phishing-Einschätzung -----------------------------------------------------
