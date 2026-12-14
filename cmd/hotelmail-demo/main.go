@@ -27,6 +27,7 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 	"github.com/emersion/go-smtp"
 
+	"hotelmail/internal/archive"
 	"hotelmail/internal/auth"
 	"hotelmail/internal/imapx"
 	"hotelmail/internal/secret"
@@ -258,6 +259,7 @@ func main() {
 	syncer := imapx.NewSyncer(st, box, log)
 	syncer.AllowInsecure = true
 	syncer.Interval = 30 * time.Second
+	syncer.Archive, _ = archive.Open(dir, box, st)
 	_ = syncer.SyncAccount(ctx, acc)
 	if hits, _, err := st.Search(ctx, store.ParseQuery("hochzeit"), store.Sort{}, "", 1); err == nil && len(hits) > 0 {
 		key := hits[0].Key()

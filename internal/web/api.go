@@ -15,6 +15,7 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
+	"hotelmail/internal/archive"
 	"hotelmail/internal/auth"
 	"hotelmail/internal/mailparse"
 	"hotelmail/internal/risk"
@@ -235,7 +236,7 @@ func (s *Server) loadMessage(r *http.Request, id int64) (*store.Message, *store.
 	if p := s.cache.get(id); p != nil {
 		return m, f, p, nil
 	}
-	raw, err := s.pool.FetchRaw(ctx, f.AccountID, f.Name, m.UID)
+	raw, err := s.rawMessage(ctx, m, f, "geoeffnet")
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -245,6 +246,66 @@ func (s *Server) loadMessage(r *http.Request, id int64) (*store.Message, *store.
 	}
 	s.cache.put(id, p, len(raw))
 	return m, f, p, nil
+}
+
+// rawMessage liefert die Originalmail: aus dem Archiv auf diesem Server, sonst
+// vom Mailserver – dann wird sie dabei gleich archiviert.
+func (s *Server) rawMessage(ctx context.Context, m *store.Message, f *store.Folder, source string) ([]byte, error) {
+	arc := s.archive()
+	if arc != nil && m.ArchiveID != 0 {
+		if e, err := s.st.ArchiveEntry(ctx, m.ArchiveID); err == nil {
+			raw, err := arc.Raw(e.SHA256)
+			if err == nil {
+				return raw, nil
+			}
+			s.log.Error("Archivkopie nicht lesbar – lade vom Mailserver", "archiv", m.ArchiveID, "err", err)
+		}
+	}
+	raw, err := s.pool.FetchRaw(ctx, f.AccountID, f.Name, m.UID)
+	if err != nil {
+		return nil, err
+	}
+	if arc != nil && m.ArchiveID == 0 && f.SpecialUse != string(imap.MailboxAttrDrafts) {
+		if err := s.archiveRaw(ctx, m, f, raw, source); err != nil {
+			s.log.Error("Archivieren fehlgeschlagen", "err", err)
+		}
+	}
+	return raw, nil
+}
+
+// archiveRaw legt eine Mail aus dem Postfach im Archiv ab und vermerkt das im Index.
+func (s *Server) archiveRaw(ctx context.Context, m *store.Message, f *store.Folder, raw []byte, source string) error {
+	acc, err := s.st.Account(ctx, f.AccountID)
+	if err != nil {
+		return err
+	}
+	id, err := s.archive().Put(ctx, raw, archive.Meta{AccountID: acc.ID, AccountName: acc.Name, OwnerID: acc.OwnerID,
+		Folder: f.Name, Source: source, Msg: m})
+	if err != nil {
+		return err
+	}
+	m.ArchiveID = id
+	return s.st.LinkArchive(ctx, m.ID, id)
+}
+
+// ensureArchived: Bevor HotelMail eine Mail vom Mailserver entfernt, muss sie im Archiv liegen.
+func (s *Server) ensureArchived(ctx context.Context, m *store.Message, f *store.Folder) error {
+	arc := s.archive()
+	if arc == nil {
+		return errors.New("Archiv ist nicht eingerichtet")
+	}
+	if m.ArchiveID != 0 {
+		if e, err := s.st.ArchiveEntry(ctx, m.ArchiveID); err == nil {
+			if _, err := arc.Raw(e.SHA256); err == nil {
+				return nil
+			}
+		}
+	}
+	raw, err := s.pool.FetchRaw(ctx, f.AccountID, f.Name, m.UID)
+	if err != nil {
+		return err
+	}
+	return s.archiveRaw(ctx, m, f, raw, "loeschen")
 }
 
 func (s *Server) msgOr404(w http.ResponseWriter, r *http.Request) (*store.Message, *store.Folder, *mailparse.Parsed, bool) {
@@ -317,7 +378,11 @@ func (s *Server) handleMessageBody(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("images") == "1" || (s.st.IsSafeSender(r.Context(), m.FromAddr) && m.Phish < risk.Suspicious) {
 		img = "data: https: http:"
 	}
-	textOnly := r.URL.Query().Get("mode") == "text"
+	writeMailDoc(w, p, img, r.URL.Query().Get("mode") == "text", m.Phish)
+}
+
+// writeMailDoc gibt eine Mail als eigenes, abgeschottetes Dokument aus (für <iframe sandbox>).
+func writeMailDoc(w http.ResponseWriter, p *mailparse.Parsed, img string, textOnly bool, phish int) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", "sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; img-src "+img+
 		"; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'")
@@ -332,7 +397,7 @@ func (s *Server) handleMessageBody(w http.ResponseWriter, r *http.Request) {
 		if t == "" {
 			t = mailparse.HTMLToText(p.HTML)
 		}
-		if m.Phish >= risk.Likely {
+		if phish >= risk.Likely {
 			// Phishing-Verdacht: Adressen nur als Text, nicht anklickbar
 			fmt.Fprint(w, `<pre class="hm-plain">`+html.EscapeString(t)+`</pre>`)
 		} else {
@@ -366,7 +431,10 @@ func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "Anhang nicht gefunden")
 		return
 	}
-	a := p.Attachments[idx]
+	writeAttachment(w, p.Attachments[idx])
+}
+
+func writeAttachment(w http.ResponseWriter, a *mailparse.Attachment) {
 	name := filepath.Base(strings.ReplaceAll(a.Filename, "\\", "/"))
 	h := w.Header()
 	// Immer als Download – nie im Browser anzeigen (HTML-Anhänge könnten sonst Skripte ausführen).
@@ -452,9 +520,16 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trash, err := s.st.FolderBySpecialUse(r.Context(), src.AccountID, string(imap.MailboxAttrTrash), "Trash", "Papierkorb", "INBOX.Trash")
-	if err == nil && trash.ID != src.ID {
+	toTrash := err == nil && trash.ID != src.ID
+	if toTrash {
 		err = s.moveMessage(r.Context(), m, src, trash)
 	} else {
+		// Endgültig aus dem Postfach entfernen – aber nie, ohne dass die Mail im Archiv liegt.
+		if aerr := s.ensureArchived(r.Context(), m, src); aerr != nil {
+			s.log.Error("Löschen abgelehnt: Mail konnte nicht archiviert werden", "err", aerr)
+			httpError(w, http.StatusConflict, "Die Mail konnte nicht archiviert werden und wurde deshalb nicht gelöscht: "+aerr.Error())
+			return
+		}
 		err = s.pool.Delete(r.Context(), src.AccountID, src.Name, m.UID)
 		if err == nil {
 			_ = s.st.DeleteMessages(r.Context(), []int64{m.ID})
@@ -466,8 +541,13 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	s.st.Audit(r.Context(), userFrom(r).ID, "delete", src.Name+": "+m.Subject, s.clientIP(r))
-	writeJSON(w, map[string]any{"ok": true})
+	if toTrash {
+		s.st.Audit(r.Context(), userFrom(r).ID, "delete", src.Name+": "+m.Subject, s.clientIP(r))
+		writeJSON(w, map[string]any{"ok": true})
+		return
+	}
+	s.st.Audit(r.Context(), userFrom(r).ID, "delete.final", fmt.Sprintf("%s: %s (Archiv %d)", src.Name, m.Subject, m.ArchiveID), s.clientIP(r))
+	writeJSON(w, map[string]any{"ok": true, "archived": true})
 }
 
 func (s *Server) handleSyncNow(w http.ResponseWriter, r *http.Request) {
@@ -554,6 +634,13 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.st.Audit(r.Context(), u.ID, "send", fmt.Sprintf("an %s: %s", strings.Join(d.Recipients(), ", "), req.Subject), s.clientIP(r))
+	// Ausgehende Mail sofort archivieren (auch wenn die Ablage in „Gesendet“ scheitert)
+	if arc := s.archive(); arc != nil {
+		if _, err := arc.Put(r.Context(), raw, archive.Meta{AccountID: acc.ID, AccountName: acc.Name, OwnerID: acc.OwnerID,
+			Folder: "(versendet)", Source: "versand"}); err != nil {
+			s.log.Error("Archivieren der gesendeten Mail fehlgeschlagen", "err", err)
+		}
+	}
 
 	// Kopie in "Gesendet" ablegen und Original als beantwortet markieren.
 	warn := ""

@@ -13,6 +13,9 @@ Millisekunden antwortet.
 
 - Klassische IMAP-Ordnerstruktur, 1:1 wie auf dem Server (auch Plesk-typisches `INBOX.Ordner`)
 - Lesen, Antworten, Allen antworten, Weiterleiten, Verschieben, Löschen (Papierkorb), Markieren
+- **Mail-Archiv**: jede Mail wird vollständig (mit Anhängen) auf den HotelMail-Server geladen und dort
+  unveränderbar aufbewahrt – auch wenn sie im Postfach gelöscht wird. Suche, Export als ZIP, Prüfung
+  (siehe [Mail-Archiv und Papierkorb](#mail-archiv-und-papierkorb))
 - **Formatierte Mails schreiben** (HTML-Editor wie in Outlook/Thunderbird): Absatzformat
   (Standard, Überschrift 1–3, Festbreite), Schriftart, Schriftgröße (pt), fett, kursiv, unterstrichen,
   durchgestrichen, hoch-/tiefgestellt, Schriftfarbe, Textmarker, links/zentriert/rechts/Blocksatz,
@@ -80,7 +83,7 @@ Millisekunden antwortet.
   anderen Domain, wird gewarnt. Mit Probefeld zum Ausprobieren. Nur Administratoren können die Liste ändern.
 - **Schnellaktionen beim Überfahren** einer Mail in der Liste: roter Knopf = in den Papierkorb,
   oranger Knopf = in den Spam-Ordner. Im Spam-Ordner holt der orange Knopf die Mail zurück in den
-  Posteingang, im Papierkorb löscht der rote endgültig (mit Rückfrage). Auf Touch-Geräten erscheinen
+  Posteingang, im Papierkorb entfernt der rote die Mail aus dem Postfach (mit Rückfrage; im Mail-Archiv bleibt sie). Auf Touch-Geräten erscheinen
   die Knöpfe bei der ausgewählten Mail.
 - Gesendete Mails landen im Ordner „Gesendet“ – Outlook/Handy sehen alles weiterhin
 - **Schnelle Suche** über alle Ordner: Betreff, Absender, Empfänger, Text, Anhangsnamen
@@ -133,9 +136,10 @@ Millisekunden antwortet.
 | Oberfläche | reines HTML/CSS/JavaScript, **keine externen Bibliotheken** |
 | Suche | 150.000 Mails: typische Suche **2–75 ms** (gemessen, `make perf`) |
 
-Der IMAP-Server bleibt die einzige Quelle der Wahrheit. HotelMail legt nur einen
-**Suchindex** an: Kopfdaten + Text der Mails, **ohne Anhänge**. Bei 13 GB Postfach
-sind das erfahrungsgemäß 1–3 GB Index.
+Für Ordner und Gelesen/Markiert bleibt der IMAP-Server die Quelle der Wahrheit. HotelMail legt
+einen **Suchindex** an (Kopfdaten + Text, bei 13 GB Postfach erfahrungsgemäß 1–3 GB) und lädt
+außerdem jede Mail vollständig ins **Mail-Archiv** – komprimiert, aber etwa so groß wie die
+Postfächer selbst. Geöffnete Mails kommen danach direkt vom HotelMail-Server, nicht mehr vom Mailserver.
 
 ## Sicherheit
 
@@ -154,7 +158,11 @@ nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `g
   getrennt von der Datensicherung der Datenbank aufbewahren.
 - **Nicht verschlüsselt** (sonst gäbe es keine schnelle Suche und Sortierung): Betreff, Absender,
   Empfänger, Datum, Anhangsnamen und der Suchindex. Dafür die Festplatte verschlüsseln
-  (BitLocker/LUKS). Vollständige Mailtexte und Anhänge speichert HotelMail gar nicht.
+  (BitLocker/LUKS).
+- **Mail-Archiv**: vollständige Mails mit Anhängen, je Mail eine Datei, komprimiert und mit
+  AES-256-GCM verschlüsselt (eigener, aus `master.key` abgeleiteter Schlüssel). Die SHA-256-Prüfsumme
+  der Mail ist in die Verschlüsselung eingebunden: vertauschte oder veränderte Dateien lassen sich
+  nicht entschlüsseln.
 - **Login-Bremse**: nach 8 Fehlversuchen pro Benutzer bzw. 20 pro IP 15 Minuten Sperre;
   gleiche Antwortzeit für existierende/nicht existierende Benutzer
 - **Sitzungen**: zufälliges Token, in der DB nur als Hash; Cookie `__Host-`, `Secure`,
@@ -226,9 +234,10 @@ HTTPS – Beispiel in `deploy/nginx.conf`. **Bei Plesk**: Subdomain anlegen
 
 Danach unter Einstellungen → „Absender & Signaturen“ die Absender anlegen.
 
-**Sicherung**: `master.key` und `hotelmail.db` sichern – den Schlüssel **getrennt** von der
-Datenbank aufbewahren. Die Mails selbst liegen auf dem Mailserver; der Suchindex wird bei
-Verlust einfach neu aufgebaut. In der Datenbank stecken aber auch interne Notizen, Zuweisungen,
+**Sicherung**: den ganzen Datenordner sichern (`hotelmail.db`, Ordner `archive/`) und
+`master.key` – den Schlüssel **getrennt** davon aufbewahren. Das Mail-Archiv gibt es nur auf
+diesem Server: Mails, die im Postfach gelöscht wurden, sind ohne Sicherung des Ordners `archive/`
+verloren. Der Suchindex wird bei Verlust einfach neu aufgebaut. In der Datenbank stecken aber auch interne Notizen, Zuweisungen,
 Vorlagen, Regeln und Einstellungen. Ohne `master.key` sind Postfach-Passwörter, interne Notizen
 und Vorschautexte nicht mehr lesbar.
 
@@ -299,6 +308,53 @@ Sortierung nach Eingang ist die Liste in **Heute, Gestern, Diese Woche, Letzte W
 nach Monaten gegliedert. Unter *Einstellungen → Farben & Darstellung* lässt sich der Abstand
 (**Kompakt** – ohne Vorschauzeile –, **Normal**, **Geräumig**) wählen und **Absender-Kreise** mit
 Initialen einschalten; jeder Absender behält dabei seine Farbe.
+
+### Mail-Archiv und Papierkorb
+
+HotelMail lädt **jede Mail vollständig** (mit allen Anhängen) auf den HotelMail-Server und bewahrt
+sie dort dauerhaft auf. Neue Mails sofort beim Eintreffen, gesendete Mails beim Versenden, der
+vorhandene Bestand nach dem ersten Einrichten nach und nach im Hintergrund (Fortschritt:
+Einstellungen → Mail-Archiv). Entwürfe werden nicht archiviert.
+
+**Löschen und Papierkorb**
+- „Löschen“ verschiebt die Mail in den Papierkorb – wie bisher.
+- „Löschen“ im Papierkorb entfernt die Mail aus dem Postfach. Vorher prüft HotelMail, dass sie
+  vollständig im Archiv liegt; gelingt das nicht (z. B. Mailserver nicht erreichbar), wird **nicht**
+  gelöscht.
+- Auch was in Outlook, auf dem Handy oder vom Mailserver gelöscht wird, bleibt im Archiv – sofern
+  HotelMail die Mail vorher gesehen hat (Posteingang: sofort; andere Ordner: beim nächsten Abgleich).
+
+**Mail-Archiv ansehen** – links in der Ordnerliste unter „Mail-Archiv“:
+- alle Mails des Postfachs, auch gelöschte („nur noch im Archiv“), mit derselben Suche wie sonst
+  (`von:`, `betreff:`, `anhang:`, `nach:`, `vor:` …)
+- Mail lesen (externe Bilder erst auf Klick, bei Phishing-Verdacht nur als Text), Anhänge öffnen
+- **Original herunterladen (.eml)** – die unveränderte Mail, z. B. für Steuerberater oder Gericht
+- **In den Posteingang zurücklegen** – holt eine gelöschte Mail zurück ins Postfach
+- Mitarbeiter sehen das Archiv der Postfächer, für die sie freigeschaltet sind. Das Archiv eines
+  eigenen Postfachs sieht nur sein Besitzer – auch die Verwaltung nicht.
+
+**Unveränderbar**: Im Archiv lässt sich nichts ändern oder löschen – auch nicht von der Verwaltung.
+Die Datenbank verweigert Änderungen; jeder Eintrag sichert zusätzlich den vorherigen (Prüfkette).
+Wird ein Postfach in HotelMail gelöscht, bleibt sein Archiv erhalten. Herunterladen, Zurücklegen,
+Export und Prüfung werden im Protokoll vermerkt.
+
+**Verwaltung** (Einstellungen → Mail-Archiv):
+- Fortschritt des Herunterladens je Postfach, Größe und Zeitraum des Archivs
+- **Export** eines Firmenpostfachs für einen Zeitraum als ZIP: alle Mails als `.eml`, ein Verzeichnis
+  (`verzeichnis.csv`, öffnet in Excel) und die Prüfsummen (`pruefsummen.sha256`) – z. B. für die
+  Betriebsprüfung. Auch für Postfächer, die in HotelMail schon gelöscht sind.
+- **Archiv prüfen**: entschlüsselt jede Datei, vergleicht die Prüfsumme und prüft die Prüfkette.
+  Fehlende oder veränderte Einträge werden gemeldet.
+
+**Rechtliches** (GoBD, Aufbewahrung nach HGB/AO): HotelMail sorgt technisch dafür, dass Mails
+vollständig, unverändert, jederzeit auffindbar und exportierbar aufbewahrt werden. Für eine
+ordnungsgemäße Archivierung gehören außerdem dazu: eine **regelmäßige Sicherung** des Datenordners
+(samt `master.key`, getrennt aufbewahrt), eine kurze **Verfahrensdokumentation** (wer archiviert wie,
+wo liegen die Sicherungen) und ggf. die Abstimmung mit dem Steuerberater. HotelMail ist kein
+zertifiziertes Archivsystem. Mails, die gelöscht wurden, bevor HotelMail sie gesehen hat (z. B. vor
+der Einrichtung), kann es nicht archivieren. Archivierte Mails werden nie automatisch gelöscht –
+auch nicht nach Ablauf der Aufbewahrungsfrist (6 bzw. 8 Jahre); ein Löschen nach Fristablauf
+(DSGVO) ist für eine spätere Version vorgesehen.
 
 ### Auf Handy und Tablet
 
@@ -481,7 +537,8 @@ Backup und ggf. Rücksprache mit dem Hoster.
 cmd/hotelmail/        Programm + Verwaltungsbefehle
 cmd/hotelmail-demo/   Demo mit eingebauten Test-Mailservern
 internal/imapx/       IMAP: Verbindung, Abgleich (Sync), Aktionen
-internal/store/       SQLite: Schema, Suche (FTS5), Benutzer, Sitzungen
+internal/store/       SQLite: Schema, Suche (FTS5), Benutzer, Sitzungen, Archiv-Verzeichnis
+internal/archive/     Mail-Archiv: vollständige Mails verschlüsselt ablegen, lesen, prüfen
 internal/mailparse/   MIME-Dekodierung, HTML→Text, HTML-Bereinigung
 internal/smtpx/       Nachricht bauen + per SMTP senden
 internal/web/         HTTP-Server, API, Sicherheits-Middleware, Oberfläche (static/)
@@ -493,6 +550,14 @@ CONDSTORE). Unverändert → übersprungen. Sonst: fehlende Mails in Paketen à 
 (neueste zuerst, Abbruch jederzeit möglich), nur Kopf + Textteil (max. 256 KB), gelöschte
 entfernen, Flags abgleichen.
 Zum Löschen markierte Mails (`\Deleted`, noch nicht gelöscht) gelten als entfernt.
+
+Herunterladen ins Archiv: danach je Ordner die noch nicht archivierten Mails (neueste zuerst) mit
+`BODY.PEEK[]` in Portionen bis 24 MB; pro Durchlauf höchstens 512 MB bzw. 45 s, dann geht es nach
+3 s weiter – so bleiben Abgleich und Sofort-Benachrichtigung auch beim ersten Laden vieler GB
+flüssig. Eine verschobene Mail (gleiche Message-ID und Größe) wird nicht erneut geladen. Ablage:
+`<Datenordner>/archive/ab/cd/<sha256>`, Inhalt: `HMA1` + AES-256-GCM(deflate(Mail)), die Prüfsumme
+als zusätzliche authentifizierte Angabe. Verzeichnis in der Tabelle `archive` (Trigger gegen
+UPDATE/DELETE, Hash-Kette über alle Felder), Volltext in `archive_fts`.
 
 Posteingang sofort: pro Postfach hält HotelMail eine zusätzliche Verbindung mit IMAP `IDLE`
 offen. Meldet der Server eine Änderung (neue Mail, gelesen, verschoben, gelöscht), wird der
@@ -513,7 +578,8 @@ make perf   # Leistungstest mit 150.000 Mails
 
 - **Phase 1 – Kern** ✅ (dieser Stand)
 - **Phase 1b**: Anhänge beim Verfassen/Weiterleiten, Entwürfe speichern, Ordner anlegen/umbenennen,
-  Mehrfachauswahl, Push (IMAP IDLE), Text aus PDF/Word-Anhängen durchsuchbar
+  Mehrfachauswahl, Text aus PDF/Word-Anhängen durchsuchbar, Löschen aus dem Archiv nach Ablauf der
+  Aufbewahrungsfrist. Erledigt: Push (IMAP IDLE), Mail-Archiv
 - **Phase 2 – Team** ✅ interne Notizen mit @Erwähnung, Zuweisung + Status, Kollisionswarnung,
   Vorlagen mit Platzhaltern. Offen: Wiedervorlage/Erinnerung, Browser-Benachrichtigungen
 - **Phase 3 – KI**: Antwortentwürfe, Übersetzung in die Sprache des Gastes, Erkennung der

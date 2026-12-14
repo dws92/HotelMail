@@ -123,6 +123,7 @@
       <button data-tab="system" class="admin-only">System &amp; Port</button>
       <button data-tab="absenderliste" class="admin-only">Bekannte Absender (Phishing-Schutz)</button>
       <button data-tab="anmeldung" class="admin-only">Anmeldung (Authelia)</button>
+      <button data-tab="archiv" class="admin-only">Mail-Archiv</button>
     </nav>
     <div class="set-body">
     <button type="button" id="set-nav-open" class="set-nav-open ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg> Alle Einstellungen</button>
@@ -479,6 +480,47 @@
         <summary id="sender-builtin-title">Eingebaute Liste</summary>
         <ul id="sender-builtin" class="identity-list sender-list"></ul>
       </details>
+    </div>
+
+    <div class="set-panel" data-panel="archiv" hidden>
+      <h2>Mail-Archiv</h2>
+      <p class="hint">HotelMail lädt jede Mail vollständig (mit Anhängen) auf diesen Server und bewahrt sie dort
+        unveränderbar auf – verschlüsselt, mit Prüfsumme und einer fortlaufenden Prüfkette. Wird eine Mail im Postfach
+        gelöscht (in HotelMail, Outlook oder auf dem Handy), bleibt sie im Archiv. Im Archiv kann niemand etwas ändern
+        oder löschen, auch die Verwaltung nicht. Mitarbeiter finden das Archiv ihrer Postfächer links unter „Mail-Archiv“;
+        eigene Postfächer der Mitarbeiter sieht nur ihr Besitzer.</p>
+
+      <h3>Herunterladen</h3>
+      <p class="hint">Neue Mails werden sofort heruntergeladen, der vorhandene Bestand nach und nach im Hintergrund.</p>
+      <table class="arch-stats" id="arch-progress"></table>
+
+      <h3>Archivierte Postfächer</h3>
+      <table class="arch-stats" id="arch-accounts"></table>
+
+      <h3>Export (z. B. für Betriebsprüfung oder Steuerberater)</h3>
+      <form id="arch-export" class="set-form">
+        <div class="grid2">
+          <label>Postfach<select name="account" required></select></label>
+          <span></span>
+          <label>Von (Eingang, optional)<input type="date" name="from"></label>
+          <label>Bis (einschließlich, optional)<input type="date" name="to"></label>
+        </div>
+        <p class="hint">Sie erhalten eine ZIP-Datei mit allen Mails als Originaldatei (.eml, mit Anhängen), einem Verzeichnis
+          (verzeichnis.csv, öffnet in Excel) und den Prüfsummen. Der Export wird im Protokoll vermerkt.</p>
+        <div class="actions left"><button class="primary">ZIP herunterladen</button></div>
+      </form>
+
+      <h3>Prüfung</h3>
+      <p class="hint">Prüft jede Archivdatei (entschlüsseln, Prüfsumme) und die Prüfkette aller Einträge. Fehlt ein Eintrag oder
+        wurde etwas verändert, wird es hier gemeldet. Läuft im Hintergrund; bei vielen GB dauert es einige Minuten.</p>
+      <p id="arch-verify-state"></p>
+      <pre id="arch-problems" class="arch-problems" hidden></pre>
+      <div class="actions left"><button type="button" id="arch-verify">Archiv jetzt prüfen</button></div>
+
+      <h3>Speicherort und Sicherung</h3>
+      <p class="hint">Archivdateien: <code id="arch-dir"></code>. Sichern Sie den ganzen Datenordner regelmäßig (mit
+        <code>master.key</code> – ohne diesen Schlüssel lässt sich das Archiv nicht lesen). Das Archiv braucht etwa so viel
+        Speicherplatz wie die Postfächer selbst.</p>
     </div>
 
     <div class="set-panel" data-panel="anmeldung" hidden>

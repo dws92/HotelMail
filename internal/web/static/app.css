@@ -34,6 +34,10 @@ button.primary:hover { filter: brightness(1.1); background: var(--accent); }
 button.ghost { background: transparent; }
 button.ghost:hover { background: var(--hover); }
 button.danger { color: var(--danger); }
+a.button { display: inline-block; text-decoration: none; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 5px 12px; color: inherit; }
+a.button:hover { background: var(--hover); }
+a.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+a.button.primary:hover { filter: brightness(1.1); }
 input, select, textarea { border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; background: var(--input); }
 input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 input[readonly] { background: var(--side); }
@@ -140,6 +144,12 @@ svg.i { width: 1em; height: 1em; vertical-align: -0.125em; fill: none; stroke: c
 .chip { color: var(--muted); }
 .chip b { color: var(--text); font-weight: 600; }
 .chip.done { color: var(--ok-fg); }
+.chip.gone { color: var(--warn-fg); }
+.rd-meta dd.mono { font: .85em ui-monospace, Consolas, monospace; word-break: break-all; color: var(--muted); }
+.arch-stats { border-collapse: collapse; margin: 8px 0 16px; }
+.arch-stats th, .arch-stats td { text-align: left; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.arch-stats td.num { text-align: right; }
+.arch-problems { color: var(--danger); white-space: pre-wrap; font-size: .9em; max-height: 240px; overflow: auto; }
 .snippet.note { color: var(--text); }
 .snippet.note.fresh { font-weight: 600; }
 .more { margin: 8px; }

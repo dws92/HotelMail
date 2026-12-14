@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"hotelmail/internal/archive"
 	"hotelmail/internal/auth"
 	"hotelmail/internal/imapx"
 	"hotelmail/internal/secret"
@@ -59,6 +60,7 @@ type Server struct {
 	setupMu   sync.Mutex
 	setupCode string // Ersteinrichtung im Browser, solange gesetzt
 	upd       updateState
+	verify    verifyState // Prüfung des Mail-Archivs
 }
 
 func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer *imapx.Syncer, log *slog.Logger) *Server {
@@ -143,6 +145,12 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/messages/{id}/move", s.handleMove)
 	api("POST /api/messages/{id}/delete", s.handleDelete)
 	api("POST /api/send", s.handleSend)
+	api("GET /api/accounts/{id}/archive", s.handleArchiveList)
+	api("GET /api/archive/{id}", s.handleArchiveEntry)
+	api("GET /api/archive/{id}/body", s.handleArchiveBody)
+	api("GET /api/archive/{id}/attachments/{idx}", s.handleArchiveAttachment)
+	api("GET /api/archive/{id}/eml", s.handleArchiveEML)
+	api("POST /api/archive/{id}/restore", s.handleArchiveRestore)
 	api("GET /api/identities", s.handleIdentities)
 	api("GET /api/identities/{id}/preview", s.handleIdentityPreview)
 	api("POST /api/sync", s.handleSyncNow)
@@ -212,6 +220,9 @@ func (s *Server) Handler() http.Handler {
 	admin("GET /api/admin/senderlist", s.handleSenderList)
 	admin("POST /api/admin/senderlist", s.handleSaveSenderList)
 	admin("POST /api/admin/senderlist/check", s.handleCheckSender)
+	admin("GET /api/admin/archive", s.handleAdminArchive)
+	admin("POST /api/admin/archive/verify", s.handleArchiveVerify)
+	admin("GET /api/admin/archive/export", s.handleArchiveExport)
 	admin("POST /api/identities", s.handleSaveIdentity)
 	admin("DELETE /api/identities/{id}", s.handleDeleteIdentity)
 
@@ -373,4 +384,12 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any, limit int64) error 
 func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {
 	s.log.Error("Anfrage fehlgeschlagen", "path", r.URL.Path, "err", err)
 	httpError(w, http.StatusInternalServerError, "Aktion fehlgeschlagen – Details im Server-Protokoll")
+}
+
+// archive: das Mail-Archiv (nil, wenn nicht eingerichtet – z. B. in Tests).
+func (s *Server) archive() *archive.Archive {
+	if s.syncer == nil {
+		return nil
+	}
+	return s.syncer.Archive
 }

@@ -178,7 +178,7 @@ func (s *Syncer) syncInbox(ctx context.Context, c *imapclient.Client, accountID 
 	}
 	for _, f := range fs {
 		if strings.EqualFold(f.Name, "INBOX") && !f.NoSelect {
-			return s.syncFolder(ctx, c, f, condstore)
+			return s.syncFolder(ctx, c, f, condstore, watchBudget())
 		}
 	}
 	return errNoInbox

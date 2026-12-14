@@ -1,5 +1,6 @@
-// Package store kapselt die SQLite-Datenbank. Sie ist nur Index/Cache: die
-// E-Mails selbst bleiben auf dem IMAP-Server (einzige Quelle der Wahrheit).
+// Package store kapselt die SQLite-Datenbank. Für Ordner und Flags ist der
+// IMAP-Server die Quelle der Wahrheit; vollständige Kopien aller Mails liegen
+// zusätzlich unveränderbar im Archiv (siehe archive.go und Paket archive).
 // Zusätzlich liegen hier Daten, die es nur in dieser Anwendung gibt
 // (Benutzer, Sitzungen, Identitäten/Signaturen, später Kommentare).
 package store
@@ -287,6 +288,47 @@ INSERT INTO account_users(account_id, user_id) SELECT a.id, u.id FROM accounts a
 ALTER TABLE users ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 0; -- 0 = Vorgabe der Firma
 `,
 	`ALTER TABLE templates ADD COLUMN body_html TEXT NOT NULL DEFAULT ''; -- formatiert (leer = nur Text)`,
+	// 12: Mail-Archiv – vollständige Mails bleiben dauerhaft erhalten (siehe archive.go)
+	`
+CREATE TABLE archive (
+  id           INTEGER PRIMARY KEY,
+  account_id   INTEGER NOT NULL,      -- bewusst ohne Fremdschlüssel: bleibt beim Löschen des Postfachs
+  account_name TEXT NOT NULL,
+  owner_id     INTEGER NOT NULL DEFAULT 0, -- 0 = Firmenpostfach, sonst eigenes Postfach dieses Mitarbeiters
+  sha256       TEXT NOT NULL,         -- Prüfsumme der Originalmail (hex)
+  size         INTEGER NOT NULL,
+  message_id   TEXT NOT NULL DEFAULT '',
+  subject      TEXT NOT NULL DEFAULT '',
+  from_name    TEXT NOT NULL DEFAULT '',
+  from_addr    TEXT NOT NULL DEFAULT '',
+  to_list      TEXT NOT NULL DEFAULT '',
+  cc_list      TEXT NOT NULL DEFAULT '',
+  date         INTEGER NOT NULL DEFAULT 0,
+  received     INTEGER NOT NULL DEFAULT 0,
+  folder       TEXT NOT NULL DEFAULT '', -- Ordner beim Archivieren
+  has_attach   INTEGER NOT NULL DEFAULT 0,
+  attach_names TEXT NOT NULL DEFAULT '',
+  source       TEXT NOT NULL,          -- abgleich | versand | geoeffnet | loeschen
+  archived_at  INTEGER NOT NULL,
+  prev_hash    TEXT NOT NULL,          -- Hash-Kette: jeder Eintrag sichert den vorherigen
+  entry_hash   TEXT NOT NULL,
+  UNIQUE (account_id, sha256)
+);
+CREATE INDEX archive_account ON archive(account_id, received DESC, id DESC);
+CREATE INDEX archive_match ON archive(account_id, message_id, size);
+CREATE VIRTUAL TABLE archive_fts USING fts5(
+  subject, sender, recipients, body, attachments,
+  content='', tokenize='unicode61 remove_diacritics 2', prefix='2 3 4'
+);
+-- Archiveinträge sind unveränderbar: weder ändern noch löschen
+CREATE TRIGGER archive_no_update BEFORE UPDATE ON archive
+  BEGIN SELECT RAISE(ABORT, 'Archiv ist unveränderbar'); END;
+CREATE TRIGGER archive_no_delete BEFORE DELETE ON archive
+  BEGIN SELECT RAISE(ABORT, 'Archiv ist unveränderbar'); END;
+ALTER TABLE messages ADD COLUMN archive_id INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX messages_unarchived ON messages(folder_id, received DESC) WHERE archive_id = 0;
+CREATE INDEX messages_archive ON messages(archive_id) WHERE archive_id <> 0;
+`,
 }
 
 func (s *Store) migrate() error {

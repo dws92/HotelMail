@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"hotelmail/internal/archive"
 	"hotelmail/internal/auth"
 	"hotelmail/internal/imapx"
 	"hotelmail/internal/secret"
@@ -61,6 +62,9 @@ func newEnv(t *testing.T) *testEnv {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	syncer := imapx.NewSyncer(st, box, log)
 	syncer.AllowInsecure = true
+	if syncer.Archive, err = archive.Open(t.TempDir(), box, st); err != nil {
+		t.Fatal(err)
+	}
 	if err := syncer.SyncAccount(ctx, acc); err != nil {
 		t.Fatal(err)
 	}

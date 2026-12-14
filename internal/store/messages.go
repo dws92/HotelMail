@@ -32,6 +32,7 @@ type Message struct {
 	Importance  int    `json:"importance"` // vom Absender: 1 hoch, -1 niedrig
 	Phish       int    `json:"phish"`      // Phishing-Risiko 0–100
 	Spam        int    `json:"spam"`       // Spam-Risiko 0–100
+	ArchiveID   int64  `json:"archiveId"`  // 0 = noch nicht heruntergeladen
 
 	// aus der Team-Funktion (nicht im IMAP)
 	Comments   int    `json:"comments"`
@@ -47,12 +48,12 @@ type IndexDoc struct {
 	Body string
 }
 
-const msgCols = `m.id,m.folder_id,m.uid,m.message_id,m.in_reply_to,m.refs,m.subject,m.from_name,m.from_addr,m.to_list,m.cc_list,m.date,m.size,m.seen,m.flagged,m.answered,m.has_attach,m.attach_names,m.snippet,m.thread_id,m.importance,m.received,m.phish,m.spam`
+const msgCols = `m.id,m.folder_id,m.uid,m.message_id,m.in_reply_to,m.refs,m.subject,m.from_name,m.from_addr,m.to_list,m.cc_list,m.date,m.size,m.seen,m.flagged,m.answered,m.has_attach,m.attach_names,m.snippet,m.thread_id,m.importance,m.received,m.phish,m.spam,m.archive_id`
 
 func (s *Store) scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	m := &Message{}
 	err := sc.Scan(&m.ID, &m.FolderID, &m.UID, &m.MessageID, &m.InReplyTo, &m.References, &m.Subject, &m.FromName, &m.FromAddr,
-		&m.To, &m.Cc, &m.Date, &m.Size, &m.Seen, &m.Flagged, &m.Answered, &m.HasAttach, &m.AttachNames, &m.Snippet, &m.ThreadID, &m.Importance, &m.Received, &m.Phish, &m.Spam)
+		&m.To, &m.Cc, &m.Date, &m.Size, &m.Seen, &m.Flagged, &m.Answered, &m.HasAttach, &m.AttachNames, &m.Snippet, &m.ThreadID, &m.Importance, &m.Received, &m.Phish, &m.Spam, &m.ArchiveID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

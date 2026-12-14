@@ -18,6 +18,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
+	"hotelmail/internal/archive"
 	"hotelmail/internal/mailparse"
 	"hotelmail/internal/risk"
 	"hotelmail/internal/secret"
@@ -51,6 +52,10 @@ type Syncer struct {
 	Guard *AuthGuard
 	// NoWatch schaltet die Sofort-Benachrichtigung (IDLE) aus, z. B. in Tests.
 	NoWatch bool
+
+	// Archive: vollständige Mails werden heruntergeladen und dort abgelegt (nil = aus).
+	Archive *archive.Archive
+	dlMore  atomic.Bool // Herunterladen ist noch nicht fertig -> bald weitermachen
 
 	genMu sync.Mutex
 	gens  map[int64]uint64 // Änderungszähler je Postfach – die Oberfläche lädt bei Änderung neu
@@ -121,8 +126,13 @@ func (s *Syncer) Run(ctx context.Context) {
 		case <-t.C:
 		case <-s.trigger:
 		}
+		s.dlMore.Store(false)
 		s.SyncAll(ctx)
-		t.Reset(s.CurrentInterval())
+		if s.dlMore.Load() {
+			t.Reset(3 * time.Second) // Bestand weiter herunterladen
+		} else {
+			t.Reset(s.CurrentInterval())
+		}
 	}
 }
 
@@ -170,6 +180,7 @@ func (s *Syncer) SyncAccount(ctx context.Context, a *store.Account) error {
 		return strings.EqualFold(folders[i].Name, "INBOX") && !strings.EqualFold(folders[j].Name, "INBOX")
 	})
 	condstore := c.Caps().Has(imap.CapCondStore)
+	b := syncBudget()
 	for _, f := range folders {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -177,7 +188,7 @@ func (s *Syncer) SyncAccount(ctx context.Context, a *store.Account) error {
 		if f.NoSelect {
 			continue
 		}
-		if err := s.syncFolder(ctx, c, f, condstore); err != nil {
+		if err := s.syncFolder(ctx, c, f, condstore, b); err != nil {
 			if isConnErr(err) {
 				return fmt.Errorf("Ordner %s: %w", f.Name, err)
 			}
@@ -258,7 +269,7 @@ func guessSpecial(name string) string {
 	return ""
 }
 
-func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.Folder, condstore bool) error {
+func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.Folder, condstore bool, b *budget) error {
 	// Regeln nur für Mails, die nach dem ersten Einlesen neu ankommen –
 	// sonst würde der erste Start den ganzen alten Posteingang umsortieren.
 	applyRules := strings.EqualFold(f.Name, "INBOX") && f.UIDNext != 0
@@ -289,7 +300,7 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 	}
 	unchanged := f.UIDValidity == sel.UIDValidity && uint32(f.UIDNext) == uint32(sel.UIDNext) &&
 		int(sel.NumMessages) == localCount && (!condstore || f.HighestModSeq == sel.HighestModSeq)
-	if unchanged && condstore {
+	if unchanged && condstore && (s.Archive == nil || !archivable(f) || !s.st.HasUnarchived(ctx, f.ID)) {
 		return nil // nichts zu tun
 	}
 
@@ -349,6 +360,14 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 		if len(missing) > 0 {
 			s.log.Info("Ordner abgeglichen", "ordner", f.Name, "neu", len(missing), "entfernt", len(gone))
 		}
+	}
+
+	// Vollständige Mails ins Archiv – vor den Regeln, damit nichts verloren geht.
+	if err := s.download(ctx, c, f, b); err != nil {
+		if isConnErr(err) || ctx.Err() != nil {
+			return err
+		}
+		s.log.Warn("Herunterladen ins Archiv fehlgeschlagen", "ordner", f.Name, "fehler", err)
 	}
 
 	if len(fresh) > 0 {

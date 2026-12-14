@@ -31,6 +31,7 @@ import (
 
 	"golang.org/x/term"
 
+	"hotelmail/internal/archive"
 	"hotelmail/internal/auth"
 	"hotelmail/internal/imapx"
 	"hotelmail/internal/instance"
@@ -409,6 +410,10 @@ func cmdServe(cfg config, log *slog.Logger) error {
 		}
 	}
 	syncer.AllowInsecure = cfg.allowInsecure
+	// Mail-Archiv: vollständige Mails dauerhaft auf diesem Server
+	if syncer.Archive, err = archive.Open(cfg.dataDir, box, st); err != nil {
+		return fmt.Errorf("Mail-Archiv: %w", err)
+	}
 	pool := imapx.NewPool(st, box, cfg.allowInsecure)
 	defer pool.Close()
 
@@ -494,6 +499,9 @@ func cmdSync(cfg config, log *slog.Logger) error {
 	defer stop()
 	s := imapx.NewSyncer(st, box, log)
 	s.AllowInsecure = cfg.allowInsecure
+	if s.Archive, err = archive.Open(cfg.dataDir, box, st); err != nil {
+		return fmt.Errorf("Mail-Archiv: %w", err)
+	}
 	accs, err := st.Accounts(ctx)
 	if err != nil {
 		return err

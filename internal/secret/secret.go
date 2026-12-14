@@ -4,9 +4,12 @@
 package secret
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -19,6 +22,7 @@ const KeySize = 32
 
 type Box struct {
 	aead cipher.AEAD
+	key  []byte
 }
 
 // GenerateKey erzeugt einen neuen zufälligen Schlüssel (base64).
@@ -74,7 +78,38 @@ func New(key []byte) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Box{aead: aead}, nil
+	return &Box{aead: aead, key: bytes.Clone(key)}, nil
+}
+
+// Derive liefert einen eigenen Schlüssel für einen Zweck (HKDF-SHA256), z. B.
+// für das Mail-Archiv. So wird der Hauptschlüssel nie direkt für Massendaten benutzt.
+func (b *Box) Derive(purpose string) (*Box, error) {
+	k, err := hkdf.Key(sha256.New, b.key, nil, "hotelmail "+purpose, KeySize)
+	if err != nil {
+		return nil, err
+	}
+	return New(k)
+}
+
+// SealBytes verschlüsselt Binärdaten; aad wird mit geprüft, aber nicht gespeichert.
+func (b *Box) SealBytes(plain, aad []byte) []byte {
+	nonce := make([]byte, b.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		panic(err)
+	}
+	return b.aead.Seal(nonce, nonce, plain, aad)
+}
+
+func (b *Box) OpenBytes(sealed, aad []byte) ([]byte, error) {
+	ns := b.aead.NonceSize()
+	if len(sealed) < ns {
+		return nil, errors.New("verschlüsselte Daten zu kurz")
+	}
+	plain, err := b.aead.Open(nil, sealed[:ns], sealed[ns:], aad)
+	if err != nil {
+		return nil, errors.New("Entschlüsselung fehlgeschlagen (falscher Schlüssel oder veränderte Datei)")
+	}
+	return plain, nil
 }
 
 // Seal verschlüsselt; das Ergebnis enthält die zufällige Nonce als Präfix.

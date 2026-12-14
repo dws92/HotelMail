@@ -24,6 +24,8 @@ kein Node.js. Starten, im Browser einrichten, fertig.
 - Sortieren nach Eingang, Priorität, Absender, Empfänger; Schnellaktionen beim Überfahren
 - Mails bleiben auf dem Mailserver – Outlook und Handy sehen weiterhin alles
 - **Handy- und Tablet-Ansicht** mit allen Funktionen der PC-Ansicht, auch als App auf dem Startbildschirm
+- **Mail-Archiv**: jede Mail vollständig und unveränderbar auf dem eigenen Server – auch nach dem Löschen
+  im Postfach; Suche, Export als ZIP (z. B. für die Betriebsprüfung), Prüfung
 
 **Team**
 - **Interne Notizen** mit @Erwähnung – werden nie an den Gast gesendet
@@ -113,8 +115,8 @@ gegen gehackte Pakete, Sicherheitskorrekturen sofort.
 - **Go statt PHP**: speichersicher, statisch gebaut, wenige gut gepflegte Abhängigkeiten
 - Passwörter mit **Argon2id**; Postfach-Passwörter, **interne Notizen und Vorschautexte** mit
   **AES-256-GCM** verschlüsselt – der Schlüssel liegt getrennt von der Datenbank (`master.key`)
-- Vollständige Mailtexte und Anhänge werden **nicht** gespeichert, sondern bei Bedarf vom
-  Mailserver geholt – lokal liegt nur ein Suchindex
+- Vollständige Mails (Mail-Archiv) liegen je Mail komprimiert und mit **AES-256-GCM** verschlüsselt
+  auf dem Server, mit Prüfsumme und Prüfkette gegen Veränderung
 - HTML-Mails: Bereinigung + `<iframe sandbox>` + strenge Content-Security-Policy
 - Cookies `__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`; CSRF-Schutz; Login-Bremse
 - Rechte pro Postfach, Protokoll aller Anmeldungen und Änderungen

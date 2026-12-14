@@ -482,7 +482,12 @@ function renderFolders() {
     title: "Mails mit Priorität dringend oder hoch, die noch nicht erledigt sind", onclick: openImportant,
     onkeydown: (e) => e.key === "Enter" && openImportant(),
   }, h("span", { class: "name" }, "Wichtig"), imp > 0 ? h("span", { class: "count" }, imp) : null);
-  nav.replaceChildren(forMe, important, h("div", { class: "folder-sep" }), ...items);
+  const arch = h("div", {
+    class: "folder forme" + (state.view === "archive" ? " active" : ""), role: "button", tabindex: "0",
+    title: "Alle Mails dieses Postfachs – auch gelöschte. Nichts geht verloren.", onclick: openArchive,
+    onkeydown: (e) => e.key === "Enter" && openArchive(),
+  }, h("span", { class: "name" }, "Mail-Archiv"));
+  nav.replaceChildren(forMe, important, arch, h("div", { class: "folder-sep" }), ...items);
 }
 
 async function openImportant() {
@@ -497,6 +502,15 @@ async function openImportant() {
 async function openForMe() {
   setSide(false);
   state.view = "forme";
+  state.query = "";
+  $("#search").value = "";
+  renderFolders();
+  await loadList();
+}
+
+async function openArchive() {
+  setSide(false);
+  state.view = "archive";
   state.query = "";
   $("#search").value = "";
   renderFolders();
@@ -573,7 +587,11 @@ async function loadList(append) {
   const so = currentSort();
   let data;
   try {
-    if (state.query) {
+    if (state.view === "archive") {
+      const params = new URLSearchParams({ q: state.query, after });
+      data = await api("GET", `/api/accounts/${state.accountId}/archive?` + params);
+      data.messages = data.entries;
+    } else if (state.query) {
       const params = new URLSearchParams({ q: state.query, account: state.accountId, after, sort: so.key, dir: so.dir });
       if ($("#search-scope").value === "folder") params.set("folder", state.folderId);
       data = await api("GET", "/api/search?" + params);
@@ -594,7 +612,11 @@ async function loadList(append) {
   state.more = data.more;
   state.next = data.next || "";
   renderList();
-  if (state.view === "forme" && !state.query) {
+  if (state.view === "archive") {
+    const left = data.total - data.done;
+    status((state.query ? `${state.messages.length}${state.more ? "+" : ""} Treffer im Archiv` : "Mail-Archiv: alle Mails bleiben hier dauerhaft erhalten")
+      + (left > 0 ? ` · ${left} Mails werden noch heruntergeladen` : ""));
+  } else if (state.view === "forme" && !state.query) {
     status(`${state.counts.open} offen zugewiesen, ${state.counts.unread} ungelesene Hinweise`);
   } else if (state.view === "important" && !state.query) {
     status(`${state.messages.length} wichtige Mails, die noch nicht erledigt sind`);
@@ -621,6 +643,7 @@ function folderPath(id) {
 }
 
 function renderList() {
+  if (state.view === "archive") return renderArchiveList();
   const forMe = (state.view === "forme" || state.view === "important") && !state.query;
   const title = state.query ? `Suche: ${state.query}`
     : state.view === "forme" ? "Für mich – zugewiesen & erwähnt"
@@ -701,7 +724,7 @@ function quickActions(m) {
     onclick: (e) => { e.stopPropagation(); fn(); },
   }, icon(ic));
   return h("div", { class: "quick-actions" },
-    btn("qa-trash", "trash", inTrash ? "Endgültig löschen" : "In den Papierkorb", () => deleteMessage(m.id)),
+    btn("qa-trash", "trash", inTrash ? "Aus dem Postfach löschen (bleibt im Archiv)" : "In den Papierkorb", () => deleteMessage(m.id)),
     inSpam
       ? (inbox ? btn("qa-spam", "inbox", "Kein Spam – zurück in den Posteingang", () => moveMessage(m.id, inbox.id)) : null)
       : (spam && !inTrash ? btn("qa-spam", "spam", "In den Spam-Ordner", () => moveMessage(m.id, spam.id)) : null));
@@ -742,6 +765,125 @@ function msgItem(m, forMe) {
 
 $("#more-btn").addEventListener("click", () => loadList(true));
 
+// --- Mail-Archiv --------------------------------------------------------------------
+// Jede Mail liegt vollständig auf dem HotelMail-Server – auch wenn sie im Postfach
+// längst gelöscht ist. Hier nur lesen, herunterladen oder zurücklegen; ändern oder
+// löschen lässt sich im Archiv nichts.
+const archiveSources = { abgleich: "beim Abgleich", versand: "beim Versenden", geoeffnet: "beim Öffnen", loeschen: "vor dem Löschen" };
+
+function archiveFolderLabel(name) {
+  const f = state.folders.find((x) => x.name === name);
+  return f ? folderPath(f.id) : name;
+}
+
+function archiveItem(e) {
+  const sent = e.source === "versand" || state.folders.some((f) => f.name === e.folder && f.specialUse === "\\Sent");
+  const toAddr = ((e.to || "").match(/[^\s<>,"]+@[^\s<>,"]+/) || [""])[0];
+  return h("li", {
+    class: "msg arch" + (e.id === state.selectedId ? " selected" : ""), "data-id": e.id,
+    tabindex: "0", onclick: () => openArchived(e.id), onkeydown: (ev) => ev.key === "Enter" && openArchived(e.id),
+  },
+  sent ? avatar((e.to || "").replace(/<.*?>/g, "").split(",")[0], toAddr) : avatar(e.fromName, e.fromAddr),
+  h("div", { class: "msg-main" },
+    h("div", { class: "row1" },
+      h("span", { class: "from" }, sent ? "An: " + (e.to || "") : (e.fromName || e.fromAddr)),
+      h("span", { class: "badges" }, e.hasAttach ? h("span", { title: "Anhang" }, icon("clip")) : null),
+      h("span", { class: "date", title: "Eingang: " + new Date((e.received || e.date) * 1000).toLocaleString("de-DE") }, fmtDate(e.received || e.date))),
+    h("div", { class: "subject" }, e.subject || "(kein Betreff)"),
+    h("div", { class: "teamline" },
+      e.messageRef ? h("span", { class: "folderchip", title: "Liegt noch im Postfach" }, archiveFolderLabel(e.inFolder))
+        : h("span", { class: "chip gone", title: "Im Postfach gelöscht – nur noch im Archiv" }, "nur noch im Archiv"))));
+}
+
+function renderArchiveList() {
+  $("#list-head").replaceChildren(h("span", { class: "list-title" }, state.query ? `Archiv: ${state.query}` : "Mail-Archiv"));
+  const items = [];
+  let lastGroup = null;
+  for (const e of state.messages) {
+    const g = dateGroup(e.received || e.date);
+    if (g !== lastGroup) {
+      items.push(h("li", { class: "group-head" }, g));
+      lastGroup = g;
+    }
+    items.push(archiveItem(e));
+  }
+  if (!items.length) items.push(h("li", { class: "msg" }, h("div", { class: "snippet" },
+    state.query ? "Keine Treffer im Archiv" : "Noch nichts archiviert – die Mails werden gerade heruntergeladen.")));
+  $("#msg-list").replaceChildren(...items);
+  $("#more-btn").hidden = !state.more;
+}
+
+async function openArchived(id, keepView) {
+  state.selectedId = id;
+  state.current = null;
+  state.archiveCurrent = null;
+  for (const li of document.querySelectorAll(".msg")) li.classList.toggle("selected", li.dataset.id == id);
+  if (!keepView) setReading(true);
+  updateReaderBar();
+  const reader = $("#reader");
+  reader.replaceChildren(h("div", { class: "empty" }, "Wird geladen …"));
+  let data;
+  try {
+    data = await api("GET", `/api/archive/${id}`);
+  } catch (err) {
+    reader.replaceChildren(h("div", { class: "empty error" }, err.message));
+    return;
+  }
+  if (state.selectedId !== id) return;
+  state.archiveCurrent = data;
+  renderArchived(data, false);
+}
+
+function renderArchived(data, images) {
+  const e = data.entry;
+  const base = `/api/archive/${e.id}`;
+  const meta = h("dl", { class: "rd-meta" },
+    h("dt", {}, "Von"), h("dd", {}, e.fromName ? `${e.fromName} <${e.fromAddr}>` : e.fromAddr),
+    h("dt", {}, "An"), h("dd", {}, e.to || "–"),
+    e.cc ? [h("dt", {}, "CC"), h("dd", {}, e.cc)] : null,
+    h("dt", {}, "Datum"), h("dd", {}, fmtDate(e.date || e.received, true)),
+    h("dt", {}, "Archiviert"), h("dd", {}, `${fmtDate(e.archivedAt, true)} (${archiveSources[e.source] || e.source}, Ordner ${archiveFolderLabel(e.folder)})`),
+    h("dt", {}, "Prüfsumme"), h("dd", { class: "mono", title: "SHA-256 der Originalmail" }, e.sha256));
+  const restore = h("button", {
+    onclick: async () => {
+      if (!confirm("Diese Mail wieder in den Posteingang legen?")) return;
+      try {
+        await api("POST", `${base}/restore`);
+        status("In den Posteingang zurückgelegt – erscheint gleich in der Liste");
+      } catch (err) { status(err.message, true); }
+    },
+  }, "In den Posteingang zurücklegen");
+  const actions = h("div", { class: "rd-actions" },
+    h("a", { class: "button primary", href: `${base}/eml`, download: data.filename || "mail.eml" }, "Original herunterladen (.eml)"),
+    e.messageRef ? h("button", { onclick: () => showInMailbox(e) }, "Im Postfach anzeigen") : restore);
+  const parts = [h("div", { class: "rd-head" }, h("h2", {}, e.subject || "(kein Betreff)"), meta, actions),
+    h("div", { class: "rd-notice ok" }, e.messageRef
+      ? `Archivkopie – unveränderbar. Die Mail liegt außerdem noch im Postfach (${archiveFolderLabel(e.inFolder)}).`
+      : "Archivkopie – unveränderbar. Im Postfach wurde diese Mail gelöscht; hier bleibt sie erhalten.")];
+  const phish = (data.phish || 0) >= RISK_LIKELY;
+  if (phish) {
+    parts.push(h("div", { class: "risk-banner high", role: "note" }, h("strong", {}, "Vorsicht: wahrscheinlich Phishing."),
+      " Diese Mail wird nur als Text angezeigt, Links sind nicht anklickbar."));
+  }
+  if (data.attachments.length) parts.push(attachBar(e, data.attachments, base));
+  if (data.hasHtml && !images && !phish) {
+    parts.push(h("div", { class: "rd-notice" }, h("span", {}, "Externe Bilder wurden zum Schutz vor Tracking blockiert."),
+      h("button", { class: "ghost", onclick: () => renderArchived(data, true) }, "Bilder laden")));
+  }
+  parts.push(h("iframe", {
+    class: "rd-body", title: "Nachricht", sandbox: "allow-popups allow-popups-to-escape-sandbox",
+    src: `${base}/body${images ? "?images=1" : ""}`,
+  }));
+  $("#reader").replaceChildren(...parts);
+}
+
+async function showInMailbox(e) {
+  const f = state.folders.find((x) => x.name === e.inFolder);
+  if (!f) return;
+  await openFolder(f.id);
+  openMessage(e.messageRef);
+}
+
 // --- Priorität ---------------------------------------------------------------------
 const prioNames = { 1: "Dringend", 2: "Hoch", 4: "Niedrig" };
 function prioTag(level) {
@@ -777,6 +919,7 @@ $("#search-help-btn").addEventListener("click", () => $("#search-help").showModa
 // keepView: Ansicht nicht wechseln (auf dem Handy bleibt die Liste stehen, wenn sie gerade zu sehen ist)
 async function openMessage(id, keepView) {
   state.selectedId = id;
+  state.archiveCurrent = null;
   for (const li of document.querySelectorAll(".msg")) li.classList.toggle("selected", li.dataset.id == id);
   if (!keepView) setReading(true);
   updateReaderBar();
@@ -995,10 +1138,10 @@ async function moveMessage(id, folderId) {
 async function deleteMessage(id) {
   const m = state.messages.find((x) => x.id === id) || state.current?.message;
   const f = state.folders.find((x) => x.id === m?.folderId);
-  if (f && f.specialUse === "\\Trash" && !confirm("Endgültig löschen?")) return;
+  if (f && f.specialUse === "\\Trash" && !confirm("Aus dem Postfach löschen?\n\nDie Mail bleibt vollständig im Mail-Archiv erhalten.")) return;
   try {
     await api("POST", `/api/messages/${id}/delete`);
-    status(f && f.specialUse === "\\Trash" ? "Endgültig gelöscht" : "In den Papierkorb verschoben");
+    status(f && f.specialUse === "\\Trash" ? "Aus dem Postfach gelöscht – im Mail-Archiv aufbewahrt" : "In den Papierkorb verschoben");
     removeFromList(id);
     refreshCounts();
   } catch (err) { status(err.message, true); }
@@ -2261,6 +2404,71 @@ $("#oidc-form").addEventListener("submit", async (e) => {
   } catch (err) { showErr("#oidc-error", err); }
 });
 
+// --- Mail-Archiv (Verwaltung) ------------------------------------------------------------------
+let archVerifyTimer = 0;
+function fmtDay(ts) { return ts ? new Date(ts * 1000).toLocaleDateString("de-DE") : "–"; }
+
+async function openArchiveAdmin() {
+  clearTimeout(archVerifyTimer);
+  const d = await api("GET", "/api/admin/archive");
+  if (!d.enabled) {
+    $("#arch-accounts").replaceChildren(h("tr", {}, h("td", {}, "Das Archiv ist nicht eingerichtet.")));
+    return;
+  }
+  $("#arch-dir").textContent = d.dir;
+  $("#arch-progress").replaceChildren(
+    h("tr", {}, h("th", {}, "Postfach"), h("th", {}, "Heruntergeladen")),
+    ...(d.progress.length ? d.progress.map((p) => h("tr", {}, h("td", {}, p.name),
+      h("td", {}, p.total === 0 ? "noch nicht abgeglichen" : p.done >= p.total ? `fertig (${p.total} Mails)`
+        : `${p.done} von ${p.total} Mails (${Math.floor((p.done / p.total) * 100)} %)`)))
+      : [h("tr", {}, h("td", { colspan: 2 }, "Keine Firmenpostfächer eingerichtet."))]));
+  $("#arch-accounts").replaceChildren(
+    h("tr", {}, h("th", {}, "Postfach"), h("th", {}, "Mails"), h("th", {}, "Größe"), h("th", {}, "Zeitraum")),
+    ...(d.accounts.length ? d.accounts.map((a) => h("tr", {},
+      h("td", {}, a.name, a.exists ? null : h("span", { class: "chip gone" }, " (in HotelMail gelöscht)")),
+      h("td", { class: "num" }, a.count.toLocaleString("de-DE")), h("td", { class: "num" }, fmtSize(a.bytes)),
+      h("td", {}, `${fmtDay(a.first)} – ${fmtDay(a.last)}`)))
+      : [h("tr", {}, h("td", { colspan: 4 }, "Noch keine Mails archiviert."))]));
+  const sel = $("#arch-export").account;
+  const keep = sel.value;
+  sel.replaceChildren(...d.accounts.map((a) => h("option", { value: a.accountId }, a.name + (a.exists ? "" : " (gelöscht)"))));
+  if (keep) sel.value = keep;
+  const v = d.verify;
+  let txt = "Noch nicht geprüft (seit dem letzten Start).";
+  if (v.running) txt = `Prüfung läuft … ${v.checked.toLocaleString("de-DE")} Mails geprüft.`;
+  else if (v.report) {
+    const n = v.report.problems.length;
+    txt = `Letzte Prüfung ${fmtStamp(v.report.finished)}: ${v.report.entries.toLocaleString("de-DE")} Mails (${fmtSize(v.report.bytes)}) – `
+      + (n || v.error ? `${n} Problem${n === 1 ? "" : "e"} gefunden!` : "alles in Ordnung.");
+  }
+  $("#arch-verify-state").textContent = txt;
+  $("#arch-verify-state").className = v.report && (v.report.problems.length || v.error) ? "error" : "";
+  const probs = [...(v.report?.problems || []), ...(v.error ? [v.error] : [])];
+  $("#arch-problems").hidden = !probs.length;
+  $("#arch-problems").textContent = probs.join("\n");
+  $("#arch-verify").disabled = v.running;
+  if (v.running) archVerifyTimer = setTimeout(() => !$("#settings-view").hidden && openArchiveAdmin().catch(() => {}), 1500);
+}
+
+$("#arch-verify").addEventListener("click", async () => {
+  try {
+    await api("POST", "/api/admin/archive/verify");
+    await openArchiveAdmin();
+  } catch (err) { status(err.message, true); }
+});
+
+$("#arch-export").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (!f.account.value) return;
+  const q = new URLSearchParams({ account: f.account.value, from: f.from.value, to: f.to.value });
+  const a = h("a", { href: "/api/admin/archive/export?" + q, download: "" });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  status("Export wird erstellt – der Download startet gleich");
+});
+
 // --- Mein Profil -----------------------------------------------------------------------------
 function openProfile() {
   const f = $("#profile-form");
@@ -2561,7 +2769,7 @@ $("#theme-reset").addEventListener("click", async () => {
 // --- Einstellungen ----------------------------------------------------------------------------
 // Eigene Seite mit Reitern. Adresse #einstellungen/<reiter>, damit Neuladen und
 // „Zurück“ im Browser funktionieren.
-const adminTabs = ["signaturen", "benutzer", "postfaecher", "system", "absenderliste", "anmeldung"];
+const adminTabs = ["signaturen", "benutzer", "postfaecher", "system", "absenderliste", "anmeldung", "archiv"];
 const tabLoaders = {
   regeln: openRules,
   profil: openProfile,
@@ -2575,6 +2783,7 @@ const tabLoaders = {
   system: openSystem,
   absenderliste: openSenderList,
   anmeldung: openOIDC,
+  archiv: openArchiveAdmin,
   ueber: openAbout,
 };
 
@@ -2610,6 +2819,7 @@ function closeSettings() {
   fillTemplateSelect();
   // Bilder sicherer Absender, geänderte Signaturen usw. sofort berücksichtigen
   if (state.current) openMessage(state.current.message.id, true);
+  else if (state.archiveCurrent) renderArchived(state.archiveCurrent, false);
 }
 
 $("#settings-btn").addEventListener("click", () => ($("#settings-view").hidden ? openSettings("") : closeSettings()));
@@ -3244,7 +3454,7 @@ function updateReaderBar() {
 function stepMessage(d) {
   const idx = state.messages.findIndex((m) => m.id === state.selectedId);
   const n = idx < 0 ? null : state.messages[idx + d];
-  if (n) openMessage(n.id);
+  if (n) state.view === "archive" ? openArchived(n.id) : openMessage(n.id);
 }
 addEventListener("popstate", () => {
   const app = $("#app-view");
@@ -3299,6 +3509,7 @@ document.addEventListener("visibilitychange", checkChanges);
 
 // Liste neu laden, ohne dass sie springt: gleich viele Seiten, gleiche Scrollposition
 async function reloadListKeep() {
+  if (state.view === "archive") return; // das Archiv ändert sich nur durch Zuwachs
   const list = $("#msg-list");
   const top = list.scrollTop;
   const had = state.messages.length;
@@ -3375,8 +3586,8 @@ function savePref(key, v) {
 // Anhangsleiste: bei vielen Dateien auf eine Zeile eingeklappt (eingebettete
 // Logos und Signaturbilder zeigt der Server ohnehin nicht als Anhang).
 const ATTACH_FOLD = 4;
-function attachBar(m, all) {
-  const chip = (a) => h("a", { href: `/api/messages/${m.id}/attachments/${a.index}`, download: a.filename, title: a.filename },
+function attachBar(m, all, base = `/api/messages/${m.id}`) {
+  const chip = (a) => h("a", { href: `${base}/attachments/${a.index}`, download: a.filename, title: a.filename },
     icon("clip"), h("span", { class: "att-name" }, a.filename), h("small", {}, fmtSize(a.size)));
   if (all.length <= ATTACH_FOLD) return h("div", { class: "rd-attach" }, all.map(chip));
   const open = loadPref("hm-anhaenge-offen", false); // einmal aufgeklappt, bleibt es so
@@ -3384,7 +3595,7 @@ function attachBar(m, all) {
   const bar = h("div", { class: "rd-attach foldable" + (open ? "" : " folded") });
   const toggle = h("button", { class: "att-toggle", "aria-expanded": String(open),
     title: open ? "Anhänge auf eine Zeile verkleinern" : "Alle Anhänge anzeigen",
-    onclick: () => { savePref("hm-anhaenge-offen", !open); bar.replaceWith(attachBar(m, all)); } },
+    onclick: () => { savePref("hm-anhaenge-offen", !open); bar.replaceWith(attachBar(m, all, base)); } },
     h("span", { class: "att-caret" }, open ? "▾" : "▸"), `${all.length} Anhänge · ${fmtSize(total)}`);
   bar.append(toggle, h("div", { class: open ? "att-all" : "att-line" }, all.map(chip)));
   return bar;
