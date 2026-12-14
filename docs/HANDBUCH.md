@@ -273,6 +273,36 @@ Einrichtungscode eingeben und das Administratorkonto anlegen.
 - Ohne Compose:
   `docker run -d --name hotelmail --restart unless-stopped -p 8080:8080 -v hotelmail-data:/data ghcr.io/dws92/hotelmail:latest`.
 
+### Synology (Container Manager)
+
+DSM 7.2 mit Container Manager, Gerät mit Intel/AMD- oder 64-Bit-ARM-Prozessor.
+1. Datenordner anlegen: File Station → Ordner `docker` → `hotelmail` → `data`.
+2. Rechte einmalig setzen (der Container läuft nicht als root): Systemsteuerung → Aufgabenplaner →
+   Erstellen → Geplante Aufgabe → Benutzerdefiniertes Skript, Benutzer `root`, Skript
+   `chown -R 65532:65532 /volume1/docker/hotelmail/data && chmod 700 /volume1/docker/hotelmail/data`
+   → speichern, Aufgabe markieren → „Ausführen“ (danach kann sie gelöscht werden).
+3. Container Manager → Projekt → Erstellen: Name `hotelmail`, Pfad `/docker/hotelmail`,
+   „docker-compose.yml erstellen“ und eintragen:
+   ```yaml
+   services:
+     hotelmail:
+       image: ghcr.io/dws92/hotelmail:latest
+       container_name: hotelmail
+       restart: unless-stopped
+       ports:
+         - "8080:8080"
+       volumes:
+         - ./data:/data
+       environment:
+         HM_SYNC_INTERVAL: 2m
+         TZ: Europe/Berlin
+   ```
+   Eine Registrierung für `ghcr.io` ist nicht nötig. Ist Port 8080 belegt: `"8443:8080"`.
+4. Container → hotelmail → Protokoll: dort steht der **Einrichtungscode**.
+   Browser: `https://<IP-der-Synology>:8080`.
+5. Sicherung: Hyper Backup für `docker/hotelmail` (enthält Datenbank, Mail-Archiv und `master.key` –
+   den Schlüssel zusätzlich getrennt aufbewahren).
+
 ### Windows: als Dienst betreiben
 
 Im Fenster läuft HotelMail nur, solange das Fenster offen ist und jemand angemeldet ist. Als
