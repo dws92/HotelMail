@@ -62,6 +62,7 @@ type Server struct {
 	setupCode string // Ersteinrichtung im Browser, solange gesetzt
 	upd       updateState
 	verify    verifyState // Prüfung des Mail-Archivs
+	ai        aiState     // KI-Assistent (Warteschlange, Webseite)
 }
 
 func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer *imapx.Syncer, log *slog.Logger) *Server {
@@ -82,6 +83,7 @@ func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer 
 		cache:   newMsgCache(64 << 20),
 	}
 	s.oidc.pending = map[string]pendingLogin{}
+	s.ai.wake = make(chan struct{}, 1)
 	repo := cfg.Update.Repo
 	if repo == "" {
 		repo = update.DefaultRepo
@@ -168,6 +170,9 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/forme", s.handleForMe)
 	api("GET /api/important", s.handleImportant)
 	api("GET /api/messages/{id}/thread", s.handleThread)
+	api("GET /api/messages/{id}/ai", s.handleMessageAI)
+	api("POST /api/messages/{id}/ai", s.handleRequestAI)
+	api("GET /api/facts", s.handleFacts)
 	api("GET /api/messages/{id}/forward", s.handleForward)
 	api("GET /api/about", s.handleAbout)
 	api("POST /api/messages/{id}/priority", s.handlePriority)
@@ -229,6 +234,12 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/admin/senderlist", s.handleSaveSenderList)
 	admin("POST /api/admin/senderlist/check", s.handleCheckSender)
 	admin("GET /api/admin/archive", s.handleAdminArchive)
+	admin("GET /api/admin/ai", s.handleAISettings)
+	admin("POST /api/admin/ai", s.handleSaveAI)
+	admin("POST /api/admin/ai/test", s.handleTestAI)
+	admin("POST /api/admin/ai/site", s.handleCrawlSite)
+	admin("POST /api/admin/facts", s.handleSaveFact)
+	admin("DELETE /api/admin/facts/{id}", s.handleDeleteFact)
 	admin("POST /api/admin/archive/verify", s.handleArchiveVerify)
 	admin("GET /api/admin/archive/export", s.handleArchiveExport)
 	admin("POST /api/identities", s.handleSaveIdentity)

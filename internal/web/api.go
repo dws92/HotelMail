@@ -116,7 +116,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"user": u, "accounts": accs, "defaultTheme": s.defaultTheme(r), "brand": s.brand(ctx),
-		"idle": s.idleFor(ctx, u), "ownAccounts": s.ownAccountsAllowed(ctx), "localSession": u.SessionLocal})
+		"idle": s.idleFor(ctx, u), "ownAccounts": s.ownAccountsAllowed(ctx), "localSession": u.SessionLocal,
+		"ai": s.aiConfig(ctx).Enabled})
 }
 
 // --- Ordner & Listen -------------------------------------------------------------

@@ -301,6 +301,7 @@ async function start() {
   const me = await api("GET", "/api/me");
   state.me = me.user;
   state.localSession = !!me.localSession;
+  state.ai = !!me.ai;
   state.accounts = me.accounts || [];
   $("#switch-user-btn").hidden = !state.localSession;
   $("#login-view").hidden = true;
@@ -1072,8 +1073,10 @@ function renderReader(data, images) {
   // beim Neuzeichnen (z. B. „Bilder laden“) bleibt das Notiz-Feld so offen/zu wie es war
   const old = $("#team-panel");
   const wasOpen = old && teamShownFor === m.id ? !old.classList.contains("collapsed") : null;
-  parts.push(iframe, threadPanel(m), data.personal ? null : teamPanel(m));
+  const aiBox = state.ai && m.messageId && (m.phish || 0) < RISK_LIKELY ? h("section", { id: "ai-box", class: "ai-box", hidden: true }) : null;
+  parts.push(aiBox, iframe, threadPanel(m), data.personal ? null : teamPanel(m));
   $("#reader").replaceChildren(...parts.filter(Boolean));
+  if (aiBox) loadAI(m);
   if (state.team && state.team.msgId === m.id) renderTeam(state.team);
   if (wasOpen !== null) toggleTeam(wasOpen);
   loadThread(m);
@@ -1635,7 +1638,7 @@ function prefixSubject(prefix, subj) {
   return /^(aw|re|wg|fw|fwd):/i.test(s) && prefix !== "WG: " ? s : prefix + s;
 }
 
-async function openCompose(mode) {
+async function openCompose(mode, prefill) {
   const f = $("#compose-form");
   f.reset();
   composeReplyTo = 0;
@@ -1673,7 +1676,8 @@ async function openCompose(mode) {
           .filter((s) => s && !own.has((s.match(/<([^>]+)>/)?.[1] || s).toLowerCase()));
         f.cc.value = others.join(", ");
       }
-      html = `<div><br></div><div><br></div><div class="hm-quote-head">${escapeHTML(header)}</div><blockquote>${textToHTML(cur.text)}</blockquote>`;
+      html = (prefill ? textToHTML(prefill) + "<div><br></div>" : "<div><br></div><div><br></div>") +
+        `<div class="hm-quote-head">${escapeHTML(header)}</div><blockquote>${textToHTML(cur.text)}</blockquote>`;
     }
     const match = ids.find((i) => (m.to + " " + m.cc).toLowerCase().includes(i.email.toLowerCase()));
     if (match) f.identityId.value = match.id;
@@ -1708,6 +1712,8 @@ $("#compose-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
   const btn = f.querySelector("button[type=submit]");
+  const gaps = (composeEd.text().match(/\[bitte prüfen/gi) || []).length;
+  if (gaps && !confirm(`Im Text ${gaps === 1 ? "steht noch eine Stelle" : `stehen noch ${gaps} Stellen`} „[bitte prüfen: …]“ aus dem KI-Vorschlag. Trotzdem senden?`)) return;
   btn.disabled = true;
   btn.textContent = "Wird gesendet …";
   try {
@@ -2890,10 +2896,209 @@ $("#theme-reset").addEventListener("click", async () => {
   } catch (err) { showErr("#theme-error", err); }
 });
 
+
+// --- KI-Assistent: Antwortvorschlag zur geöffneten Mail -----------------------------------
+// Der Vorschlag entsteht im Hintergrund (lokales Sprachmodell). Gesendet wird nie automatisch:
+// „Als Antwort übernehmen“ öffnet nur das Antwortfenster mit dem Text.
+let aiTimer = null;
+const aiOpen = { v: localStorage.getItem("hm-ai-open") !== "0" };
+
+async function loadAI(m, request) {
+  clearTimeout(aiTimer);
+  let v;
+  try {
+    v = await api(request ? "POST" : "GET", `/api/messages/${m.id}/ai`);
+  } catch (err) {
+    if (request) status(err.message, true);
+    return;
+  }
+  if (state.current?.message.id !== m.id) return;
+  renderAI(m, v);
+  if (v.status === "wartet" || v.status === "arbeitet") aiTimer = setTimeout(() => loadAI(m), 3000);
+}
+
+function renderAI(m, v) {
+  const box = $("#ai-box");
+  if (!box || !v.enabled) return;
+  box.hidden = false;
+  box.classList.toggle("collapsed", !aiOpen.v);
+  const ask = (label) => h("button", { onclick: () => loadAI(m, true) }, label);
+  let sum = "", body = [];
+  switch (v.status) {
+    case "":
+      sum = "Noch kein Vorschlag";
+      body = [h("p", { class: "hint" }, "Das Sprachmodell schreibt einen Antwortentwurf aus den Hotel-Infos und der Webseite. Sie prüfen und senden selbst."),
+        h("div", { class: "ai-actions" }, ask("Vorschlag erstellen"))];
+      break;
+    case "wartet":
+      sum = v.position > 1 ? `wartet (Platz ${v.position})` : "wartet …";
+      body = [h("p", { class: "hint" }, "Der Vorschlag wird gleich erstellt. Das dauert je nach Rechner 20 Sekunden bis wenige Minuten – Sie können weiterarbeiten.")];
+      break;
+    case "arbeitet":
+      sum = "wird geschrieben …";
+      body = [h("p", { class: "hint" }, "Das Sprachmodell schreibt gerade. Sie können weiterarbeiten.")];
+      break;
+    case "uebersprungen":
+      sum = v.categoryLabel || "kein Vorschlag";
+      body = [h("p", { class: "hint" }, v.note || "Kein Vorschlag nötig."), h("div", { class: "ai-actions" }, ask("Trotzdem Vorschlag erstellen"))];
+      break;
+    case "fehler":
+      sum = "Fehler";
+      body = [h("p", { class: "error" }, v.note || "Unbekannter Fehler"), h("div", { class: "ai-actions" }, ask("Noch einmal versuchen"))];
+      break;
+    case "fertig": {
+      sum = "Vorschlag bereit" + (v.gaps ? ` · ${v.gaps} ${v.gaps === 1 ? "Stelle" : "Stellen"} prüfen` : "");
+      const used = [...(v.info?.hotelInfos || []).map((t) => "Hotel-Info „" + t + "“"), ...(v.info?.webseiten || []).map((u) => u.replace(/^https?:\/\//, ""))];
+      body = [
+        h("div", { class: "ai-draft" }, ...v.draft.split(/(\[bitte prüfen[^\]]*\])/i).map((t, i) => i % 2 ? h("mark", {}, t) : t)),
+        v.gaps ? h("p", { class: "hint" }, "Gelb markierte Stellen konnte das Modell nicht sicher beantworten – bitte ergänzen.") : null,
+        used.length ? h("p", { class: "hint ai-src" }, "Quellen: " + used.join(" · ")) : h("p", { class: "hint ai-src" }, "Keine passenden Hotel-Infos gefunden – Angaben bitte besonders genau prüfen."),
+        h("div", { class: "ai-actions" },
+          h("button", { class: "primary", onclick: () => openCompose("reply", v.draft) }, "Als Antwort übernehmen"),
+          ask("Neu erstellen"),
+          v.seconds ? h("span", { class: "hint" }, `${v.seconds} s`) : null),
+      ];
+    }
+  }
+  const toggle = () => { aiOpen.v = box.classList.contains("collapsed"); localStorage.setItem("hm-ai-open", aiOpen.v ? "1" : "0"); box.classList.toggle("collapsed", !aiOpen.v); };
+  box.replaceChildren(
+    h("div", { class: "team-head", role: "button", tabindex: "0", title: "Ein-/ausklappen", "aria-expanded": String(aiOpen.v), onclick: toggle,
+      onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle()) },
+    icon("chev", "chev"), h("span", { class: "team-title" }, "KI-Vorschlag"),
+    v.categoryLabel && v.status !== "uebersprungen" ? h("span", { class: "ai-cat" }, v.categoryLabel) : null,
+    h("span", { class: "team-sum" }, sum)),
+    h("div", { class: "ai-body" }, ...body));
+}
+
+// --- Einstellungen: KI-Assistent ------------------------------------------------------------
+let aiSiteTimer = null;
+async function openAI() {
+  fillAI(await api("GET", "/api/admin/ai"));
+}
+
+function fillAI(v) {
+  const f = $("#ai-form");
+  const c = v.config;
+  state.ai = !!c.enabled;
+  for (const k of ["url", "model", "tone", "siteUrl"]) f[k].value = c[k] || "";
+  for (const k of ["enabled", "auto", "siteDaily"]) f[k].checked = !!c[k];
+  f.address.value = c.address === "du" ? "du" : "Sie";
+  f.maxAgeDays.value = c.maxAgeDays || 3;
+  const st = v.stats || {};
+  $("#ai-stats").textContent = `Bisher: ${st.fertig || 0} Vorschläge, ${st.uebersprungen || 0} ohne Vorschlag (keine Gästeanfrage), ${st.fehler || 0} Fehler` +
+    (st.wartet || st.arbeitet ? `, ${(st.wartet || 0) + (st.arbeitet || 0)} in Arbeit` : "") + ".";
+  const s = v.site, r = s.result || {};
+  let txt;
+  if (s.running) txt = "Die Webseite wird gerade eingelesen …";
+  else if (r.error) txt = `Letzter Versuch ${fmtDate(r.last, true)}: ${r.error}`;
+  else if (r.ok) txt = `Zuletzt eingelesen ${fmtDate(r.ok, true)}: ${s.pages} Seiten.`;
+  else txt = "Noch nicht eingelesen.";
+  $("#ai-site-state").textContent = txt;
+  $("#ai-site-pages").replaceChildren(...(s.list || []).map((u) => h("li", {}, u)));
+  $("#ai-site-list").hidden = !(s.list || []).length;
+  $("#ai-site-problems").textContent = (r.problems || []).join("\n");
+  $("#ai-site-problems").hidden = !(r.problems || []).length;
+  clearTimeout(aiSiteTimer);
+  if (s.running) aiSiteTimer = setTimeout(() => !$("#ai-form").closest(".set-panel").hidden && openAI().catch(() => {}), 4000);
+  showErr("#ai-error", null);
+}
+
+function aiBody(f) {
+  return {
+    enabled: f.enabled.checked, auto: f.auto.checked, url: f.url.value.trim(), model: f.model.value.trim(),
+    address: f.address.value, tone: f.tone.value, maxAgeDays: +f.maxAgeDays.value,
+    siteUrl: f.siteUrl.value.trim(), siteDaily: f.siteDaily.checked,
+  };
+}
+
+$("#ai-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showErr("#ai-error", null);
+  try {
+    fillAI(await api("POST", "/api/admin/ai", aiBody(e.target)));
+    status("KI-Einstellungen gespeichert");
+  } catch (err) { showErr("#ai-error", err); }
+});
+
+$("#ai-test").addEventListener("click", async () => {
+  const f = $("#ai-form"), out = $("#ai-test-result");
+  out.textContent = "Wird geprüft …";
+  try {
+    const r = await api("POST", "/api/admin/ai/test", { url: f.url.value.trim(), model: f.model.value.trim() });
+    out.textContent = r.hasModel ? `Verbunden. Das Modell „${f.model.value.trim()}“ ist installiert.`
+      : `Verbunden, aber das Modell „${f.model.value.trim()}“ fehlt. Im Ollama-Container: ollama pull ${f.model.value.trim()}` +
+        (r.models?.length ? ` (vorhanden: ${r.models.join(", ")})` : "");
+  } catch (err) { out.textContent = err.message; }
+});
+
+$("#ai-crawl").addEventListener("click", async () => {
+  showErr("#ai-error", null);
+  try { fillAI(await api("POST", "/api/admin/ai/site")); } catch (err) { showErr("#ai-error", err); }
+});
+
+// --- Einstellungen: Hotel-Infos -------------------------------------------------------------
+// Kurze Fakten (Ladesäule, Babybett, Frühstückszeiten …) – die wichtigste Quelle für Vorschläge.
+let factsCache = [];
+async function openFacts() {
+  factsCache = await api("GET", "/api/facts");
+  const cats = [...new Set(factsCache.map((f) => f.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
+  $("#fact-cats").replaceChildren(...[...new Set([...cats, "Zimmer", "Frühstück & Restaurant", "Anreise & Parken", "Preise & Zahlung", "Kinder & Haustiere", "Tagungen", "Umgebung"])].map((c) => h("option", { value: c })));
+  const groups = new Map();
+  for (const f of factsCache) {
+    const c = f.category || "Allgemein";
+    if (!groups.has(c)) groups.set(c, []);
+    groups.get(c).push(f);
+  }
+  const list = $("#fact-list");
+  if (!factsCache.length) {
+    list.replaceChildren(h("p", { class: "hint" }, "Noch keine Hotel-Infos. Beginnen Sie mit den häufigsten Fragen Ihrer Gäste."));
+  } else {
+    list.replaceChildren(...[...groups.keys()].sort((a, b) => a.localeCompare(b, "de")).map((c) =>
+      h("section", { class: "fact-group" }, h("h3", {}, c), ...groups.get(c).map((f) =>
+        h("div", { class: "fact" },
+          h("div", { class: "fact-text" }, h("b", {}, f.title), h("div", {}, f.content),
+            h("div", { class: "hint" }, `geändert ${fmtDate(f.updatedAt, true)}${f.updatedBy ? " von " + f.updatedBy : ""}`)),
+          h("div", { class: "fact-tools" },
+            h("button", { class: "ghost", onclick: () => editFact(f) }, "Bearbeiten"),
+            h("button", { class: "ghost danger", onclick: () => deleteFact(f) }, "Löschen")))))));
+  }
+  editFact(null);
+}
+
+function editFact(fact) {
+  const f = $("#fact-form");
+  f.id.value = fact?.id || "";
+  f.category.value = fact?.category || "";
+  f.title.value = fact?.title || "";
+  f.content.value = fact?.content || "";
+  $("#fact-submit").textContent = fact ? "Änderung speichern" : "Hinzufügen";
+  $("#fact-cancel").hidden = !fact;
+  showErr("#fact-error", null);
+  if (fact) { f.scrollIntoView({ block: "center" }); f.title.focus(); }
+}
+
+async function deleteFact(fact) {
+  if (!confirm(`Hotel-Info „${fact.title}“ löschen?`)) return;
+  try { await api("DELETE", `/api/admin/facts/${fact.id}`); await openFacts(); status("Gelöscht"); } catch (err) { status(err.message, true); }
+}
+
+$("#fact-cancel").addEventListener("click", () => editFact(null));
+$("#fact-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  showErr("#fact-error", null);
+  try {
+    await api("POST", "/api/admin/facts", { id: +f.id.value || 0, category: f.category.value, title: f.title.value, content: f.content.value });
+    await openFacts();
+    status("Hotel-Info gespeichert");
+    f.title.focus();
+  } catch (err) { showErr("#fact-error", err); }
+});
+
 // --- Einstellungen ----------------------------------------------------------------------------
 // Eigene Seite mit Reitern. Adresse #einstellungen/<reiter>, damit Neuladen und
 // „Zurück“ im Browser funktionieren.
-const adminTabs = ["signaturen", "benutzer", "postfaecher", "system", "absenderliste", "anmeldung", "archiv"];
+const adminTabs = ["signaturen", "benutzer", "postfaecher", "system", "absenderliste", "anmeldung", "archiv", "ki", "hotelinfos"];
 const tabLoaders = {
   regeln: openRules,
   profil: openProfile,
@@ -2908,6 +3113,8 @@ const tabLoaders = {
   absenderliste: openSenderList,
   anmeldung: () => Promise.all([openLocalLogin(), openOIDC()]),
   archiv: openArchiveAdmin,
+  ki: openAI,
+  hotelinfos: openFacts,
   ueber: openAbout,
 };
 

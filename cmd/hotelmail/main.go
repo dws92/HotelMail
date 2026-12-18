@@ -431,6 +431,7 @@ func cmdServe(cfg config, log *slog.Logger) error {
 		Shutdown: stop,
 	}, st, box, pool, syncer, log)
 	go srv.RunUpdates(ctx)
+	go srv.RunAI(ctx)
 	// Klartext aus älteren Versionen einmalig nachverschlüsseln (im Hintergrund)
 	go func() {
 		if n, err := st.EncryptExisting(ctx); err != nil {

@@ -277,6 +277,7 @@ func main() {
 	pool := imapx.NewPool(st, box, true)
 	srv := web.New(web.Config{SecureCookies: false, AllowInsecure: true}, st, box, pool, syncer, log)
 	go syncer.Run(ctx) // erst jetzt: Server hat die Liste bekannter Absender geladen
+	go srv.RunAI(ctx)
 	lst := web.NewListener(srv.Handler(), log)
 	lst.Locked = os.Getenv("HM_LISTEN") != ""
 	srv.AttachListener(lst)

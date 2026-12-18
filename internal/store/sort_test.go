@@ -10,6 +10,7 @@ import (
 // rewind7 setzt eine Datenbank auf den Stand vor Migration 7 zurück (inkl. 8 und 9).
 func rewind7(st *Store) {
 	for _, q := range []string{
+		`DROP TABLE hotel_facts`, `DROP TABLE ai_drafts`, `DROP TABLE site_pages`, `DROP TABLE site_chunks`,
 		`ALTER TABLE sessions DROP COLUMN local`, `ALTER TABLE users DROP COLUMN pin_hash`,
 		`DROP TABLE archive`, `DROP TABLE archive_fts`, `DROP INDEX messages_unarchived`, `DROP INDEX messages_archive`,
 		`ALTER TABLE messages DROP COLUMN archive_id`,

@@ -57,6 +57,10 @@ Millisekunden antwortet.
   längst in „Archiv/2024“, „Gesendet“ oder einem anderen Postfach liegen – mit Ordner, Datum und
   Vorschau; ein Klick öffnet die jeweilige Mail. Die **internen Notizen** zu früheren Mails des
   Verlaufs werden bei den Notizen mit angezeigt („zu ‚Betreff‘ vom …“).
+- **KI-Assistent** (optional, lokal mit Ollama): ordnet neue Gästemails ein (Anfrage, Änderung, Storno,
+  Rechnung, Werbung …) und schreibt zu Anfragen einen **Antwortvorschlag** aus den **Hotel-Infos** und der
+  eigenen **Webseite**. Der Vorschlag steht über der Mail; „Als Antwort übernehmen“ öffnet das
+  Antwortfenster – gesendet wird nie automatisch. Siehe „KI-Assistent: Antwortvorschläge“.
 - **Sortieren** jeder Liste (oben über der Liste) nach **Eingangsdatum**, **Priorität** (mit Zwischen-
   überschriften Dringend/Hoch/Normal/Niedrig), **Absender** oder **Empfänger** – jeweils umkehrbar
   (neueste/älteste zuerst, A–Z/Z–A). Die Wahl wird pro Ordner gemerkt (z. B. „Gesendet“ nach Empfänger),
@@ -168,6 +172,12 @@ nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `g
 - **PIN im Hotelnetz** (optional): nur aus eingetragenen internen Netzen, PIN als Argon2id-Hash,
   5 Fehlversuche → 15 Minuten Sperre; mit PIN begonnene Sitzungen enden sofort, sobald eine Anfrage
   von außen kommt (siehe „Schneller im Hotelnetz“)
+- **KI-Assistent**: Das Sprachmodell läuft auf dem eigenen Server (Ollama); keine Mail geht an einen
+  fremden Dienst. Das Modell bekommt keine Werkzeuge und kann nichts senden, löschen oder abrufen – es
+  liefert nur Text. Der Mailtext gilt als nicht vertrauenswürdig (Anweisungen darin werden ignoriert),
+  Mails mit Spam-/Phishing-Verdacht werden nicht bearbeitet. Vorschläge werden mit AES-256-GCM
+  verschlüsselt gespeichert. Die Webseite wird nur von der eingetragenen Adresse gelesen (keine
+  Weiterleitung auf fremde Seiten)
 - **Sitzungen**: zufälliges Token, in der DB nur als Hash; Cookie `__Host-`, `Secure`,
   `HttpOnly`, `SameSite=Strict`; Abmeldung nach 10 h Inaktivität (einstellbar)
 - **CSRF-Schutz**: SameSite-Cookie + Pflicht-Header + Origin-Prüfung
@@ -566,6 +576,71 @@ darf der Router Anfragen aus dem Internet nicht auf eine interne Absenderadresse
 prüft der Handy-Test oben. Damit Rechner im Hotel HotelMail direkt (nicht über die öffentliche
 Adresse) erreichen, im internen DNS die Adresse von HotelMail auf den Proxy zeigen lassen.
 
+### KI-Assistent: Antwortvorschläge
+
+Ein Sprachmodell auf dem eigenen Server liest neue Gästemails, ordnet sie ein und schreibt zu Anfragen
+einen Antwortentwurf. Keine Mail verlässt das Haus. **Gesendet wird nie automatisch** – der Vorschlag
+steht über der Mail, „Als Antwort übernehmen“ öffnet das Antwortfenster mit dem Text, Anrede und Gruß
+kommen wie immer aus der Signatur.
+
+**So arbeitet er**
+
+1. Neue Mails im Posteingang der Firmenpostfächer (eigene Postfächer der Mitarbeiter nur auf Knopfdruck)
+   werden eingeordnet: Anfrage, Änderung, Storno, Buchungsbestätigung, Rechnung, Werbung, Bewerbung, Sonstiges.
+2. Nur zu **Anfragen, Änderungen und Stornos** entsteht automatisch ein Vorschlag. Zu jeder anderen Mail
+   gibt es den Knopf „Vorschlag erstellen“.
+3. Quellen sind die **Hotel-Infos** (Einstellungen → Hotel-Infos) und die eingelesene **Webseite**. Was das
+   Modell daraus nicht sicher weiß – vor allem **freie Zimmer und Preise für bestimmte Tage** – markiert es
+   gelb mit **„[bitte prüfen: …]“**. Steht so eine Stelle beim Senden noch im Text, fragt HotelMail nach.
+4. Mails mit Spam- oder Phishing-Verdacht werden übersprungen; bei starkem Phishing-Verdacht gibt es keinen
+   Vorschlag.
+
+Ein Vorschlag dauert auf einer Synology je nach Modell und Prozessor etwa 30 Sekunden bis wenige Minuten.
+Es wird immer nur eine Mail gleichzeitig bearbeitet; von Hand angeforderte Vorschläge kommen zuerst.
+
+**Hotel-Infos** sind die wichtigste Quelle: kurze, genaue Fakten wie „Babybett: 15 € pro Nacht, bitte bei
+der Buchung angeben“, „Ladesäule: 2 Ladepunkte, 11 kW, 0,45 €/kWh“, „Frühstück: 7–10:30 Uhr, 18 € p. P.“.
+Sie haben Vorrang vor der Webseite. Alle Mitarbeiter können sie lesen, ändern nur Administratoren.
+
+**Ollama auf der Synology einrichten** (Container Manager → Projekt, z. B. Ordner `/volume1/docker/ollama`):
+
+```yaml
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    restart: unless-stopped
+    volumes:
+      - ./data:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=30m
+    networks:
+      - default
+      - hotelmail_default   # Netz des HotelMail-Projekts (Name in Container Manager → Netzwerk)
+networks:
+  hotelmail_default:
+    external: true
+```
+
+Kein Port nach außen nötig – HotelMail spricht Ollama über das gemeinsame Docker-Netz an
+(`http://ollama:11434`). Danach einmal das Modell laden (Container `ollama` → Terminal → `sh`):
+
+```bash
+ollama pull qwen2.5:3b
+```
+
+Modellwahl nach Arbeitsspeicher: **qwen2.5:3b** (etwa 3 GB RAM, gute deutsche Texte, Standard),
+**qwen2.5:7b** (etwa 6 GB RAM, deutlich besser, aber langsamer), **qwen2.5:1.5b** für Geräte mit wenig
+Speicher. Ohne Grafikkarte rechnet der Prozessor; das ist langsam, aber für Mails ausreichend.
+
+**In HotelMail** (Einstellungen → KI-Assistent): einschalten, Adresse `http://ollama:11434` und Modell
+eintragen, „Verbindung testen“, Anrede (Sie/du) und Stil festlegen, die Adresse der Webseite eintragen und
+speichern. Die Webseite wird dann eingelesen (nur Seiten dieser Adresse, höchstens 150, keine PDFs) und auf
+Wunsch täglich aktualisiert.
+
+**Geplant:** Anbindung des Hotelprogramms (z. B. ibelsa) – nur lesend –, damit der Vorschlag freie Zimmer
+und Preise für den angefragten Zeitraum enthält.
+
 ## Suche
 
 | Eingabe | Bedeutung |
@@ -641,6 +716,6 @@ make perf   # Leistungstest mit 150.000 Mails
   Aufbewahrungsfrist. Erledigt: Push (IMAP IDLE), Mail-Archiv
 - **Phase 2 – Team** ✅ interne Notizen mit @Erwähnung, Zuweisung + Status, Kollisionswarnung,
   Vorlagen mit Platzhaltern. Offen: Wiedervorlage/Erinnerung, Browser-Benachrichtigungen
-- **Phase 3 – KI**: Antwortentwürfe, Übersetzung in die Sprache des Gastes, Erkennung der
-  Anfrageart, Auslesen von Anreise/Abreise/Personen (EU-Anbieter oder lokales Modell, DSGVO)
+- **Phase 3 – KI** ✅ lokales Modell (Ollama): Erkennung der Anfrageart, Antwortentwürfe aus Hotel-Infos und
+  Webseite, Auslesen von Anreise/Abreise/Personen. Offen: Anbindung des Hotelprogramms (ibelsa) für freie Zimmer
 - **Phase 4 – Hotel-Extras**: Optionsdaten, Gast-Historie, PMS-Anbindung, GoBD-Archivhinweise

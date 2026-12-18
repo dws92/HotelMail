@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/emersion/go-imap/v2/imapclient"
+
 	"hotelmail/internal/archive"
 	"hotelmail/internal/auth"
 	"hotelmail/internal/imapx"
@@ -32,6 +34,7 @@ type testEnv struct {
 	srv   *Server
 	imap  string // Adresse des Test-IMAP-Servers
 	smtp  string
+	admin *imapclient.Client // zum Einliefern weiterer Test-Mails
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -73,7 +76,7 @@ func newEnv(t *testing.T) *testEnv {
 	srv := New(Config{SecureCookies: false, AllowInsecure: true}, st, box, pool, syncer, log)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return &testEnv{ts: ts, st: st, sink: sink, accID: acc.ID, srv: srv, imap: imapAddr, smtp: smtpAddr}
+	return &testEnv{ts: ts, st: st, sink: sink, accID: acc.ID, srv: srv, imap: imapAddr, smtp: smtpAddr, admin: admin}
 }
 
 type client struct {

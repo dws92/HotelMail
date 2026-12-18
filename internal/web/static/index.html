@@ -132,6 +132,8 @@
       <button data-tab="absenderliste" class="admin-only">Bekannte Absender (Phishing-Schutz)</button>
       <button data-tab="anmeldung" class="admin-only">Anmeldung (PIN, Authelia)</button>
       <button data-tab="archiv" class="admin-only">Mail-Archiv</button>
+      <button data-tab="ki" class="admin-only">KI-Assistent</button>
+      <button data-tab="hotelinfos" class="admin-only">Hotel-Infos</button>
     </nav>
     <div class="set-body">
     <button type="button" id="set-nav-open" class="set-nav-open ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg> Alle Einstellungen</button>
@@ -552,6 +554,68 @@
       <p class="hint">Archivdateien: <code id="arch-dir"></code>. Sichern Sie den ganzen Datenordner regelmäßig (mit
         <code>master.key</code> – ohne diesen Schlüssel lässt sich das Archiv nicht lesen). Das Archiv braucht etwa so viel
         Speicherplatz wie die Postfächer selbst.</p>
+    </div>
+
+    <div class="set-panel" data-panel="ki" hidden>
+      <h2>KI-Assistent: Antwortvorschläge</h2>
+      <p class="hint">Ein Sprachmodell auf Ihrem eigenen Server (Ollama) liest neue Gästemails, ordnet sie ein (Anfrage, Änderung,
+        Storno, Rechnung, Werbung …) und schreibt zu Anfragen einen Antwortentwurf – aus den <a href="#einstellungen/hotelinfos">Hotel-Infos</a>
+        und Ihrer Webseite. Keine Mail verlässt Ihr Haus. Gesendet wird nie automatisch: Mitarbeiter sehen den Vorschlag über der Mail,
+        übernehmen ihn ins Antwortfenster, prüfen und senden selbst. Was das Modell nicht weiß, markiert es mit „[bitte prüfen: …]“.</p>
+      <form id="ai-form" class="set-form">
+        <label class="check"><input type="checkbox" name="enabled"> KI-Assistent einschalten</label>
+        <div class="grid2">
+          <label>Adresse von Ollama<input name="url" placeholder="http://ollama:11434" autocomplete="off" spellcheck="false"></label>
+          <label>Modell<input name="model" placeholder="qwen2.5:3b" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <div class="actions left"><button type="button" id="ai-test">Verbindung testen</button> <span id="ai-test-result" class="hint"></span></div>
+
+        <h3>Stil der Antworten</h3>
+        <div class="grid2">
+          <label>Anrede der Gäste<select name="address"><option value="Sie">Sie (förmlich)</option><option value="du">du (locker)</option></select></label>
+          <span></span>
+        </div>
+        <label>Hinweise zum Stil (optional)<textarea name="tone" rows="3" maxlength="800" placeholder="z. B. herzlich und persönlich, kurze Sätze, Zimmer heißen bei uns „Kammern“, auf Wunsch immer den Shuttle anbieten"></textarea></label>
+        <p class="hint">Anrede und Gruß am Ende kommen aus der Signatur des Absenders – der Vorschlag enthält keinen Namen.</p>
+
+        <h3>Automatisch</h3>
+        <label class="check"><input type="checkbox" name="auto"> Neue Mails in den Firmenpostfächern automatisch bearbeiten</label>
+        <label>Nur Mails der letzten … Tage<input type="number" name="maxAgeDays" min="1" max="30" style="max-width:8em"></label>
+        <p class="hint">Bearbeitet wird der Posteingang der Firmenpostfächer, nicht die eigenen Postfächer der Mitarbeiter (dort nur auf
+          Knopfdruck). Mails mit Verdacht auf Spam oder Phishing werden übersprungen. Ein Vorschlag kann zu jeder Mail auch von Hand erstellt werden.</p>
+        <p class="hint" id="ai-stats"></p>
+
+        <h3>Ihre Webseite als Quelle</h3>
+        <label>Adresse der Webseite<input name="siteUrl" placeholder="https://www.ihr-hotel.de" autocomplete="off" spellcheck="false"></label>
+        <label class="check"><input type="checkbox" name="siteDaily"> Täglich neu einlesen</label>
+        <p class="hint">HotelMail liest nur Seiten dieser Adresse (keine fremden Seiten, keine PDFs) und merkt sich den Text für die Suche.
+          Hotel-Infos haben Vorrang: was dort steht, gilt auch, wenn die Webseite etwas anderes sagt.</p>
+        <p id="ai-site-state"></p>
+        <pre id="ai-site-problems" class="arch-problems" hidden></pre>
+        <details id="ai-site-list" hidden><summary>Eingelesene Seiten</summary><ul id="ai-site-pages" class="ai-site-pages"></ul></details>
+        <div class="actions left"><button type="button" id="ai-crawl">Webseite jetzt einlesen</button></div>
+
+        <p id="ai-error" class="error" hidden></p>
+        <div class="actions left"><button class="primary">Speichern</button></div>
+      </form>
+    </div>
+
+    <div class="set-panel" data-panel="hotelinfos" hidden>
+      <h2>Hotel-Infos</h2>
+      <p class="hint">Kurze Fakten, die der KI-Assistent für Antworten nutzt – z. B. „Ladesäule: 2 Ladepunkte, 11 kW, 0,45 €/kWh“ oder
+        „Babybett: 15 € pro Nacht, bitte vorher anmelden“. Je genauer, desto besser die Vorschläge. Preise und Zeiten hier aktuell halten.</p>
+      <form id="fact-form" class="set-form">
+        <input type="hidden" name="id">
+        <div class="grid2">
+          <label>Bereich<input name="category" list="fact-cats" maxlength="60" placeholder="z. B. Zimmer" autocomplete="off"></label>
+          <label>Stichwort<input name="title" maxlength="100" required placeholder="z. B. Babybett" autocomplete="off"></label>
+        </div>
+        <datalist id="fact-cats"></datalist>
+        <label>Information<textarea name="content" rows="3" maxlength="2000" required placeholder="z. B. Babybett mit Bettwäsche 15 € pro Nacht, bitte bei der Buchung angeben. Hochstuhl kostenlos."></textarea></label>
+        <p id="fact-error" class="error" hidden></p>
+        <div class="actions left"><button class="primary" id="fact-submit">Hinzufügen</button> <button type="button" id="fact-cancel" class="ghost" hidden>Abbrechen</button></div>
+      </form>
+      <div id="fact-list" class="fact-list"></div>
     </div>
 
     <div class="set-panel" data-panel="anmeldung" hidden>

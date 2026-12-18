@@ -334,6 +334,44 @@ CREATE INDEX messages_archive ON messages(archive_id) WHERE archive_id <> 0;
 ALTER TABLE users ADD COLUMN pin_hash TEXT NOT NULL DEFAULT '';      -- Argon2id, '' = keine PIN
 ALTER TABLE sessions ADD COLUMN local INTEGER NOT NULL DEFAULT 0;    -- 1 = mit PIN im Hotelnetz angemeldet
 `,
+	// 14: KI-Assistent – Hotel-Infos, Antwortvorschläge, eingelesene Webseite (siehe ai.go)
+	`
+CREATE TABLE hotel_facts (
+  id         INTEGER PRIMARY KEY,
+  category   TEXT NOT NULL DEFAULT '',
+  title      TEXT NOT NULL,
+  content    TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE TABLE ai_drafts (
+  account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  message_key TEXT NOT NULL,              -- Message-ID der Mail
+  message_ref INTEGER NOT NULL DEFAULT 0, -- messages.id beim Anfordern
+  status      TEXT NOT NULL,              -- wartet | arbeitet | fertig | uebersprungen | fehler
+  manual      INTEGER NOT NULL DEFAULT 0, -- von Hand angefordert (geht vor)
+  category    TEXT NOT NULL DEFAULT '',
+  info        BLOB,                       -- Einordnung (JSON), verschlüsselt
+  draft       BLOB,                       -- Antwortvorschlag, verschlüsselt
+  note        TEXT NOT NULL DEFAULT '',
+  model       TEXT NOT NULL DEFAULT '',
+  seconds     INTEGER NOT NULL DEFAULT 0,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (account_id, message_key)
+) WITHOUT ROWID;
+CREATE INDEX ai_drafts_queue ON ai_drafts(status, manual DESC, created_at);
+CREATE TABLE site_pages (
+  id         INTEGER PRIMARY KEY,
+  url        TEXT NOT NULL UNIQUE,
+  title      TEXT NOT NULL DEFAULT '',
+  fetched_at INTEGER NOT NULL
+);
+CREATE VIRTUAL TABLE site_chunks USING fts5(
+  page_id UNINDEXED, title, body,
+  tokenize='unicode61 remove_diacritics 2', prefix='3 4 5'
+);
+`,
 }
 
 func (s *Store) migrate() error {

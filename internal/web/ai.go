@@ -1,0 +1,678 @@
+package web
+
+// KI-Assistent: Antwortvorschläge für Gästemails mit einem lokalen
+// Sprachmodell (Ollama), gestützt auf die Hotel-Infos und die eigene Webseite.
+//
+// Ablauf im Hintergrund (RunAI), immer eine Mail nach der anderen:
+//  1. Von Hand angeforderte Vorschläge zuerst, sonst die neueste noch nicht
+//     bearbeitete Mail im Posteingang eines Firmenpostfachs (höchstens einige
+//     Tage alt, schon im Archiv, ohne Spam-/Phishing-Verdacht).
+//  2. Das Modell ordnet die Mail ein (Anfrage, Rechnung, Werbung …) und nennt
+//     Stichwörter. Nur Gästeanfragen bekommen automatisch einen Vorschlag.
+//  3. Passende Hotel-Infos und Abschnitte der Webseite kommen in den Prompt;
+//     das Modell schreibt den Vorschlag. Fehlende Angaben bleiben als
+//     „[bitte prüfen: …]“ markiert.
+//
+// Gesendet wird nie etwas automatisch. Vorschläge werden verschlüsselt gespeichert.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"hotelmail/internal/ai"
+	"hotelmail/internal/mailparse"
+	"hotelmail/internal/risk"
+	"hotelmail/internal/store"
+)
+
+const (
+	SettingAI     = "ai"      // JSON: aiConfig
+	SettingAISite = "ai_site" // JSON: siteResult (letztes Einlesen der Webseite)
+
+	factBudget    = 2500 // Zeichen Hotel-Infos im Prompt
+	siteBudget    = 3000 // Zeichen Webseite im Prompt
+	maxFacts      = 500
+	siteChunkSize = 900
+)
+
+type aiConfig struct {
+	Enabled    bool   `json:"enabled"`
+	Auto       bool   `json:"auto"`       // neue Mails im Hintergrund bearbeiten
+	URL        string `json:"url"`        // Ollama, z. B. http://ollama:11434
+	Model      string `json:"model"`      // z. B. qwen2.5:3b
+	Address    string `json:"address"`    // "Sie" oder "du"
+	Tone       string `json:"tone"`       // Hinweise zum Stil
+	MaxAgeDays int    `json:"maxAgeDays"` // nur Mails der letzten … Tage automatisch
+	SiteURL    string `json:"siteUrl"`    // eigene Webseite
+	SiteDaily  bool   `json:"siteDaily"`  // täglich neu einlesen
+}
+
+func defaultAIConfig() aiConfig {
+	return aiConfig{Auto: true, URL: "http://ollama:11434", Model: "qwen2.5:3b", Address: "Sie", MaxAgeDays: 3, SiteDaily: true}
+}
+
+func (s *Server) aiConfig(ctx context.Context) aiConfig {
+	c := defaultAIConfig()
+	if v := s.st.Setting(ctx, SettingAI); v != "" {
+		if err := json.Unmarshal([]byte(v), &c); err != nil {
+			s.log.Warn("KI-Einstellungen nicht lesbar", "err", err)
+			return defaultAIConfig()
+		}
+	}
+	if c.MaxAgeDays <= 0 {
+		c.MaxAgeDays = 3
+	}
+	return c
+}
+
+type siteResult struct {
+	Last     int64    `json:"last"`     // Zeitpunkt des letzten Versuchs
+	OK       int64    `json:"ok"`       // letztes erfolgreiches Einlesen
+	Pages    int      `json:"pages"`    // gelesene Seiten
+	Error    string   `json:"error"`    // Fehler des letzten Versuchs
+	Problems []string `json:"problems"` // einzelne Seiten, die nicht gingen
+}
+
+type aiState struct {
+	mu          sync.Mutex
+	wake        chan struct{}
+	siteRunning bool
+	http        *http.Client // nur für Tests
+}
+
+func (s *Server) aiWake() {
+	select {
+	case s.ai.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) aiClient(c aiConfig) *ai.Client {
+	return &ai.Client{BaseURL: c.URL, Model: c.Model, HTTP: s.ai.http}
+}
+
+// RunAI arbeitet die Warteschlange ab, bis ctx endet.
+func (s *Server) RunAI(ctx context.Context) {
+	if err := s.st.ResetAIWorking(ctx); err != nil {
+		s.log.Warn("KI-Warteschlange", "err", err)
+	}
+	for {
+		wait := 30 * time.Second
+		c := s.aiConfig(ctx)
+		if c.Enabled {
+			s.maybeRefreshSite(ctx, c)
+			did, err := s.aiStep(ctx, c)
+			switch {
+			case errors.Is(err, ai.ErrUnreachable):
+				wait = 2 * time.Minute
+			case err != nil:
+				s.log.Warn("KI-Vorschlag", "err", err)
+				wait = 5 * time.Second
+			case did:
+				wait = 0
+			}
+		}
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.ai.wake:
+			case <-time.After(wait):
+			}
+		} else if ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// aiStep bearbeitet höchstens eine Mail. did=false: nichts zu tun.
+func (s *Server) aiStep(ctx context.Context, c aiConfig) (did bool, err error) {
+	if !c.Enabled {
+		return false, nil
+	}
+	since := time.Now().Add(-time.Duration(c.MaxAgeDays) * 24 * time.Hour).Unix()
+	job, err := s.st.NextAIJob(ctx, c.Auto, since, risk.Suspicious)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	d := &store.AIDraft{AccountID: job.AccountID, Key: job.Key, MessageRef: job.MessageID, Status: store.AIWorking,
+		Manual: job.Manual, Model: c.Model}
+	if old, err := s.st.AIDraft(ctx, job.AccountID, job.Key); err == nil {
+		d.CreatedAt = old.CreatedAt
+	}
+	if err := s.st.SaveAIDraft(ctx, d); err != nil {
+		return false, err
+	}
+	started := time.Now()
+	res, err := s.aiProcess(ctx, c, job)
+	d.Seconds = int(time.Since(started).Seconds())
+	switch {
+	case errors.Is(err, ai.ErrUnreachable) && !job.Manual:
+		// später noch einmal – die Mail ist nicht „fertig“
+		_ = s.st.DeleteAIDraft(ctx, job.AccountID, job.Key)
+		return false, err
+	case err != nil:
+		d.Status, d.Note = store.AIFailed, aiErrorText(err)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if e := s.st.SaveAIDraft(ctx, d); e != nil {
+			return false, e
+		}
+		s.log.Warn("KI-Vorschlag fehlgeschlagen", "err", err)
+		return true, nil
+	}
+	d.Category, d.Info, d.Draft, d.Note = res.category, res.info, res.draft, res.note
+	d.Status = store.AIDone
+	if res.draft == "" {
+		d.Status = store.AISkipped
+	}
+	return true, s.st.SaveAIDraft(ctx, d)
+}
+
+func aiErrorText(err error) string {
+	if errors.Is(err, ai.ErrUnreachable) {
+		return "Ollama ist nicht erreichbar – läuft der Container, stimmt die Adresse in den Einstellungen?"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "Ollama hat zu lange gebraucht. Ein kleineres Modell wählen oder später noch einmal versuchen."
+	}
+	return err.Error()
+}
+
+type aiResult struct {
+	category string
+	info     string // JSON: Einordnung und Quellen
+	draft    string
+	note     string
+}
+
+type aiInfo struct {
+	ai.Classification
+	Facts []string `json:"hotelInfos"` // verwendete Hotel-Infos (Titel)
+	Pages []string `json:"webseiten"`  // verwendete Seiten
+}
+
+// aiMessage sucht die Mail zum Auftrag (sie kann inzwischen verschoben worden sein).
+func (s *Server) aiMessage(ctx context.Context, job *store.AIJob) (*store.Message, *store.Folder, error) {
+	if m, err := s.st.Message(ctx, job.MessageID); err == nil && m.MessageID == job.Key {
+		if f, err := s.st.Folder(ctx, m.FolderID); err == nil && f.AccountID == job.AccountID {
+			return m, f, nil
+		}
+	}
+	m, err := s.st.MessageByKeyIn(ctx, job.Key, func(folderID int64) bool {
+		f, err := s.st.Folder(ctx, folderID)
+		return err == nil && f.AccountID == job.AccountID
+	})
+	if err != nil {
+		return nil, nil, errors.New("die Mail ist im Postfach nicht mehr vorhanden")
+	}
+	f, err := s.st.Folder(ctx, m.FolderID)
+	return m, f, err
+}
+
+func (s *Server) aiProcess(ctx context.Context, c aiConfig, job *store.AIJob) (*aiResult, error) {
+	m, f, err := s.aiMessage(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := s.rawMessage(ctx, m, f, "geoeffnet")
+	if err != nil {
+		return nil, fmt.Errorf("Mail nicht lesbar: %w", err)
+	}
+	p, err := mailparse.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("Mail nicht lesbar: %w", err)
+	}
+	text := p.Text
+	if strings.TrimSpace(text) == "" && p.HTML != "" {
+		text = mailparse.HTMLToText(p.HTML)
+	}
+	// Vollständige Einschätzung wie beim Öffnen: verdächtige Mails nicht automatisch bearbeiten
+	names := make([]string, 0, len(p.Attachments))
+	for _, a := range p.Attachments {
+		names = append(names, a.Filename)
+	}
+	rk := risk.Analyze(risk.Input{FromName: m.FromName, FromAddr: m.FromAddr, Subject: m.Subject, Text: text,
+		HTML: p.HTML, Attachments: names, H: p.RiskHeaders})
+	if rk.Phish != m.Phish || rk.Spam != m.Spam {
+		_ = s.st.SetRisk(ctx, m.ID, rk.Phish, rk.Spam)
+	}
+	if rk.Phish >= risk.Likely || (!job.Manual && (rk.Phish >= risk.Suspicious || rk.Spam >= risk.Suspicious)) {
+		return &aiResult{note: "Verdacht auf Spam oder Phishing – nicht automatisch bearbeitet."}, nil
+	}
+	body := ai.StripQuoted(text)
+	cl := s.aiClient(c)
+	now := time.Now()
+
+	out, err := cl.Chat(ctx, ai.ClassifyPrompt(m.Subject, strings.TrimSpace(m.FromName+" <"+m.FromAddr+">"), body, now), true)
+	if err != nil {
+		return nil, err
+	}
+	cls := ai.ParseClassification(out)
+	res := &aiResult{category: cls.Category}
+	info := aiInfo{Classification: cls}
+	if !job.Manual && !ai.WantsDraft(cls.Category) {
+		res.note = "Keine Gästeanfrage (" + ai.Categories[cls.Category] + ") – kein Vorschlag nötig."
+		b, _ := json.Marshal(info)
+		res.info = string(b)
+		return res, nil
+	}
+
+	// Wissen zusammenstellen
+	kw := ai.Keywords(strings.Join(cls.Topics, " "), m.Subject, body)
+	all, err := s.st.Facts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	facts := make([]ai.Fact, 0, len(all))
+	for _, f := range all {
+		facts = append(facts, ai.Fact{Category: f.Category, Title: f.Title, Content: f.Content})
+	}
+	facts = ai.PickFacts(facts, kw, factBudget)
+	terms := append(append([]string{}, cls.Topics...), kw...)
+	if len(terms) > 25 {
+		terms = terms[:25]
+	}
+	found, err := s.st.SearchSite(ctx, terms, 8)
+	if err != nil {
+		s.log.Warn("Suche in der Webseite", "err", err)
+	}
+	var snips []ai.Snippet
+	for _, f := range found {
+		snips = append(snips, ai.Snippet{URL: f.URL, Title: f.Title, Text: f.Text})
+	}
+	snips = ai.PickSnippets(snips, siteBudget)
+	for _, f := range facts {
+		info.Facts = append(info.Facts, f.Title)
+	}
+	seen := map[string]bool{}
+	for _, sn := range snips {
+		if !seen[sn.URL] {
+			seen[sn.URL] = true
+			info.Pages = append(info.Pages, sn.URL)
+		}
+	}
+
+	draft, err := cl.Chat(ctx, ai.DraftPrompt(ai.DraftInput{
+		Hotel: s.brand(ctx).Name, Address: c.Address, Tone: c.Tone,
+		Subject: m.Subject, FromName: m.FromName, FromAddr: m.FromAddr, Body: body,
+		Class: cls, Facts: facts, Snippets: snips, Today: now,
+	}), false)
+	if err != nil {
+		return nil, err
+	}
+	res.draft = ai.CleanDraft(draft)
+	if res.draft == "" {
+		return nil, errors.New("das Modell hat keinen Text geliefert")
+	}
+	b, _ := json.Marshal(info)
+	res.info = string(b)
+	return res, nil
+}
+
+// --- Webseite einlesen -------------------------------------------------------------
+
+func (s *Server) siteResult(ctx context.Context) siteResult {
+	var r siteResult
+	_ = json.Unmarshal([]byte(s.st.Setting(ctx, SettingAISite)), &r)
+	return r
+}
+
+// maybeRefreshSite liest die Webseite einmal täglich neu ein (nach einem
+// Fehler frühestens nach 6 Stunden wieder).
+func (s *Server) maybeRefreshSite(ctx context.Context, c aiConfig) {
+	if c.SiteURL == "" || !c.SiteDaily {
+		return
+	}
+	r := s.siteResult(ctx)
+	due := time.Since(time.Unix(r.OK, 0)) > 24*time.Hour && time.Since(time.Unix(r.Last, 0)) > 6*time.Hour
+	if due {
+		s.startCrawl(ctx, c.SiteURL)
+	}
+}
+
+// startCrawl liest die Webseite im Hintergrund ein; false, wenn schon ein Lauf aktiv ist.
+func (s *Server) startCrawl(ctx context.Context, site string) bool {
+	s.ai.mu.Lock()
+	if s.ai.siteRunning {
+		s.ai.mu.Unlock()
+		return false
+	}
+	s.ai.siteRunning = true
+	s.ai.mu.Unlock()
+	go func() {
+		defer func() {
+			s.ai.mu.Lock()
+			s.ai.siteRunning = false
+			s.ai.mu.Unlock()
+		}()
+		s.crawlSite(context.WithoutCancel(ctx), site)
+	}()
+	return true
+}
+
+func (s *Server) crawlSite(ctx context.Context, site string) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	defer cancel()
+	r := s.siteResult(ctx)
+	r.Last, r.Error, r.Problems = time.Now().Unix(), "", nil
+	save := func() {
+		if len(r.Problems) > 20 {
+			r.Problems = r.Problems[:20]
+		}
+		b, _ := json.Marshal(r)
+		_ = s.st.SetSetting(ctx, SettingAISite, string(b))
+	}
+	start, err := ai.ParseStart(site)
+	if err != nil {
+		r.Error = err.Error()
+		save()
+		return
+	}
+	cr := &ai.Crawler{HTTP: s.ai.http}
+	if s.ai.http != nil {
+		cr.Delay = time.Millisecond
+	}
+	pages, problems, err := cr.Crawl(ctx, start)
+	r.Problems = problems
+	if err != nil {
+		r.Error = err.Error()
+		s.log.Warn("Webseite einlesen fehlgeschlagen", "adresse", site, "err", err)
+		save()
+		return
+	}
+	sp := make([]store.SitePage, 0, len(pages))
+	for _, p := range pages {
+		sp = append(sp, store.SitePage{URL: p.URL, Title: p.Title, Chunks: ai.Chunks(p.Text, siteChunkSize)})
+	}
+	if err := s.st.ReplaceSite(ctx, sp); err != nil {
+		r.Error = err.Error()
+		save()
+		return
+	}
+	r.OK, r.Pages = time.Now().Unix(), len(pages)
+	save()
+	s.log.Info("Webseite eingelesen", "adresse", site, "seiten", len(pages))
+}
+
+// --- API: Vorschlag zu einer Mail ----------------------------------------------------
+
+func (s *Server) aiView(ctx context.Context, m *store.Message, f *store.Folder) map[string]any {
+	c := s.aiConfig(ctx)
+	out := map[string]any{"enabled": c.Enabled, "status": ""}
+	if !c.Enabled || m.MessageID == "" {
+		return out
+	}
+	d, err := s.st.AIDraft(ctx, f.AccountID, m.MessageID)
+	if err != nil {
+		return out
+	}
+	out["status"] = d.Status
+	out["category"] = d.Category
+	out["categoryLabel"] = ai.Categories[d.Category]
+	out["draft"] = d.Draft
+	out["gaps"] = ai.OpenGaps(d.Draft)
+	out["note"] = d.Note
+	out["model"] = d.Model
+	out["seconds"] = d.Seconds
+	out["updatedAt"] = d.UpdatedAt
+	if d.Status == store.AIWaiting {
+		out["position"] = s.st.AIQueuePosition(ctx, f.AccountID, m.MessageID)
+	}
+	if d.Info != "" {
+		var in aiInfo
+		if json.Unmarshal([]byte(d.Info), &in) == nil {
+			out["info"] = in
+		}
+	}
+	return out
+}
+
+func (s *Server) handleMessageAI(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "ungültige ID")
+		return
+	}
+	m, f, err := s.allowedMessage(r, id)
+	if err != nil {
+		httpError(w, http.StatusNotFound, "Nachricht nicht gefunden")
+		return
+	}
+	writeJSON(w, s.aiView(r.Context(), m, f))
+}
+
+func (s *Server) handleRequestAI(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "ungültige ID")
+		return
+	}
+	m, f, err := s.allowedMessage(r, id)
+	if err != nil {
+		httpError(w, http.StatusNotFound, "Nachricht nicht gefunden")
+		return
+	}
+	ctx := r.Context()
+	if !s.aiConfig(ctx).Enabled {
+		httpError(w, http.StatusBadRequest, "Der KI-Assistent ist nicht eingeschaltet.")
+		return
+	}
+	if m.MessageID == "" {
+		httpError(w, http.StatusBadRequest, "Diese Mail hat keine Message-ID – dafür ist kein Vorschlag möglich.")
+		return
+	}
+	if m.Phish >= risk.Likely {
+		httpError(w, http.StatusBadRequest, "Bei Phishing-Verdacht gibt es keinen Vorschlag.")
+		return
+	}
+	if err := s.st.RequestAIDraft(ctx, f.AccountID, m.MessageID, m.ID); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.aiWake()
+	writeJSON(w, s.aiView(ctx, m, f))
+}
+
+// --- Hotel-Infos -----------------------------------------------------------------
+
+func (s *Server) handleFacts(w http.ResponseWriter, r *http.Request) {
+	fs, err := s.st.Facts(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if fs == nil {
+		fs = []store.Fact{}
+	}
+	writeJSON(w, fs)
+}
+
+func (s *Server) handleSaveFact(w http.ResponseWriter, r *http.Request) {
+	var in store.Fact
+	if err := readJSON(w, r, &in, 16384); err != nil {
+		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
+		return
+	}
+	in.Category = strings.TrimSpace(in.Category)
+	in.Title = strings.TrimSpace(in.Title)
+	in.Content = strings.TrimSpace(in.Content)
+	switch {
+	case in.Title == "" || in.Content == "":
+		httpError(w, http.StatusBadRequest, "Bitte Stichwort und Information angeben.")
+		return
+	case utf8.RuneCountInString(in.Category) > 60 || utf8.RuneCountInString(in.Title) > 100 || utf8.RuneCountInString(in.Content) > 2000:
+		httpError(w, http.StatusBadRequest, "Zu lang: Bereich höchstens 60, Stichwort 100, Information 2000 Zeichen.")
+		return
+	case hasCtl(in.Category) || hasCtl(in.Title):
+		httpError(w, http.StatusBadRequest, "ungültige Zeichen")
+		return
+	}
+	ctx := r.Context()
+	if in.ID == 0 {
+		if all, err := s.st.Facts(ctx); err == nil && len(all) >= maxFacts {
+			httpError(w, http.StatusBadRequest, fmt.Sprintf("Höchstens %d Hotel-Infos.", maxFacts))
+			return
+		}
+	}
+	id, err := s.st.SaveFact(ctx, &in, userFrom(r).ID)
+	if errors.Is(err, store.ErrNotFound) {
+		httpError(w, http.StatusNotFound, "Eintrag nicht gefunden")
+		return
+	} else if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.st.Audit(ctx, userFrom(r).ID, "fact.save", in.Title, s.clientIP(r))
+	writeJSON(w, map[string]any{"id": id})
+}
+
+func (s *Server) handleDeleteFact(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		httpError(w, http.StatusBadRequest, "ungültige ID")
+		return
+	}
+	if err := s.st.DeleteFact(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+		httpError(w, http.StatusNotFound, "Eintrag nicht gefunden")
+		return
+	} else if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.st.Audit(r.Context(), userFrom(r).ID, "fact.delete", fmt.Sprintf("#%d", id), s.clientIP(r))
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+// --- Einstellungen ----------------------------------------------------------------
+
+func (s *Server) handleAISettings(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	stats, _ := s.st.AIStats(ctx)
+	pages, chunks, _ := s.st.SiteStats(ctx)
+	list, _ := s.st.SitePages(ctx, 300)
+	s.ai.mu.Lock()
+	running := s.ai.siteRunning
+	s.ai.mu.Unlock()
+	if list == nil {
+		list = []string{}
+	}
+	writeJSON(w, map[string]any{"config": s.aiConfig(ctx), "stats": stats,
+		"site": map[string]any{"result": s.siteResult(ctx), "running": running, "pages": pages, "chunks": chunks, "list": list}})
+}
+
+var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
+
+// checkOllamaURL: http(s)-Adresse mit Rechnername, ohne Zugangsdaten und Pfad.
+func checkOllamaURL(raw string) (string, error) {
+	u, err := ai.ParseStart(raw)
+	if err != nil || u.RawQuery != "" || (u.Path != "/" && u.Path != "") {
+		return "", errors.New("Adresse von Ollama: z. B. http://ollama:11434")
+	}
+	return strings.TrimSuffix(u.String(), "/"), nil
+}
+
+func (s *Server) handleSaveAI(w http.ResponseWriter, r *http.Request) {
+	var in aiConfig
+	if err := readJSON(w, r, &in, 16384); err != nil {
+		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
+		return
+	}
+	bad := func(msg string) { httpError(w, http.StatusBadRequest, msg) }
+	var err error
+	if in.URL, err = checkOllamaURL(in.URL); err != nil {
+		bad(err.Error())
+		return
+	}
+	in.Model = strings.TrimSpace(in.Model)
+	if !modelRe.MatchString(in.Model) {
+		bad("Bitte den Namen des Modells angeben, z. B. qwen2.5:3b")
+		return
+	}
+	if in.Address != "du" {
+		in.Address = "Sie"
+	}
+	in.Tone = strings.TrimSpace(in.Tone)
+	if utf8.RuneCountInString(in.Tone) > 800 {
+		bad("Hinweise zum Stil: höchstens 800 Zeichen.")
+		return
+	}
+	if in.MaxAgeDays < 1 || in.MaxAgeDays > 30 {
+		bad("Automatisch bearbeiten: 1 bis 30 Tage.")
+		return
+	}
+	in.SiteURL = strings.TrimSpace(in.SiteURL)
+	if in.SiteURL != "" {
+		u, err := ai.ParseStart(in.SiteURL)
+		if err != nil {
+			bad(err.Error())
+			return
+		}
+		in.SiteURL = u.String()
+	}
+	ctx := r.Context()
+	old := s.aiConfig(ctx)
+	b, _ := json.Marshal(in)
+	if err := s.st.SetSetting(ctx, SettingAI, string(b)); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.st.Audit(ctx, userFrom(r).ID, "settings.ai", fmt.Sprintf("an=%v auto=%v modell=%s", in.Enabled, in.Auto, in.Model), s.clientIP(r))
+	// neue Webseite: gleich einlesen
+	if in.Enabled && in.SiteURL != "" && in.SiteURL != old.SiteURL {
+		s.startCrawl(ctx, in.SiteURL)
+	}
+	s.aiWake()
+	s.handleAISettings(w, r)
+}
+
+func (s *Server) handleTestAI(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		URL   string `json:"url"`
+		Model string `json:"model"`
+	}
+	if err := readJSON(w, r, &in, 4096); err != nil {
+		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
+		return
+	}
+	u, err := checkOllamaURL(in.URL)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	models, err := (&ai.Client{BaseURL: u, HTTP: s.ai.http}).Models(ctx)
+	if err != nil {
+		httpError(w, http.StatusBadGateway, aiErrorText(err))
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "models": models, "hasModel": ai.HasModel(models, strings.TrimSpace(in.Model))})
+}
+
+func (s *Server) handleCrawlSite(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	c := s.aiConfig(ctx)
+	if c.SiteURL == "" {
+		httpError(w, http.StatusBadRequest, "Bitte zuerst die Adresse der Webseite speichern.")
+		return
+	}
+	if !s.startCrawl(ctx, c.SiteURL) {
+		httpError(w, http.StatusConflict, "Die Webseite wird gerade eingelesen.")
+		return
+	}
+	s.st.Audit(ctx, userFrom(r).ID, "ai.site", c.SiteURL, s.clientIP(r))
+	s.handleAISettings(w, r)
+}

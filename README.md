@@ -47,6 +47,7 @@ kein Node.js. Starten, im Browser einrichten, fertig.
 - **Freischaltung**: Neue Mitarbeiter sehen Firmenpostfächer erst nach Freigabe durch einen Administrator
 - **Eigene Postfächer** je Mitarbeiter – nur für den Besitzer sichtbar
 - **Anmeldung über Authelia** (OpenID Connect, Zwei-Faktor) für den sicheren Zugriff aus dem Internet
+- **KI-Assistent** (lokal mit Ollama): ordnet Gästemails ein und schreibt Antwortvorschläge aus Hotel-Infos und Webseite – gesendet wird nie automatisch
 - **Anmeldung mit PIN im Hotelnetz**: Namen wählen, PIN eingeben – gilt nur im eigenen Netz, von außen weiter Authelia
 - **Automatische Abmeldung** nach Inaktivität: zentral vorgegeben, pro Mitarbeiter kürzer einstellbar
 - Eigener Name, Logo und Farben; hell/dunkel; Port und Abruf-Intervall in der Oberfläche änderbar

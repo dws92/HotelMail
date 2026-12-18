@@ -620,3 +620,25 @@ a.btn:hover { background: var(--hover); }
 .ok-line { color: var(--ok-fg); background: var(--ok-bg); padding: 6px 10px; border-radius: 4px; }
 .busy-line { color: var(--warn-fg); background: var(--warn-bg); padding: 6px 10px; border-radius: 4px; }
 .pw-fields input, .pw-fields select { width: 100%; min-width: 0; box-sizing: border-box; }
+
+/* KI-Vorschlag über der Mail */
+.ai-box { border-bottom: 1px solid var(--line); background: var(--side); }
+.ai-box.collapsed .ai-body { display: none; }
+.ai-box .chev { color: var(--muted); transition: transform .15s; }
+.ai-box.collapsed .chev { transform: rotate(-90deg); }
+.ai-body { padding: 0 14px 10px; }
+.ai-body p { margin: 4px 0; }
+.ai-draft { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; max-height: 14em; overflow: auto; font-size: .95em; }
+.ai-draft mark { background: #ffe58a; color: #1d2125; border-radius: 3px; padding: 0 2px; }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.ai-cat { font-size: .8em; padding: 1px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-ink); border: 1px solid var(--accent-line); }
+.ai-src { font-size: .85em; }
+.ai-site-pages { max-height: 14em; overflow: auto; font-size: .9em; }
+
+/* Hotel-Infos */
+.fact-group h3 { margin: 18px 0 6px; }
+.fact { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.fact-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fact-text > div:first-of-type { white-space: pre-wrap; }
+.fact-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.ai-box .team-title { white-space: nowrap; }
