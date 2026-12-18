@@ -25,6 +25,7 @@ type User struct {
 	OIDCSub     string `json:"-"`           // Konto-ID beim Anmeldedienst (Authelia), "" = nicht verknüpft
 	IdleMinutes int    `json:"idleMinutes"` // eigene Zeit bis zur Abmeldung, 0 = Vorgabe der Firma
 	HasPIN      bool   `json:"hasPin"`      // PIN für die Anmeldung im Hotelnetz gesetzt
+	HasPassword bool   `json:"hasPassword"` // ohne Passwort: Anmeldung nur mit PIN im Hotelnetz
 	// SessionLocal: die aktuelle Sitzung wurde mit PIN im Hotelnetz begonnen
 	// (nur bei Benutzern aus SessionUser gesetzt).
 	SessionLocal bool `json:"-"`
@@ -69,6 +70,7 @@ func (s *Store) scanUser(row *sql.Row) (*User, error) {
 		return nil, ErrNotFound
 	}
 	u.HasPIN = u.pinHash != ""
+	u.HasPassword = u.pwHash != ""
 	return u, err
 }
 

@@ -36,12 +36,13 @@ type AdminUser struct {
 	LastSeen   int64 `json:"lastSeen"`
 	OIDCLinked bool  `json:"oidcLinked"` // mit Authelia-Konto verknüpft
 	PIN        bool  `json:"pin"`        // PIN für das Hotelnetz gesetzt
+	Password   bool  `json:"password"`   // Passwort gesetzt (ohne: nur PIN im Hotelnetz)
 	Accounts   int   `json:"accounts"`   // freigeschaltete Firmenpostfächer
 }
 
 func (s *Store) ListUsersAdmin(ctx context.Context) ([]AdminUser, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT u.id,u.username,u.display_name,u.role,u.disabled,u.position,u.phone,u.email,u.created_at,
-		COALESCE((SELECT max(last_seen) FROM sessions WHERE user_id=u.id),0), u.oidc_sub<>'', u.pin_hash<>'',
+		COALESCE((SELECT max(last_seen) FROM sessions WHERE user_id=u.id),0), u.oidc_sub<>'', u.pin_hash<>'', u.pw_hash<>'',
 		(SELECT count(*) FROM account_users au JOIN accounts a ON a.id=au.account_id WHERE au.user_id=u.id AND a.owner_id IS NULL)
 		FROM users u ORDER BY u.disabled, u.display_name COLLATE NOCASE`)
 	if err != nil {
@@ -51,7 +52,7 @@ func (s *Store) ListUsersAdmin(ctx context.Context) ([]AdminUser, error) {
 	var out []AdminUser
 	for rows.Next() {
 		var u AdminUser
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.CreatedAt, &u.LastSeen, &u.OIDCLinked, &u.PIN, &u.Accounts); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.CreatedAt, &u.LastSeen, &u.OIDCLinked, &u.PIN, &u.Password, &u.Accounts); err != nil {
 			return nil, err
 		}
 		out = append(out, u)

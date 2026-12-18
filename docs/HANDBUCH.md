@@ -561,8 +561,12 @@ gibt es weder die Namensliste noch die PIN; dort gilt weiter Authelia bzw. das P
    (192.168.x.x, 10.x.x.x, 172.16–31.x.x). **Das Gäste-WLAN darf nicht dazugehören.**
    Die Seite zeigt, welche Adresse HotelMail für den eigenen Rechner sieht. Zur Probe einmal vom
    Handy ohne WLAN aufrufen: dort darf keine Namensliste erscheinen.
-2. PINs vergeben: unter „Benutzer“ (z. B. die erste PIN für neue Kollegen) oder von jedem selbst
-   unter „Mein Profil“. 6–12 Ziffern; einfache Folgen wie 123456, 111111 oder 121212 werden abgelehnt.
+2. PINs vergeben: neue Kollegen gleich beim Anlegen unter „Benutzer“ (Feld „PIN für das Hotelnetz“),
+   bestehende unter „Benutzer → Bearbeiten“ oder jeder selbst unter „Mein Profil“. 6–12 Ziffern;
+   einfache Folgen wie 123456, 111111 oder 121212 werden abgelehnt. Wer **nur mit PIN** (ohne Passwort)
+   angelegt wird, steht sofort in der Namensliste, kann sich aber ausschließlich im Hotelnetz anmelden
+   (in der Benutzerliste „nur Hotelnetz“). Ein Passwort kann er später unter „Mein Profil“ selbst
+   festlegen, oder die Verwaltung setzt eines.
 3. Optional: kürzere automatische Abmeldung nach PIN-Anmeldung (Vorschlag 15 Minuten) und ob auch
    Administratoren die PIN nutzen dürfen (standardmäßig nicht).
 

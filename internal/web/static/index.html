@@ -162,9 +162,9 @@
       </form>
 
       <form id="password-form" class="set-form">
-        <h2>Passwort ändern</h2>
-        <p class="hint">Mindestens 10 Zeichen. Danach werden Sie auf allen anderen Geräten abgemeldet.</p>
-        <label>Bisheriges Passwort<input name="old" type="password" autocomplete="current-password" required></label>
+        <h2 id="password-title">Passwort ändern</h2>
+        <p class="hint" id="password-hint">Mindestens 10 Zeichen. Danach werden Sie auf allen anderen Geräten abgemeldet.</p>
+        <label id="password-old-row">Bisheriges Passwort<input name="old" type="password" autocomplete="current-password" required></label>
         <label>Neues Passwort<input name="new" type="password" autocomplete="new-password" minlength="10" required></label>
         <label>Neues Passwort wiederholen<input name="new2" type="password" autocomplete="new-password" minlength="10" required></label>
         <p id="password-error" class="error" hidden></p>
@@ -377,7 +377,12 @@
           <label>Direkte E-Mail (optional)<input name="email" type="email"></label>
           <label>Rolle<select name="role"><option value="user">Mitarbeiter</option><option value="admin">Administrator</option></select></label>
         </div>
-        <label id="user-pw-row">Passwort (mind. 10 Zeichen)<input name="password" type="password" autocomplete="new-password" minlength="10"></label>
+        <div class="grid2" id="user-pw-row">
+          <label>Passwort (mind. 10 Zeichen)<input name="password" type="password" autocomplete="new-password" minlength="10"></label>
+          <label>PIN für das Hotelnetz (6–12 Ziffern)<input name="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
+        </div>
+        <p class="hint" id="user-pw-hint">Mindestens eins von beiden. Nur mit PIN (ohne Passwort) kann sich der Mitarbeiter ausschließlich im
+          Hotelnetz anmelden und steht dort sofort in der Namensliste der Anmeldeseite.</p>
         <label class="check" id="user-disabled-row" hidden><input type="checkbox" name="disabled"> Gesperrt (kann sich nicht mehr anmelden)</label>
         <fieldset>
           <legend>Zugriff auf Postfächer</legend>

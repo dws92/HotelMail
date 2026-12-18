@@ -47,9 +47,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.st.UserByName(r.Context(), userKey)
 	ok := false
-	if err == nil {
+	if err == nil && u.PasswordHash() != "" {
 		ok, _ = auth.VerifyPassword(req.Password, u.PasswordHash())
-	} else {
+	} else { // unbekannt oder ohne Passwort (nur PIN im Hotelnetz)
 		auth.BurnTime(req.Password) // gleiche Antwortzeit wie bei existierendem Benutzer
 	}
 	if !ok || u.Disabled {

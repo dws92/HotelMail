@@ -155,7 +155,7 @@ func (s *Server) handleOwnPassword(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusTooManyRequests, "Zu viele Fehlversuche – bitte 15 Minuten warten.")
 		return
 	}
-	if ok, _ := auth.VerifyPassword(in.Old, u.PasswordHash()); !ok {
+	if ok, _ := auth.VerifyPassword(in.Old, u.PasswordHash()); !ok && u.PasswordHash() != "" {
 		s.userLim.Fail(key)
 		httpError(w, http.StatusForbidden, "Bisheriges Passwort ist falsch")
 		return
@@ -198,6 +198,7 @@ type userIn struct {
 	Role        string   `json:"role"`
 	Disabled    bool     `json:"disabled"`
 	Password    string   `json:"password"`
+	PIN         string   `json:"pin"` // beim Anlegen: PIN fürs Hotelnetz (dann ist das Passwort freiwillig)
 	Position    string   `json:"position"`
 	Phone       string   `json:"phone"`
 	Email       string   `json:"email"`
@@ -240,10 +241,24 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	hash, err := auth.HashPassword(in.Password)
-	if err != nil {
-		httpError(w, http.StatusBadRequest, err.Error())
+	// Ohne Passwort nur mit PIN: so ein Benutzer kann sich ausschließlich im Hotelnetz anmelden.
+	if in.Password == "" && in.PIN == "" {
+		httpError(w, http.StatusBadRequest, "Bitte ein Passwort oder eine PIN angeben.")
 		return
+	}
+	var hash, pinHash string
+	var err error
+	if in.Password != "" {
+		if hash, err = auth.HashPassword(in.Password); err != nil {
+			httpError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if in.PIN != "" {
+		if pinHash, err = auth.HashPIN(in.PIN); err != nil {
+			httpError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if _, err := s.st.UserByName(r.Context(), in.Username); err == nil {
 		httpError(w, http.StatusConflict, "Diesen Benutzernamen gibt es schon")
@@ -260,6 +275,12 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.AccountIDs != nil {
 		if err := s.st.SetUserAccounts(r.Context(), id, *in.AccountIDs); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if pinHash != "" {
+		if err := s.st.SetPIN(r.Context(), id, pinHash); err != nil {
 			s.internalError(w, r, err)
 			return
 		}

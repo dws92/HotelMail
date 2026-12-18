@@ -248,3 +248,57 @@ func TestTrustedClientAddr(t *testing.T) {
 		t.Fatal("direkte Verbindung aus dem Hotelnetz nicht erkannt")
 	}
 }
+
+// Neue Mitarbeiter direkt mit PIN anlegen: ohne Passwort nur im Hotelnetz, sofort in der Namensliste.
+func TestCreateUserWithPIN(t *testing.T) {
+	e, _ := pinEnv(t)
+	a := e.client(t)
+	a.loginAs("anna")
+	if code, _ := a.doFrom(hotelIP, "POST", "/api/admin/users", `{"username":"lena","displayName":"Lena Küche","role":"user"}`); code != 400 {
+		t.Fatalf("ohne Passwort und PIN angelegt: %d", code)
+	}
+	if code, _ := a.doFrom(hotelIP, "POST", "/api/admin/users", `{"username":"lena","displayName":"Lena Küche","role":"user","pin":"123456"}`); code != 400 {
+		t.Fatalf("schwache PIN angenommen: %d", code)
+	}
+	code, body := a.doFrom(hotelIP, "POST", "/api/admin/users", `{"username":"lena","displayName":"Lena Küche","role":"user","pin":"739104"}`)
+	if code != 200 {
+		t.Fatalf("Anlegen mit PIN: %d %s", code, body)
+	}
+	var created struct{ ID int64 }
+	json.Unmarshal([]byte(body), &created)
+
+	// sofort in der Liste im Hotelnetz
+	c := e.client(t)
+	if _, body := c.doFrom(hotelIP, "GET", "/api/login/users", ""); !strings.Contains(body, "Lena Küche") {
+		t.Fatalf("nicht in der Namensliste: %s", body)
+	}
+	// Passwort-Anmeldung geht nicht (auch nicht mit leerem Passwort)
+	for _, pw := range []string{"", "irgendwas-langes"} {
+		if code, _ := c.doFrom(internetIP, "POST", "/api/login", `{"username":"lena","password":"`+pw+`"}`); code != 401 {
+			t.Fatalf("Passwort-Anmeldung ohne Passwort: %d", code)
+		}
+	}
+	// PIN im Hotelnetz geht
+	login := `{"userId":` + strconv.FormatInt(created.ID, 10) + `,"pin":"739104"}`
+	if code, _ := c.doFrom(hotelIP, "POST", "/api/login/pin", login); code != 200 {
+		t.Fatalf("PIN-Anmeldung: %d", code)
+	}
+	if _, body := c.doFrom(hotelIP, "GET", "/api/me", ""); !strings.Contains(body, `"hasPassword":false`) {
+		t.Fatalf("me: %s", body)
+	}
+	// eigenes Passwort festlegen ohne bisheriges
+	if code, body := c.doFrom(hotelIP, "POST", "/api/password", `{"old":"","new":"lena-neues-passwort"}`); code != 200 {
+		t.Fatalf("Passwort festlegen: %d %s", code, body)
+	}
+	c2 := e.client(t)
+	if code, _ := c2.doFrom(internetIP, "POST", "/api/login", `{"username":"lena","password":"lena-neues-passwort"}`); code != 200 {
+		t.Fatalf("Anmeldung mit neuem Passwort: %d", code)
+	}
+	// jetzt ist das bisherige Passwort Pflicht
+	if code, _ := c2.doFrom(internetIP, "POST", "/api/password", `{"old":"","new":"noch-ein-passwort"}`); code != 403 {
+		t.Fatalf("Passwort ohne altes geändert: %d", code)
+	}
+	if _, body := a.doFrom(hotelIP, "GET", "/api/admin/users", ""); !strings.Contains(body, `"password":true`) {
+		t.Fatalf("Verwaltung: %s", body)
+	}
+}

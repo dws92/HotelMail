@@ -2573,6 +2573,7 @@ function openProfile() {
   $("#profile-error").hidden = true;
   $("#password-form").reset();
   $("#password-error").hidden = true;
+  fillPasswordForm();
   fillIdleForm();
   fillPinForm();
 }
@@ -3164,6 +3165,17 @@ for (const b of document.querySelectorAll(".set-nav [data-tab]")) b.addEventList
 $("#set-nav-open").addEventListener("click", () => { $("#settings-view").classList.add("show-nav"); $(".set-nav").scrollTop = 0; });
 for (const b of document.querySelectorAll("#user-menu [data-open]")) b.addEventListener("click", () => openSettings(b.dataset.open));
 
+// Mitarbeiter, die nur mit PIN angelegt wurden, können hier ein Passwort festlegen
+// (dann auch Anmeldung von außen möglich, sofern dort Passwörter erlaubt sind).
+function fillPasswordForm() {
+  const has = state.me.hasPassword !== false;
+  $("#password-old-row").hidden = !has;
+  $("#password-form").old.required = has;
+  $("#password-title").textContent = has ? "Passwort ändern" : "Passwort festlegen";
+  $("#password-hint").textContent = has ? "Mindestens 10 Zeichen. Danach werden Sie auf allen anderen Geräten abgemeldet."
+    : "Sie melden sich bisher nur mit PIN im Hotelnetz an. Mit einem Passwort (mindestens 10 Zeichen) geht es auch von außen.";
+}
+
 $("#password-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
@@ -3172,6 +3184,8 @@ $("#password-form").addEventListener("submit", async (e) => {
     if (f.new.value !== f.new2.value) throw new Error("Die neuen Passwörter stimmen nicht überein");
     await api("POST", "/api/password", { old: f.old.value, new: f.new.value });
     f.reset();
+    state.me.hasPassword = true;
+    fillPasswordForm();
     status("Passwort geändert – andere Geräte wurden abgemeldet");
   } catch (err) {
     $("#password-error").textContent = err.message;
@@ -3203,6 +3217,7 @@ async function openUsers() {
     h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "tag" }, "gesperrt") : "",
       u.oidcLinked ? h("span", { class: "tag", title: "Mit Authelia-Konto verknüpft" }, "Authelia") : "",
       u.pin ? h("span", { class: "tag", title: "Kann sich im Hotelnetz mit PIN anmelden" }, "PIN") : "",
+      !u.password && !u.oidcLinked ? h("span", { class: "tag", title: "Ohne Passwort – Anmeldung nur mit PIN im Hotelnetz" }, "nur Hotelnetz") : "",
       u.role !== "admin" && !u.accounts && adminAccounts.length
         ? h("span", { class: "tag waiting", title: "Sieht noch kein Firmenpostfach" }, "wartet auf Freischaltung") : ""),
     h("td", {}, fmtAgo(u.lastSeen)),
@@ -3248,7 +3263,7 @@ function fillUser(u) {
   f.disabled.disabled = self;
   $("#user-form-title").textContent = u ? `Benutzer bearbeiten: ${u.displayName}` : "Neuer Benutzer";
   $("#user-pw-row").hidden = !!u;
-  f.password.required = !u;
+  $("#user-pw-hint").hidden = !!u;
   $("#user-disabled-row").hidden = !u;
   $("#user-reset-form").hidden = !u;
   $("#user-reset-form").reset();
@@ -3283,7 +3298,10 @@ $("#user-form").addEventListener("submit", async (e) => {
   };
   try {
     if (id) await api("POST", `/api/admin/users/${id}`, body);
-    else await api("POST", "/api/admin/users", { ...body, username: f.username.value, password: f.password.value });
+    else {
+      if (!f.password.value && !f.pin.value) throw new Error("Bitte ein Passwort oder eine PIN angeben.");
+      await api("POST", "/api/admin/users", { ...body, username: f.username.value, password: f.password.value, pin: f.pin.value });
+    }
     state.users = await api("GET", "/api/users");
     await openUsers();
     status(id ? "Benutzer gespeichert" : "Benutzer angelegt");
@@ -3318,7 +3336,11 @@ $("#user-pin-form").addEventListener("submit", (e) => {
   setUserPin(pin);
 });
 $("#user-pin-remove").addEventListener("click", () => {
-  if (confirm("PIN dieses Benutzers entfernen?")) setUserPin("");
+  const u = adminUsers.find((x) => x.id === +$("#user-form").id.value);
+  const msg = u && !u.password && !u.oidcLinked
+    ? "Dieser Benutzer hat kein Passwort – ohne PIN kann er sich nicht mehr anmelden. PIN trotzdem entfernen?"
+    : "PIN dieses Benutzers entfernen?";
+  if (confirm(msg)) setUserPin("");
 });
 
 // --- Postfächer ---
