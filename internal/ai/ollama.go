@@ -57,7 +57,8 @@ func wrapNet(err error) error {
 // als JSON-Objekt (für die Einordnung).
 func (c *Client) Chat(ctx context.Context, msgs []Message, asJSON bool) (string, error) {
 	body := map[string]any{
-		"model": c.Model, "messages": msgs, "stream": false, "keep_alive": "30m",
+		// keine eigene Haltezeit: es gilt OLLAMA_KEEP_ALIVE des Ollama-Servers
+		"model": c.Model, "messages": msgs, "stream": false,
 		// num_predict begrenzt die Länge (und damit die Rechenzeit auf schwachen Rechnern)
 		"options": map[string]any{"temperature": 0.3, "num_ctx": 8192, "num_predict": 700},
 	}

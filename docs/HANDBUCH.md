@@ -621,7 +621,7 @@ services:
     volumes:
       - ./data:/root/.ollama
     environment:
-      - OLLAMA_KEEP_ALIVE=30m
+      - OLLAMA_KEEP_ALIVE=24h   # Modell bleibt im Speicher (schneller), braucht dauerhaft RAM
     networks:
       - default
       - hotelmail_default   # Netz des HotelMail-Projekts (Name in Container Manager → Netzwerk)
@@ -640,6 +640,16 @@ ollama pull qwen2.5:3b
 Modellwahl nach Arbeitsspeicher: **qwen2.5:3b** (etwa 3 GB RAM, gute deutsche Texte, Standard),
 **qwen2.5:7b** (etwa 6 GB RAM, deutlich besser, aber langsamer), **qwen2.5:1.5b** für Geräte mit wenig
 Speicher. Ohne Grafikkarte rechnet der Prozessor; das ist langsam, aber für Mails ausreichend.
+
+**Ollama auf einem Windows-Server** (statt auf der Synology, oft deutlich schneller): `OllamaSetup.exe`
+von ollama.com installieren, die App im Infobereich beenden und ihren Autostart entfernen. Als
+Systemvariablen `OLLAMA_HOST=0.0.0.0:11434`, `OLLAMA_MODELS` (z. B. `D:\Ollama\models`),
+`OLLAMA_KEEP_ALIVE=24h` und `OLLAMA_NUM_PARALLEL=1` setzen, dann `ollama pull qwen2.5:7b`. Läuft auf dem
+Server noch anderes (DNS, Domäne), die Kerne begrenzen: eine Datei `Modelfile` mit `FROM qwen2.5:7b` und
+`PARAMETER num_thread 4`, dann `ollama create qwen-hotel -f Modelfile` und in HotelMail `qwen-hotel`
+eintragen. `ollama.exe serve` als geplante Aufgabe „Beim Start“ unter SYSTEM einrichten und in der
+Windows-Firewall Port 11434 **nur für die Adresse der Synology** freigeben – Ollama hat keine Anmeldung.
+In HotelMail dann `http://<Server-IP>:11434` eintragen.
 
 **In HotelMail** (Einstellungen → KI-Assistent): einschalten, Adresse `http://ollama:11434` und Modell
 eintragen, „Verbindung testen“, Anrede (Sie/du) und Stil festlegen, die Adresse der Webseite eintragen und
