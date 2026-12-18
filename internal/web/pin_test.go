@@ -283,7 +283,7 @@ func TestCreateUserWithPIN(t *testing.T) {
 	if code, _ := c.doFrom(hotelIP, "POST", "/api/login/pin", login); code != 200 {
 		t.Fatalf("PIN-Anmeldung: %d", code)
 	}
-	if _, body := c.doFrom(hotelIP, "GET", "/api/me", ""); !strings.Contains(body, `"hasPassword":false`) {
+	if _, body := c.doFrom(hotelIP, "GET", "/api/me", ""); !strings.Contains(body, `"localOnly":true`) {
 		t.Fatalf("me: %s", body)
 	}
 	// eigenes Passwort festlegen ohne bisheriges
@@ -298,7 +298,7 @@ func TestCreateUserWithPIN(t *testing.T) {
 	if code, _ := c2.doFrom(internetIP, "POST", "/api/password", `{"old":"","new":"noch-ein-passwort"}`); code != 403 {
 		t.Fatalf("Passwort ohne altes geändert: %d", code)
 	}
-	if _, body := a.doFrom(hotelIP, "GET", "/api/admin/users", ""); !strings.Contains(body, `"password":true`) {
+	if _, body := a.doFrom(hotelIP, "GET", "/api/admin/users", ""); !strings.Contains(body, `"localOnly":false`) {
 		t.Fatalf("Verwaltung: %s", body)
 	}
 }

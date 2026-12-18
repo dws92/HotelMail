@@ -3168,7 +3168,7 @@ for (const b of document.querySelectorAll("#user-menu [data-open]")) b.addEventL
 // Mitarbeiter, die nur mit PIN angelegt wurden, können hier ein Passwort festlegen
 // (dann auch Anmeldung von außen möglich, sofern dort Passwörter erlaubt sind).
 function fillPasswordForm() {
-  const has = state.me.hasPassword !== false;
+  const has = !state.me.localOnly;
   $("#password-old-row").hidden = !has;
   $("#password-form").old.required = has;
   $("#password-title").textContent = has ? "Passwort ändern" : "Passwort festlegen";
@@ -3184,7 +3184,7 @@ $("#password-form").addEventListener("submit", async (e) => {
     if (f.new.value !== f.new2.value) throw new Error("Die neuen Passwörter stimmen nicht überein");
     await api("POST", "/api/password", { old: f.old.value, new: f.new.value });
     f.reset();
-    state.me.hasPassword = true;
+    state.me.localOnly = false;
     fillPasswordForm();
     status("Passwort geändert – andere Geräte wurden abgemeldet");
   } catch (err) {
@@ -3217,7 +3217,7 @@ async function openUsers() {
     h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "tag" }, "gesperrt") : "",
       u.oidcLinked ? h("span", { class: "tag", title: "Mit Authelia-Konto verknüpft" }, "Authelia") : "",
       u.pin ? h("span", { class: "tag", title: "Kann sich im Hotelnetz mit PIN anmelden" }, "PIN") : "",
-      !u.password && !u.oidcLinked ? h("span", { class: "tag", title: "Ohne Passwort – Anmeldung nur mit PIN im Hotelnetz" }, "nur Hotelnetz") : "",
+      u.localOnly && !u.oidcLinked ? h("span", { class: "tag", title: "Ohne Passwort – Anmeldung nur mit PIN im Hotelnetz" }, "nur Hotelnetz") : "",
       u.role !== "admin" && !u.accounts && adminAccounts.length
         ? h("span", { class: "tag waiting", title: "Sieht noch kein Firmenpostfach" }, "wartet auf Freischaltung") : ""),
     h("td", {}, fmtAgo(u.lastSeen)),
@@ -3337,7 +3337,7 @@ $("#user-pin-form").addEventListener("submit", (e) => {
 });
 $("#user-pin-remove").addEventListener("click", () => {
   const u = adminUsers.find((x) => x.id === +$("#user-form").id.value);
-  const msg = u && !u.password && !u.oidcLinked
+  const msg = u && u.localOnly && !u.oidcLinked
     ? "Dieser Benutzer hat kein Passwort – ohne PIN kann er sich nicht mehr anmelden. PIN trotzdem entfernen?"
     : "PIN dieses Benutzers entfernen?";
   if (confirm(msg)) setUserPin("");
