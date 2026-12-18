@@ -37,8 +37,9 @@ const (
 	SettingAI     = "ai"      // JSON: aiConfig
 	SettingAISite = "ai_site" // JSON: siteResult (letztes Einlesen der Webseite)
 
-	factBudget    = 2500 // Zeichen Hotel-Infos im Prompt
-	siteBudget    = 3000 // Zeichen Webseite im Prompt
+	factBudget    = 2000 // Zeichen Hotel-Infos im Prompt
+	siteBudget    = 2000 // Zeichen Webseite im Prompt (kürzer = schneller auf schwachen Rechnern)
+	historyMails  = 3    // frühere Mails des Gesprächs im Prompt
 	maxFacts      = 500
 	siteChunkSize = 900
 )
@@ -308,7 +309,7 @@ func (s *Server) aiProcess(ctx context.Context, c aiConfig, job *store.AIJob) (*
 	draft, err := cl.Chat(ctx, ai.DraftPrompt(ai.DraftInput{
 		Hotel: s.brand(ctx).Name, Address: c.Address, Tone: c.Tone,
 		Subject: m.Subject, FromName: m.FromName, FromAddr: m.FromAddr, Body: body,
-		Class: cls, Facts: facts, Snippets: snips, Today: now,
+		Class: cls, Facts: facts, Snippets: snips, History: s.aiHistory(ctx, m, f), Today: now,
 	}), false)
 	if err != nil {
 		return nil, err
@@ -675,4 +676,45 @@ func (s *Server) handleCrawlSite(w http.ResponseWriter, r *http.Request) {
 	}
 	s.st.Audit(ctx, userFrom(r).ID, "ai.site", c.SiteURL, s.clientIP(r))
 	s.handleAISettings(w, r)
+}
+
+// aiHistory liest die letzten früheren Mails desselben Gesprächs – nur aus demselben
+// Postfach (keine Inhalte aus Postfächern anderer Mitarbeiter).
+func (s *Server) aiHistory(ctx context.Context, m *store.Message, f *store.Folder) []ai.Turn {
+	thread, err := s.st.Thread(ctx, m)
+	if err != nil {
+		return nil
+	}
+	acc, _ := s.st.Account(ctx, f.AccountID)
+	var earlier []*store.Message
+	for _, x := range thread {
+		if x.Key() != m.Key() && x.Date <= m.Date {
+			earlier = append(earlier, x)
+		}
+	}
+	if len(earlier) > historyMails {
+		earlier = earlier[len(earlier)-historyMails:]
+	}
+	var out []ai.Turn
+	for _, x := range earlier {
+		xf, err := s.st.Folder(ctx, x.FolderID)
+		if err != nil || xf.AccountID != f.AccountID {
+			continue
+		}
+		raw, err := s.rawMessage(ctx, x, xf, "ki-verlauf")
+		if err != nil {
+			continue
+		}
+		p, err := mailparse.Parse(raw)
+		if err != nil {
+			continue
+		}
+		text := p.Text
+		if strings.TrimSpace(text) == "" && p.HTML != "" {
+			text = mailparse.HTMLToText(p.HTML)
+		}
+		hotel := xf.SpecialUse == "\\Sent" || (acc != nil && acc.Email != "" && strings.EqualFold(x.FromAddr, acc.Email))
+		out = append(out, ai.Turn{FromHotel: hotel, Date: time.Unix(x.Date, 0), Text: ai.StripQuoted(text)})
+	}
+	return out
 }

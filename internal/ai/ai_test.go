@@ -198,3 +198,41 @@ func TestChunks(t *testing.T) {
 		}
 	}
 }
+
+// Fall aus der Praxis: Grußformel mitten im Text, Lücke dahinter.
+func TestCleanDraftClosingBeforeGap(t *testing.T) {
+	in := "Guten Tag Frau Muster,\n\nvielen Dank für die Zwischeninfo.\n\nHerzliche Grüße,\n\n[bitte prüfen: Verfügbarkeit Zimmer]"
+	want := "Guten Tag Frau Muster,\n\nvielen Dank für die Zwischeninfo.\n\n[bitte prüfen: Verfügbarkeit Zimmer]"
+	if got := CleanDraft(in); got != want {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestDraftPromptHistoryAndRole(t *testing.T) {
+	day := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	msgs := DraftPrompt(DraftInput{Hotel: "Hotel Test", FromName: "Maren Gast", Body: "Wir haben 15 Zusagen.",
+		History: []Turn{
+			{Date: day.AddDate(0, 0, -20), Text: "Ich frage einen Tagungsraum für 20 Personen am 14.01.2027 an."},
+			{FromHotel: true, Date: day.AddDate(0, 0, -19), Text: "Anbei unser Angebot."},
+		}, Today: day})
+	sys, user := msgs[0].Content, msgs[1].Content
+	if !strings.Contains(sys, "ANTWORT DES HOTELS") || !strings.Contains(sys, "Gib die Mail des Gastes NICHT wieder") {
+		t.Fatal("Rolle fehlt im Prompt")
+	}
+	if !strings.Contains(user, "<verlauf>") || !strings.Contains(user, "--- Gast, 28.11.2026 ---") || !strings.Contains(user, "--- Hotel, 29.11.2026 ---") ||
+		strings.Index(user, "Tagungsraum") > strings.Index(user, "Angebot") {
+		t.Fatalf("Verlauf fehlt oder falsch sortiert:\n%s", user)
+	}
+	if !strings.Contains(user, "Antwort des Hotels an Maren Gast") {
+		t.Fatal("Schlussanweisung fehlt")
+	}
+	// zu langer Verlauf: die neuesten Mails bleiben
+	var long []Turn
+	for i := 0; i < 10; i++ {
+		long = append(long, Turn{Date: day.AddDate(0, 0, i-10), Text: strings.Repeat("x", 800) + fmt.Sprint(i)})
+	}
+	h := historyText(long)
+	if len(h) > maxHistory || !strings.Contains(h, "x9") || strings.Contains(h, "x0\n") {
+		t.Fatalf("Verlauf gekürzt falsch: %d", len(h))
+	}
+}

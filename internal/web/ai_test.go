@@ -272,3 +272,44 @@ func TestAISiteCrawl(t *testing.T) {
 		t.Fatalf("Suche: %v %+v", err, found)
 	}
 }
+
+// Der Vorschlag kennt den bisherigen Gesprächsverlauf (aus demselben Postfach).
+func TestAIDraftUsesHistory(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	fo := &fakeOllama{}
+	ol := fo.start(t)
+	e.srv.ai.http = ol.Client()
+	first := "From: Maren Gast <maren@example.org>\r\nTo: info@hotel-test.de\r\nSubject: Tagungsraum\r\nDate: " +
+		time.Now().Add(-48*time.Hour).Format(time.RFC1123Z) + "\r\nMessage-ID: <t1@example.org>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nIch frage einen Tagungsraum für 20 Personen am 14.01.2027 an.\r\n"
+	answer := "From: Hotel <info@hotel-test.de>\r\nTo: maren@example.org\r\nSubject: AW: Tagungsraum\r\nDate: " +
+		time.Now().Add(-24*time.Hour).Format(time.RFC1123Z) + "\r\nMessage-ID: <t2@hotel-test.de>\r\nIn-Reply-To: <t1@example.org>\r\nReferences: <t1@example.org>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nAnbei unser Angebot für den Seeblick-Saal.\r\n"
+	update := "From: Maren Gast <maren@example.org>\r\nTo: info@hotel-test.de\r\nSubject: AW: AW: Tagungsraum\r\nDate: " +
+		time.Now().Format(time.RFC1123Z) + "\r\nMessage-ID: <t3@example.org>\r\nIn-Reply-To: <t2@hotel-test.de>\r\nReferences: <t1@example.org> <t2@hotel-test.de>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nWir haben jetzt 15 Zusagen und melden uns im Januar.\r\n"
+	testutil.Append(t, e.admin, "INBOX", first)
+	testutil.Append(t, e.admin, "Gesendet", answer)
+	testutil.Append(t, e.admin, "INBOX", update)
+	e.resync(t)
+	e.st.SetSetting(ctx, SettingAI, `{"enabled":true,"auto":false,"url":"`+ol.URL+`","model":"qwen2.5:3b","maxAgeDays":3}`)
+	var id int64
+	for _, m := range messagesIn(t, e, "INBOX") {
+		if m.MessageID == "t3@example.org" || strings.Contains(m.MessageID, "t3@") {
+			id = m.ID
+		}
+	}
+	anna := e.client(t)
+	anna.loginAs("anna")
+	if code := anna.json("POST", "/api/messages/"+strconv.FormatInt(id, 10)+"/ai", "", nil); code != 200 {
+		t.Fatalf("Anfordern: %d", code)
+	}
+	if did, err := e.srv.aiStep(ctx, e.srv.aiConfig(ctx)); !did || err != nil {
+		t.Fatalf("Schritt: %v %v", did, err)
+	}
+	if len(fo.prompts) != 1 {
+		t.Fatalf("Prompts: %d", len(fo.prompts))
+	}
+	p := fo.prompts[0]
+	if !strings.Contains(p, "<verlauf>") || !strings.Contains(p, "14.01.2027") || !strings.Contains(p, "--- Hotel,") || !strings.Contains(p, "Seeblick-Saal") {
+		t.Fatalf("Verlauf fehlt im Prompt:\n%s", p)
+	}
+}

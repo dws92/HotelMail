@@ -58,11 +58,13 @@ func wrapNet(err error) error {
 func (c *Client) Chat(ctx context.Context, msgs []Message, asJSON bool) (string, error) {
 	body := map[string]any{
 		"model": c.Model, "messages": msgs, "stream": false, "keep_alive": "30m",
-		"options": map[string]any{"temperature": 0.3, "num_ctx": 8192},
+		// num_predict begrenzt die Länge (und damit die Rechenzeit auf schwachen Rechnern)
+		"options": map[string]any{"temperature": 0.3, "num_ctx": 8192, "num_predict": 700},
 	}
 	if asJSON {
 		body["format"] = "json"
 		body["options"].(map[string]any)["temperature"] = 0.1
+		body["options"].(map[string]any)["num_predict"] = 300
 	}
 	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url("/api/chat"), bytes.NewReader(b))
