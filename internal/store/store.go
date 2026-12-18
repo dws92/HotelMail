@@ -329,6 +329,11 @@ ALTER TABLE messages ADD COLUMN archive_id INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX messages_unarchived ON messages(folder_id, received DESC) WHERE archive_id = 0;
 CREATE INDEX messages_archive ON messages(archive_id) WHERE archive_id <> 0;
 `,
+	// 13: Anmeldung mit PIN im Hotelnetz (siehe web/pin.go)
+	`
+ALTER TABLE users ADD COLUMN pin_hash TEXT NOT NULL DEFAULT '';      -- Argon2id, '' = keine PIN
+ALTER TABLE sessions ADD COLUMN local INTEGER NOT NULL DEFAULT 0;    -- 1 = mit PIN im Hotelnetz angemeldet
+`,
 }
 
 func (s *Store) migrate() error {

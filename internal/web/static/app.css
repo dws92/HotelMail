@@ -619,3 +619,4 @@ a.btn:hover { background: var(--hover); }
 .service-state p { margin: 0 0 6px; }
 .ok-line { color: var(--ok-fg); background: var(--ok-bg); padding: 6px 10px; border-radius: 4px; }
 .busy-line { color: var(--warn-fg); background: var(--warn-bg); padding: 6px 10px; border-radius: 4px; }
+.pw-fields input, .pw-fields select { width: 100%; min-width: 0; box-sizing: border-box; }

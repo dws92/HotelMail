@@ -61,7 +61,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.userLim.Reset(userKey)
-	if err := s.startSession(w, r, u.ID); err != nil {
+	if err := s.startSession(w, r, u.ID, false); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -69,9 +69,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
-// startSession legt eine neue Sitzung an und setzt das Cookie.
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int64) error {
-	token, err := s.st.CreateSession(r.Context(), userID, s.clientIP(r), r.UserAgent())
+// startSession legt eine neue Sitzung an und setzt das Cookie. local=true:
+// mit PIN im Hotelnetz angemeldet (gilt nur im Hotelnetz, siehe pin.go).
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int64, local bool) error {
+	token, err := s.st.CreateSession(r.Context(), userID, s.clientIP(r), r.UserAgent(), local)
 	if err != nil {
 		return err
 	}
@@ -115,7 +116,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"user": u, "accounts": accs, "defaultTheme": s.defaultTheme(r), "brand": s.brand(ctx),
-		"idle": s.idleFor(ctx, u), "ownAccounts": s.ownAccountsAllowed(ctx)})
+		"idle": s.idleFor(ctx, u), "ownAccounts": s.ownAccountsAllowed(ctx), "localSession": u.SessionLocal})
 }
 
 // --- Ordner & Listen -------------------------------------------------------------

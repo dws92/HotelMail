@@ -27,6 +27,13 @@
 <section id="login-view" class="login" hidden>
   <form id="login-form" class="login-box" autocomplete="on" hidden>
     <h1 id="login-brand" class="login-brand">HotelMail</h1>
+    <!-- nur im Hotelnetz: Name wählen, PIN eingeben -->
+    <fieldset id="pin-fields" class="pw-fields" hidden disabled>
+      <label>Wer meldet sich an?<select name="pinUser" required></select></label>
+      <label>PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="off" required></label>
+      <button type="submit" class="primary">Anmelden</button>
+      <button type="button" id="pin-other" class="ghost">Mit Passwort oder Authelia anmelden</button>
+    </fieldset>
     <a id="sso-login" class="sso-button" href="/api/oidc/start" hidden>Mit Authelia anmelden</a>
     <div id="sso-or" class="sso-or" hidden><span>oder mit HotelMail-Passwort</span></div>
     <fieldset id="pw-fields" class="pw-fields">
@@ -76,6 +83,7 @@
         <button data-open="sicher">Sichere Absender</button>
         <button data-open="meinepostfaecher">Meine Postfächer</button>
         <div class="menu-sep"></div>
+        <button id="switch-user-btn" hidden>Benutzer wechseln</button>
         <button id="logout-btn">Abmelden</button>
       </div>
     </div>
@@ -122,7 +130,7 @@
       <button data-tab="postfaecher" class="admin-only">Postfächer</button>
       <button data-tab="system" class="admin-only">System &amp; Port</button>
       <button data-tab="absenderliste" class="admin-only">Bekannte Absender (Phishing-Schutz)</button>
-      <button data-tab="anmeldung" class="admin-only">Anmeldung (Authelia)</button>
+      <button data-tab="anmeldung" class="admin-only">Anmeldung (PIN, Authelia)</button>
       <button data-tab="archiv" class="admin-only">Mail-Archiv</button>
     </nav>
     <div class="set-body">
@@ -159,6 +167,19 @@
         <label>Neues Passwort wiederholen<input name="new2" type="password" autocomplete="new-password" minlength="10" required></label>
         <p id="password-error" class="error" hidden></p>
         <div class="actions"><button type="submit" class="primary">Passwort ändern</button></div>
+      </form>
+
+      <form id="pin-own-form" class="set-form">
+        <h2>PIN für das Hotelnetz</h2>
+        <p class="hint" id="pin-own-hint"></p>
+        <label id="pin-own-old-row">Bisherige PIN<input name="old" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
+        <label>Neue PIN (6–12 Ziffern)<input name="new" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
+        <label>Neue PIN wiederholen<input name="new2" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></label>
+        <p id="pin-own-error" class="error" hidden></p>
+        <div class="actions">
+          <button type="button" id="pin-own-remove" class="ghost" hidden>PIN entfernen</button>
+          <button type="submit" class="primary">PIN speichern</button>
+        </div>
       </form>
     </div>
 
@@ -375,6 +396,16 @@
         </div>
         <p class="hint">Der Benutzer wird auf allen Geräten abgemeldet.</p>
       </form>
+      <form id="user-pin-form" class="set-form" hidden>
+        <h3>PIN für das Hotelnetz</h3>
+        <p class="hint" id="user-pin-state"></p>
+        <div class="row">
+          <input name="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="Neue PIN (6–12 Ziffern)">
+          <button class="primary">Setzen</button>
+          <button type="button" id="user-pin-remove" class="ghost">Entfernen</button>
+        </div>
+        <p class="hint">Z. B. die erste PIN für neue Kollegen. Sie können sie danach unter „Mein Profil“ selbst ändern.</p>
+      </form>
     </div>
 
     <div class="set-panel" data-panel="postfaecher" hidden>
@@ -524,6 +555,21 @@
     </div>
 
     <div class="set-panel" data-panel="anmeldung" hidden>
+      <h2>Anmeldung im Hotelnetz mit PIN</h2>
+      <p class="hint">Im eigenen Netz wählen Mitarbeiter auf der Anmeldeseite ihren Namen aus einer Liste und geben ihre PIN ein –
+        ohne Authelia und ohne Passwort. Von außen gibt es weder die Liste noch die PIN; dort gilt die Anmeldung weiter unten.
+        Eine mit PIN begonnene Anmeldung gilt nur im Hotelnetz. Nach 5 falschen PINs ist der Zugang 15 Minuten gesperrt.
+        <b>Das Gäste-WLAN darf nicht zu diesen Netzen gehören.</b></p>
+      <form id="local-form" class="set-form">
+        <label class="check"><input type="checkbox" name="enabled"> Anmeldung mit PIN im Hotelnetz erlauben</label>
+        <label>Interne Netze (eins pro Zeile)<textarea name="networks" rows="3" placeholder="192.168.1.0/24" spellcheck="false"></textarea></label>
+        <label class="check"><input type="checkbox" name="admins"> Auch Administratoren dürfen sich mit PIN anmelden</label>
+        <label>Nach einer Anmeldung mit PIN automatisch abmelden nach<select name="idleMinutes"></select></label>
+        <p class="hint" id="local-where"></p>
+        <p id="local-error" class="error" hidden></p>
+        <div class="actions left"><button class="primary">Speichern</button></div>
+      </form>
+
       <h2>Anmeldung über Authelia</h2>
       <p class="hint">Mit Authelia melden sich alle Mitarbeiter zentral an – mit zweitem Faktor (App-Code, Sicherheitsschlüssel)
         und Sperre nach Fehlversuchen. So lässt sich HotelMail sicher über das Internet erreichen.

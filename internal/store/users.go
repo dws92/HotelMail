@@ -24,11 +24,17 @@ type User struct {
 	Theme       string `json:"theme"`       // JSON, von der Oberfläche geprüft (siehe web.Theme)
 	OIDCSub     string `json:"-"`           // Konto-ID beim Anmeldedienst (Authelia), "" = nicht verknüpft
 	IdleMinutes int    `json:"idleMinutes"` // eigene Zeit bis zur Abmeldung, 0 = Vorgabe der Firma
-	pwHash      string
+	HasPIN      bool   `json:"hasPin"`      // PIN für die Anmeldung im Hotelnetz gesetzt
+	// SessionLocal: die aktuelle Sitzung wurde mit PIN im Hotelnetz begonnen
+	// (nur bei Benutzern aus SessionUser gesetzt).
+	SessionLocal bool `json:"-"`
+	pwHash       string
+	pinHash      string
 }
 
 func (u *User) IsAdmin() bool        { return u.Role == "admin" }
 func (u *User) PasswordHash() string { return u.pwHash }
+func (u *User) PINHash() string      { return u.pinHash }
 
 func (s *Store) CreateUser(ctx context.Context, username, display, pwHash, role string) (int64, error) {
 	res, err := s.DB.ExecContext(ctx, `INSERT INTO users(username,display_name,pw_hash,role,created_at) VALUES(?,?,?,?,?)`,
@@ -58,14 +64,65 @@ func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
 
 func (s *Store) scanUser(row *sql.Row) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.Theme, &u.OIDCSub, &u.IdleMinutes, &u.pwHash)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.Theme, &u.OIDCSub, &u.IdleMinutes, &u.pwHash, &u.pinHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	u.HasPIN = u.pinHash != ""
 	return u, err
 }
 
-const userCols = `id,username,display_name,role,disabled,position,phone,email,theme,oidc_sub,idle_minutes,pw_hash`
+const userCols = `id,username,display_name,role,disabled,position,phone,email,theme,oidc_sub,idle_minutes,pw_hash,pin_hash`
+
+// SetPIN speichert den Hash der PIN ("" = PIN entfernen). Alle mit PIN
+// begonnenen Sitzungen des Benutzers enden damit.
+func (s *Store) SetPIN(ctx context.Context, userID int64, pinHash string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE users SET pin_hash=? WHERE id=?`, pinHash, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=? AND local=1`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PINUser: Eintrag in der Auswahlliste der Anmeldeseite im Hotelnetz.
+type PINUser struct {
+	ID          int64  `json:"id"`
+	DisplayName string `json:"name"`
+	Position    string `json:"position"`
+	admin       bool
+}
+
+// PINUsers: aktive Benutzer mit PIN; Administratoren nur mit admins=true.
+func (s *Store) PINUsers(ctx context.Context, admins bool) ([]PINUser, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,display_name,position,role='admin' FROM users
+		WHERE disabled=0 AND pin_hash<>'' ORDER BY display_name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PINUser{}
+	for rows.Next() {
+		var u PINUser
+		if err := rows.Scan(&u.ID, &u.DisplayName, &u.Position, &u.admin); err != nil {
+			return nil, err
+		}
+		if admins || !u.admin {
+			out = append(out, u)
+		}
+	}
+	return out, rows.Err()
+}
 
 // UserByOIDC sucht den Benutzer, der mit diesem Konto beim Anmeldedienst verknüpft ist.
 func (s *Store) UserByOIDC(ctx context.Context, sub string) (*User, error) {
@@ -146,7 +203,10 @@ func hashToken(token string) []byte {
 	return h[:]
 }
 
-func (s *Store) CreateSession(ctx context.Context, userID int64, ip, ua string) (string, error) {
+// CreateSession legt eine Sitzung an. local=true: mit PIN im Hotelnetz
+// angemeldet – solche Sitzungen gelten nur, solange die Anfragen aus dem
+// Hotelnetz kommen (prüft der Webserver bei jeder Anfrage).
+func (s *Store) CreateSession(ctx context.Context, userID int64, ip, ua string, local bool) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
@@ -155,8 +215,8 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, ip, ua string) 
 	if len(ua) > 300 {
 		ua = ua[:300]
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO sessions(token_hash,user_id,created_at,last_seen,ip,user_agent) VALUES(?,?,?,?,?,?)`,
-		hashToken(token), userID, now(), now(), ip, ua)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO sessions(token_hash,user_id,created_at,last_seen,ip,user_agent,local) VALUES(?,?,?,?,?,?,?)`,
+		hashToken(token), userID, now(), now(), ip, ua, local)
 	return token, err
 }
 
@@ -170,7 +230,8 @@ func (s *Store) SessionUser(ctx context.Context, token string, idle func(*User) 
 	}
 	th := hashToken(token)
 	var userID, created, lastSeen int64
-	err := s.DB.QueryRowContext(ctx, `SELECT user_id,created_at,last_seen FROM sessions WHERE token_hash=?`, th).Scan(&userID, &created, &lastSeen)
+	var local bool
+	err := s.DB.QueryRowContext(ctx, `SELECT user_id,created_at,last_seen,local FROM sessions WHERE token_hash=?`, th).Scan(&userID, &created, &lastSeen, &local)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -185,6 +246,7 @@ func (s *Store) SessionUser(ctx context.Context, token string, idle func(*User) 
 	if err != nil {
 		return nil, err
 	}
+	u.SessionLocal = local
 	t := now()
 	if u.Disabled || t-lastSeen > int64(idle(u).Seconds()) || t-created > int64(maxAge.Seconds()) {
 		_, _ = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=?`, th)

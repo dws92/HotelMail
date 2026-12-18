@@ -366,7 +366,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		s.loginFailed(w, r, code, detail)
 		return
 	}
-	if err := s.startSession(w, r, u.ID); err != nil {
+	if err := s.startSession(w, r, u.ID, false); err != nil {
 		s.internalError(w, r, err)
 		return
 	}

@@ -47,6 +47,7 @@ kein Node.js. Starten, im Browser einrichten, fertig.
 - **Freischaltung**: Neue Mitarbeiter sehen Firmenpostfächer erst nach Freigabe durch einen Administrator
 - **Eigene Postfächer** je Mitarbeiter – nur für den Besitzer sichtbar
 - **Anmeldung über Authelia** (OpenID Connect, Zwei-Faktor) für den sicheren Zugriff aus dem Internet
+- **Anmeldung mit PIN im Hotelnetz**: Namen wählen, PIN eingeben – gilt nur im eigenen Netz, von außen weiter Authelia
 - **Automatische Abmeldung** nach Inaktivität: zentral vorgegeben, pro Mitarbeiter kürzer einstellbar
 - Eigener Name, Logo und Farben; hell/dunkel; Port und Abruf-Intervall in der Oberfläche änderbar
 - **Windows-Dienst per Klick**: startet mit dem Server, Neustart nach Absturz, eigenes Konto ohne Administratorrechte

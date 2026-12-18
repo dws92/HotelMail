@@ -27,6 +27,10 @@ func HashPassword(pw string) (string, error) {
 	if len(pw) < MinPassword {
 		return "", fmt.Errorf("Passwort muss mindestens %d Zeichen haben", MinPassword)
 	}
+	return hash(pw)
+}
+
+func hash(pw string) (string, error) {
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
@@ -63,8 +67,53 @@ func VerifyPassword(pw, encoded string) (bool, error) {
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
+// PIN für die Anmeldung im Hotelnetz: nur Ziffern, 6 bis 12 Stellen.
+const (
+	MinPIN = 6
+	MaxPIN = 12
+)
+
+// CheckPIN lehnt zu kurze und leicht zu erratende PINs ab (gleiche Ziffern,
+// auf- oder absteigende Folgen, sich wiederholende Muster wie 121212 oder 123123).
+func CheckPIN(pin string) error {
+	if len(pin) < MinPIN || len(pin) > MaxPIN {
+		return fmt.Errorf("Die PIN muss %d bis %d Ziffern haben.", MinPIN, MaxPIN)
+	}
+	for _, c := range pin {
+		if c < '0' || c > '9' {
+			return errors.New("Die PIN darf nur aus Ziffern bestehen.")
+		}
+	}
+	up, down := true, true
+	for i := 1; i < len(pin); i++ {
+		d := int(pin[i]) - int(pin[i-1])
+		up = up && d == 1
+		down = down && d == -1
+	}
+	if up || down {
+		return errors.New("Die PIN ist zu einfach (Zahlenfolge wie 123456).")
+	}
+	for period := 1; period <= len(pin)/2; period++ {
+		if len(pin)%period != 0 {
+			continue
+		}
+		if strings.Repeat(pin[:period], len(pin)/period) == pin {
+			return errors.New("Die PIN ist zu einfach (sich wiederholende Ziffern wie 111111 oder 121212).")
+		}
+	}
+	return nil
+}
+
+// HashPIN prüft die PIN mit CheckPIN und speichert sie wie ein Passwort (Argon2id).
+func HashPIN(pin string) (string, error) {
+	if err := CheckPIN(pin); err != nil {
+		return "", err
+	}
+	return hash(pin)
+}
+
 // dummyHash wird bei unbekannten Benutzernamen geprüft, damit die Antwortzeit
 // nicht verrät, ob ein Benutzer existiert.
-var dummyHash, _ = HashPassword("dummy-password-for-timing")
+var dummyHash, _ = hash("dummy-password-for-timing")
 
 func BurnTime(pw string) { _, _ = VerifyPassword(pw, dummyHash) }

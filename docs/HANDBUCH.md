@@ -165,6 +165,9 @@ nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `g
   nicht entschlüsseln.
 - **Login-Bremse**: nach 8 Fehlversuchen pro Benutzer bzw. 20 pro IP 15 Minuten Sperre;
   gleiche Antwortzeit für existierende/nicht existierende Benutzer
+- **PIN im Hotelnetz** (optional): nur aus eingetragenen internen Netzen, PIN als Argon2id-Hash,
+  5 Fehlversuche → 15 Minuten Sperre; mit PIN begonnene Sitzungen enden sofort, sobald eine Anfrage
+  von außen kommt (siehe „Schneller im Hotelnetz“)
 - **Sitzungen**: zufälliges Token, in der DB nur als Hash; Cookie `__Host-`, `Secure`,
   `HttpOnly`, `SameSite=Strict`; Abmeldung nach 10 h Inaktivität (einstellbar)
 - **CSRF-Schutz**: SameSite-Cookie + Pflicht-Header + Origin-Prüfung
@@ -517,7 +520,7 @@ geben dort Passwort und Code aus der App ein und landen angemeldet in HotelMail.
 
 1. HotelMail wie oben hinter einen Reverse-Proxy mit HTTPS stellen, z. B. `https://mail.hotel.de`
    (`HM_TRUST_PROXY=1` setzen). Authelia läuft unter eigener Adresse, z. B. `https://auth.hotel.de`.
-2. In HotelMail unter Einstellungen → „Anmeldung (Authelia)“ die beiden Adressen eintragen. Die Seite
+2. In HotelMail unter Einstellungen → „Anmeldung (PIN, Authelia)“ die beiden Adressen eintragen. Die Seite
    zeigt den fertigen Eintrag für Authelias `configuration.yml` an (Rücksprung-Adresse
    `https://mail.hotel.de/api/oidc/callback`, PKCE, `two_factor`).
 3. Ein langes Secret ausdenken (z. B. `openssl rand -hex 32`), in Authelia als Hash
@@ -536,6 +539,32 @@ Geprüft wird bei jeder Anmeldung: state (an den Browser gebunden, nur einmal g�
 PKCE, Signatur, Aussteller, Empfänger, Ablaufzeit und nonce des ID-Tokens. Beim Abmelden in HotelMail
 bleibt die Authelia-Sitzung bestehen – an gemeinsam genutzten Rechnern in Authelia eine kurze
 `inactivity` (z. B. `5m`) einstellen.
+
+### Schneller im Hotelnetz: Anmeldung mit PIN
+
+Im eigenen Netz ist Authelia mit zweitem Faktor oft mehr Aufwand als nötig. Mit der PIN-Anmeldung
+wählen Mitarbeiter an der Rezeption ihren Namen aus einer Liste und geben ihre PIN ein. Von außen
+gibt es weder die Namensliste noch die PIN; dort gilt weiter Authelia bzw. das Passwort.
+
+1. Einstellungen → „Anmeldung (PIN, Authelia)“: „Anmeldung mit PIN im Hotelnetz erlauben“ anhaken
+   und die internen Netze eintragen, z. B. `192.168.1.0/24`. Erlaubt sind nur interne Adressen
+   (192.168.x.x, 10.x.x.x, 172.16–31.x.x). **Das Gäste-WLAN darf nicht dazugehören.**
+   Die Seite zeigt, welche Adresse HotelMail für den eigenen Rechner sieht. Zur Probe einmal vom
+   Handy ohne WLAN aufrufen: dort darf keine Namensliste erscheinen.
+2. PINs vergeben: unter „Benutzer“ (z. B. die erste PIN für neue Kollegen) oder von jedem selbst
+   unter „Mein Profil“. 6–12 Ziffern; einfache Folgen wie 123456, 111111 oder 121212 werden abgelehnt.
+3. Optional: kürzere automatische Abmeldung nach PIN-Anmeldung (Vorschlag 15 Minuten) und ob auch
+   Administratoren die PIN nutzen dürfen (standardmäßig nicht).
+
+An gemeinsamen Rechnern meldet man sich über das Benutzermenü mit „Benutzer wechseln“ ab, danach
+erscheint gleich wieder die Namensliste.
+
+Hinter einem Reverse-Proxy (`HM_TRUST_PROXY=1`) übernimmt HotelMail die Absenderadresse aus
+`X-Real-IP` – aber nur, wenn die Verbindung selbst von einer internen Adresse kommt (also vom Proxy).
+Damit das stimmt, muss der Proxy die echte Adresse weitergeben (Nginx Proxy Manager tut das) und
+darf der Router Anfragen aus dem Internet nicht auf eine interne Absenderadresse umschreiben – das
+prüft der Handy-Test oben. Damit Rechner im Hotel HotelMail direkt (nicht über die öffentliche
+Adresse) erreichen, im internen DNS die Adresse von HotelMail auf den Proxy zeigen lassen.
 
 ## Suche
 

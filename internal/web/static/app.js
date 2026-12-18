@@ -63,7 +63,7 @@ async function api(method, path, body, active) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(path, opts);
-  if (res.status === 401 && path !== "/api/login") {
+  if (res.status === 401 && path !== "/api/login" && path !== "/api/login/pin") {
     // Abgelaufen, während die Oberfläche offen war: neu laden, damit keine
     // Mailinhalte versteckt im Fenster zurückbleiben
     if (!$("#app-view").hidden) {
@@ -105,10 +105,12 @@ async function showLogin() {
   $("#setup-form").hidden = !info.setup;
   $("#login-form").hidden = !!info.setup;
   const login = info.login || { password: true };
-  $("#sso-login").hidden = !login.oidc;
+  loginInfo = login;
   $("#sso-login").textContent = login.oidcButton || "Mit Authelia anmelden";
-  $("#sso-or").hidden = !(login.oidc && login.password);
-  $("#pw-fields").hidden = $("#pw-fields").disabled = !login.password;
+  let pinUsers = [];
+  if (login.pin && !info.setup) pinUsers = await fetch("/api/login/users").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  fillPinUsers(pinUsers);
+  showLoginMode(pinUsers.length > 0);
   const failed = location.hash.match(/^#anmeldung=([\w-]+)/);
   if (failed) {
     $("#login-error").textContent = ssoErrors[failed[1]] || ssoErrors.fehler;
@@ -123,9 +125,43 @@ async function showLogin() {
     $("#login-warning").hidden = false;
   }
   if (info.setup) $("#setup-form").code.focus();
-  else if (login.password) $("#login-form").username.focus();
+  else focusLogin();
+}
+
+// --- Anmeldung mit PIN (nur im Hotelnetz) ---
+let loginInfo = { password: true };
+
+function fillPinUsers(users) {
+  const sel = $("#login-form").pinUser;
+  let last = "";
+  try { last = localStorage.getItem("hm-pin-user") || ""; } catch (_) { /* egal */ }
+  sel.replaceChildren(h("option", { value: "" }, "Bitte Namen wählen …"),
+    ...users.map((u) => h("option", { value: u.id }, u.position ? `${u.name} · ${u.position}` : u.name)));
+  if (users.some((u) => String(u.id) === last)) sel.value = last;
+}
+
+// pin=true: Namensliste und PIN; sonst Authelia und/oder Passwort
+function showLoginMode(pin) {
+  const login = loginInfo;
+  $("#pin-fields").hidden = $("#pin-fields").disabled = !pin;
+  $("#sso-login").hidden = pin || !login.oidc;
+  $("#sso-or").hidden = pin || !(login.oidc && login.password);
+  $("#pw-fields").hidden = $("#pw-fields").disabled = pin || !login.password;
+}
+
+function focusLogin() {
+  const f = $("#login-form");
+  if (!$("#pin-fields").disabled) (f.pinUser.value ? f.pin : f.pinUser).focus();
+  else if (loginInfo.password) f.username.focus();
   else $("#sso-login").focus();
 }
+
+$("#pin-other").addEventListener("click", () => {
+  showLoginMode(false);
+  $("#login-error").hidden = true;
+  focusLogin();
+});
+$("#login-form").pinUser.addEventListener("change", () => $("#login-form").pin.focus());
 
 // Kürzel aus /api/oidc/callback – feste Texte, nichts aus der Adresse wird angezeigt
 const ssoErrors = {
@@ -163,10 +199,17 @@ $("#login-form").addEventListener("submit", async (e) => {
   const f = e.target;
   $("#login-error").hidden = true;
   try {
-    await api("POST", "/api/login", { username: f.username.value, password: f.password.value });
+    if (!$("#pin-fields").disabled) {
+      await api("POST", "/api/login/pin", { userId: +f.pinUser.value, pin: f.pin.value });
+      try { localStorage.setItem("hm-pin-user", f.pinUser.value); } catch (_) { /* egal */ }
+    } else {
+      await api("POST", "/api/login", { username: f.username.value, password: f.password.value });
+    }
     f.password.value = "";
+    f.pin.value = "";
     await start();
   } catch (err) {
+    f.pin.value = "";
     $("#login-error").textContent = err.message;
     $("#login-error").hidden = false;
   }
@@ -176,6 +219,8 @@ $("#logout-btn").addEventListener("click", async () => {
   await api("POST", "/api/logout").catch(() => {});
   location.reload();
 });
+// Am gemeinsamen Rechner: abmelden, die Anmeldeseite zeigt gleich wieder die Namensliste
+$("#switch-user-btn").addEventListener("click", () => $("#logout-btn").click());
 
 // --- Automatische Abmeldung -------------------------------------------------------
 // Der Server misst die Zeit seit der letzten *echten* Aktivität. Anfragen, die die
@@ -255,7 +300,9 @@ async function idleLogout() {
 async function start() {
   const me = await api("GET", "/api/me");
   state.me = me.user;
+  state.localSession = !!me.localSession;
   state.accounts = me.accounts || [];
+  $("#switch-user-btn").hidden = !state.localSession;
   $("#login-view").hidden = true;
   $("#app-view").hidden = false;
   setUserBtn();
@@ -2335,6 +2382,47 @@ $("#sender-check").addEventListener("submit", async (e) => {
   }
 });
 
+// --- Anmeldung im Hotelnetz mit PIN ------------------------------------------------------------
+const LOCAL_IDLE = [0, 5, 10, 15, 30, 60, 120];
+
+function fillLocalForm(v) {
+  const f = $("#local-form");
+  const c = v.config;
+  f.enabled.checked = !!c.enabled;
+  f.admins.checked = !!c.admins;
+  let nets = c.networks || [];
+  // Vorschlag aus der eigenen Adresse (z. B. 192.168.1.40 → 192.168.1.0/24)
+  const m = !nets.length && (v.clientIp || "").match(/^(192\.168\.\d+|10\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+)\.\d+$/);
+  if (m) nets = [m[1] + ".0/24"];
+  f.networks.value = nets.join("\n");
+  const choices = [...new Set([...LOCAL_IDLE, c.idleMinutes || 0])].sort((a, b) => a - b);
+  f.idleMinutes.replaceChildren(...choices.map((n) => h("option", { value: n }, n ? fmtMin(n) : "wie bei den übrigen Anmeldungen")));
+  f.idleMinutes.value = c.enabled || c.idleMinutes ? c.idleMinutes || 0 : 15;
+  $("#local-where").textContent = v.clientIp
+    ? `Ihre Adresse laut HotelMail: ${v.clientIp} – ${v.isLocal ? "gehört zum Hotelnetz." : "gehört nicht zu den eingetragenen Netzen."}` +
+      " Zum Prüfen einmal vom Handy ohne WLAN aufrufen: dort muss „gehört nicht dazu“ stehen."
+    : "";
+  showErr("#local-error", null);
+}
+
+async function openLocalLogin() {
+  fillLocalForm(await api("GET", "/api/admin/locallogin"));
+}
+
+$("#local-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    enabled: f.enabled.checked, admins: f.admins.checked, idleMinutes: +f.idleMinutes.value,
+    networks: f.networks.value.split(/[\s,;]+/).filter(Boolean),
+  };
+  showErr("#local-error", null);
+  try {
+    fillLocalForm(await api("POST", "/api/admin/locallogin", body));
+    status("PIN-Anmeldung gespeichert");
+  } catch (err) { showErr("#local-error", err); }
+});
+
 // --- Anmeldung über Authelia (OpenID Connect) ----------------------------------------------
 async function openOIDC() {
   const v = await api("GET", "/api/admin/oidc");
@@ -2480,7 +2568,43 @@ function openProfile() {
   $("#password-form").reset();
   $("#password-error").hidden = true;
   fillIdleForm();
+  fillPinForm();
 }
+
+function fillPinForm() {
+  const f = $("#pin-own-form");
+  f.reset();
+  showErr("#pin-own-error", null);
+  const has = !!state.me.hasPin;
+  $("#pin-own-old-row").hidden = !has;
+  $("#pin-own-remove").hidden = !has;
+  $("#pin-own-hint").textContent = has
+    ? "Sie haben eine PIN. Im Hotelnetz melden Sie sich damit an: Namen wählen, PIN eingeben. Zum Ändern oder Entfernen die bisherige PIN eingeben."
+    : "Noch keine PIN. Mit einer PIN melden Sie sich im Hotelnetz schneller an (Namen wählen, PIN eingeben) – " +
+      "sofern die Verwaltung die PIN-Anmeldung eingeschaltet hat. Keine einfachen Folgen wie 123456 oder 111111.";
+}
+
+async function savePin(body) {
+  showErr("#pin-own-error", null);
+  try {
+    const r = await api("POST", "/api/pin", body, true);
+    state.me.hasPin = r.hasPin;
+    fillPinForm();
+    status(r.hasPin ? "PIN gespeichert" : "PIN entfernt");
+  } catch (err) { showErr("#pin-own-error", err); }
+}
+
+$("#pin-own-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (!f.new.value) return showErr("#pin-own-error", "Bitte eine neue PIN eingeben.");
+  if (f.new.value !== f.new2.value) return showErr("#pin-own-error", "Die neuen PINs stimmen nicht überein.");
+  savePin({ old: f.old.value, new: f.new.value });
+});
+$("#pin-own-remove").addEventListener("click", () => {
+  if (!confirm("PIN entfernen? Im Hotelnetz melden Sie sich dann wieder mit Passwort oder Authelia an.")) return;
+  savePin({ old: $("#pin-own-form").old.value, new: "" });
+});
 
 // --- Automatische Abmeldung: eigene Einstellung ---
 const IDLE_CHOICES = [2, 5, 10, 15, 30, 60, 120, 240, 480];
@@ -2782,7 +2906,7 @@ const tabLoaders = {
   meinepostfaecher: openMyAccounts,
   system: openSystem,
   absenderliste: openSenderList,
-  anmeldung: openOIDC,
+  anmeldung: () => Promise.all([openLocalLogin(), openOIDC()]),
   archiv: openArchiveAdmin,
   ueber: openAbout,
 };
@@ -2871,6 +2995,7 @@ async function openUsers() {
     h("td", {}, u.username),
     h("td", {}, u.role === "admin" ? "Administrator" : "Mitarbeiter", u.disabled ? h("span", { class: "tag" }, "gesperrt") : "",
       u.oidcLinked ? h("span", { class: "tag", title: "Mit Authelia-Konto verknüpft" }, "Authelia") : "",
+      u.pin ? h("span", { class: "tag", title: "Kann sich im Hotelnetz mit PIN anmelden" }, "PIN") : "",
       u.role !== "admin" && !u.accounts && adminAccounts.length
         ? h("span", { class: "tag waiting", title: "Sieht noch kein Firmenpostfach" }, "wartet auf Freischaltung") : ""),
     h("td", {}, fmtAgo(u.lastSeen)),
@@ -2920,6 +3045,10 @@ function fillUser(u) {
   $("#user-disabled-row").hidden = !u;
   $("#user-reset-form").hidden = !u;
   $("#user-reset-form").reset();
+  $("#user-pin-form").hidden = !u;
+  $("#user-pin-form").reset();
+  $("#user-pin-remove").hidden = !(u && u.pin);
+  $("#user-pin-state").textContent = u && u.pin ? "Eine PIN ist gesetzt." : "Noch keine PIN gesetzt.";
   showErr("#user-error", null);
   const items = adminAccounts.map((a) => ({ id: a.id, label: a.name }));
   $("#user-access").dataset.empty = "Noch keine Firmenpostfächer angelegt.";
@@ -2961,6 +3090,28 @@ $("#user-reset-form").addEventListener("submit", async (e) => {
     e.target.reset();
     status("Passwort gesetzt");
   } catch (err) { showErr("#user-error", err); }
+});
+
+async function setUserPin(pin) {
+  const id = +$("#user-form").id.value;
+  showErr("#user-error", null);
+  try {
+    await api("POST", `/api/admin/users/${id}/pin`, { pin });
+    if (id === state.me.id) state.me.hasPin = !!pin;
+    await openUsers();
+    const u = adminUsers.find((x) => x.id === id);
+    if (u) fillUser(u);
+    status(pin ? "PIN gesetzt" : "PIN entfernt");
+  } catch (err) { showErr("#user-error", err); }
+}
+$("#user-pin-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const pin = e.target.pin.value;
+  if (!pin) return showErr("#user-error", "Bitte eine PIN eingeben.");
+  setUserPin(pin);
+});
+$("#user-pin-remove").addEventListener("click", () => {
+  if (confirm("PIN dieses Benutzers entfernen?")) setUserPin("");
 });
 
 // --- Postfächer ---

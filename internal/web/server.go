@@ -51,6 +51,7 @@ type Server struct {
 	log      *slog.Logger
 	ipLim    *auth.Limiter
 	userLim  *auth.Limiter
+	pinLim   *auth.Limiter // falsche PINs je Benutzer
 	cache    *msgCache
 	presence presence
 	lst      *Listener
@@ -77,6 +78,7 @@ func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer 
 		cfg: cfg, st: st, box: box, pool: pool, syncer: syncer, log: log,
 		ipLim:   auth.NewLimiter(20, 15*time.Minute),
 		userLim: auth.NewLimiter(8, 15*time.Minute),
+		pinLim:  auth.NewLimiter(5, 15*time.Minute),
 		cache:   newMsgCache(64 << 20),
 	}
 	s.oidc.pending = map[string]pendingLogin{}
@@ -118,6 +120,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /apple-touch-icon-precomposed.png", rootIcon(sub, "apple-touch-icon.png"))
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("GET /api/info", s.handleInfo)
+	mux.HandleFunc("GET /api/login/users", s.handlePINUsers)
+	mux.HandleFunc("POST /api/login/pin", s.handlePINLogin)
 	mux.HandleFunc("GET /api/oidc/start", s.handleOIDCStart)
 	mux.HandleFunc("GET "+oidcCallback, s.handleOIDCCallback)
 	mux.HandleFunc("POST /api/setup", s.handleSetup)
@@ -176,6 +180,7 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/safesenders", s.handleAddSafeSender)
 	api("DELETE /api/safesenders/{id}", s.handleDeleteSafeSender)
 	api("POST /api/password", s.handleOwnPassword)
+	api("POST /api/pin", s.handleOwnPIN)
 	api("POST /api/theme", s.handleSaveTheme)
 	api("GET /api/rules", s.handleRules)
 	api("POST /api/rules", s.handleSaveRule)
@@ -187,6 +192,9 @@ func (s *Server) Handler() http.Handler {
 	admin("POST /api/admin/users", s.handleCreateUser)
 	admin("POST /api/admin/users/{id}", s.handleUpdateUser)
 	admin("POST /api/admin/users/{id}/password", s.handleResetPassword)
+	admin("POST /api/admin/users/{id}/pin", s.handleAdminPIN)
+	admin("GET /api/admin/locallogin", s.handleLocalLoginSettings)
+	admin("POST /api/admin/locallogin", s.handleSaveLocalLogin)
 	admin("GET /api/admin/accounts", s.handleAdminAccounts)
 	admin("POST /api/admin/accounts", s.handleSaveAccount)
 	admin("POST /api/admin/accounts/test", s.handleTestAccount)
@@ -310,6 +318,14 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 		touch := r.Header.Get("X-HM-Background") != "1"
 		u, err := s.st.SessionUser(r.Context(), c.Value, s.idleDuration(r.Context()), s.cfg.SessionMax, touch)
 		if err != nil {
+			s.clearCookie(w)
+			httpError(w, http.StatusUnauthorized, "Sitzung abgelaufen")
+			return
+		}
+		// Mit PIN begonnene Sitzungen gelten nur im Hotelnetz
+		if u.SessionLocal && !s.localSessionValid(r, u) {
+			s.st.DeleteSession(r.Context(), c.Value)
+			s.st.Audit(r.Context(), u.ID, "session.pin.outside", "", s.clientIP(r))
 			s.clearCookie(w)
 			httpError(w, http.StatusUnauthorized, "Sitzung abgelaufen")
 			return

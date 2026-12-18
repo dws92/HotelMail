@@ -67,7 +67,8 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	// Standardfarben, damit schon die Anmeldeseite im Hausdesign erscheint
 	ctx := r.Context()
 	oc := s.oidcConfig(ctx)
-	login := map[string]any{"password": s.passwordLoginAllowed(ctx), "oidc": oc.Enabled, "oidcButton": oc.button()}
+	login := map[string]any{"password": s.passwordLoginAllowed(ctx), "oidc": oc.Enabled, "oidcButton": oc.button(),
+		"pin": s.isLocal(r, s.localConfig(ctx))}
 	writeJSON(w, map[string]any{"setup": s.setupNeeded(ctx), "secureCookies": s.cfg.SecureCookies, "theme": s.defaultTheme(r),
 		"brand": s.brand(ctx), "login": login})
 }
@@ -130,7 +131,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	s.setupCode = ""
 	s.st.Audit(r.Context(), id, "setup.admin", username, ip)
 	s.log.Info("Ersteinrichtung abgeschlossen", "admin", username)
-	if err := s.startSession(w, r, id); err != nil {
+	if err := s.startSession(w, r, id, false); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -170,7 +171,7 @@ func (s *Server) handleOwnPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.st.Audit(r.Context(), u.ID, "password.changed", "", s.clientIP(r))
-	if err := s.startSession(w, r, u.ID); err != nil {
+	if err := s.startSession(w, r, u.ID, u.SessionLocal); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -339,7 +340,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	me := userFrom(r)
 	s.st.Audit(r.Context(), me.ID, "user.password_reset", fmt.Sprintf("#%d", id), s.clientIP(r))
 	if id == me.ID {
-		_ = s.startSession(w, r, me.ID)
+		_ = s.startSession(w, r, me.ID, me.SessionLocal)
 	}
 	writeJSON(w, map[string]any{"ok": true})
 }

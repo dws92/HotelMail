@@ -42,6 +42,9 @@ func (s *Server) idleFor(ctx context.Context, u *store.User) idleInfo {
 	if u.IdleMinutes > 0 && (u.IdleMinutes <= in.Company || in.AllowLonger) {
 		in.Minutes = min(u.IdleMinutes, maxIdleMinutes)
 	}
+	if u.SessionLocal {
+		in.Minutes = s.localIdle(ctx, in.Minutes)
+	}
 	return in
 }
 
