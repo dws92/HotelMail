@@ -352,6 +352,10 @@ nach Monaten gegliedert. Unter *Einstellungen → Farben & Darstellung* lässt s
 (**Kompakt** – ohne Vorschauzeile –, **Normal**, **Geräumig**) wählen und **Absender-Kreise** mit
 Initialen einschalten; jeder Absender behält dabei seine Farbe.
 
+**Verschieben per Maus:** eine Mail aus der Liste auf einen Ordner links ziehen (der Ordner wird
+umrandet). Auf den Papierkorb gezogen gilt das wie „Löschen“. Auf Handy und Tablet geht das über
+„Verschieben nach …“ in der geöffneten Mail.
+
 ### Mail-Archiv und Papierkorb
 
 HotelMail lädt **jede Mail vollständig** (mit allen Anhängen) auf den HotelMail-Server und bewahrt

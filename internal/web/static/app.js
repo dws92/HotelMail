@@ -517,6 +517,7 @@ function renderFolders() {
     }, h("span", { class: "name" }, label),
       f.unread > 0 && f.specialUse !== "\\Trash" && f.specialUse !== "\\Junk" ? h("span", { class: "count" }, f.unread) : null);
     el.style.paddingLeft = 8 + depth * 14 + "px";
+    if (!f.noSelect) dropTarget(el, f);
     return el;
   });
   const c = state.counts.unread + state.counts.open;
@@ -787,6 +788,10 @@ function msgItem(m, forMe) {
   return h("li", {
     class: "msg" + (m.seen ? "" : " unread") + (m.id === state.selectedId ? " selected" : ""),
     "data-id": m.id, onclick: () => openMessage(m.id),
+    // Ziehen auf einen Ordner links verschiebt die Mail (nur Ordner des angezeigten Postfachs)
+    draggable: state.folders.some((f) => f.id === m.folderId) ? "true" : null,
+    ondragstart: (e) => dragMail(e, m),
+    ondragend: dragMailEnd,
   },
   quickActions(m),
   sent ? avatar((m.to || "").replace(/<.*?>/g, "").split(",")[0], toAddr) : avatar(m.fromName, m.fromAddr),
@@ -1174,6 +1179,47 @@ function removeFromList(id) {
     $("#reader").replaceChildren(h("div", { class: "empty" }, "Keine Nachricht ausgewählt"));
     setReading(false);
   }
+}
+
+// --- Ziehen und Ablegen: Mail aus der Liste auf einen Ordner ---------------------------
+const MAIL_DRAG = "application/x-hotelmail-mail";
+let dragging = null; // die gezogene Mail
+
+function dragMail(e, m) {
+  dragging = m;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData(MAIL_DRAG, String(m.id));
+  e.dataTransfer.setData("text/plain", m.subject || "(kein Betreff)");
+  // kleines Schild statt der ganzen Zeile
+  const tag = h("div", { class: "drag-tag" }, icon("inbox"), " ", m.subject || "(kein Betreff)");
+  document.body.append(tag);
+  e.dataTransfer.setDragImage(tag, 12, 12);
+  setTimeout(() => tag.remove(), 0);
+  e.currentTarget.classList.add("dragging");
+  document.body.classList.add("drag-mail");
+}
+
+function dragMailEnd(e) {
+  dragging = null;
+  e.currentTarget.classList.remove("dragging");
+  document.body.classList.remove("drag-mail");
+  for (const el of document.querySelectorAll(".folder.drop-over")) el.classList.remove("drop-over");
+}
+
+function dropTarget(el, f) {
+  const ok = (e) => dragging && dragging.folderId !== f.id && e.dataTransfer.types.includes(MAIL_DRAG);
+  el.addEventListener("dragenter", (e) => { if (ok(e)) { e.preventDefault(); el.classList.add("drop-over"); } });
+  el.addEventListener("dragover", (e) => { if (ok(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } });
+  el.addEventListener("dragleave", (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove("drop-over"); });
+  el.addEventListener("drop", (e) => {
+    el.classList.remove("drop-over");
+    if (!ok(e)) return;
+    e.preventDefault();
+    const id = +e.dataTransfer.getData(MAIL_DRAG);
+    // Papierkorb wie „Löschen“ (gleiche Regeln und Meldungen)
+    if (f.specialUse === "\\Trash") deleteMessage(id);
+    else moveMessage(id, f.id);
+  });
 }
 
 async function moveMessage(id, folderId) {
