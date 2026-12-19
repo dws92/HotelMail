@@ -462,6 +462,7 @@ func cmdServe(cfg config, log *slog.Logger) error {
 				return
 			case <-t.C:
 				st.PurgeSessions(ctx, 7*24*time.Hour)
+				st.PurgeComposeDrafts(ctx, 30*24*time.Hour)
 			}
 		}
 	}()

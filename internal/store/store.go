@@ -372,6 +372,19 @@ CREATE VIRTUAL TABLE site_chunks USING fts5(
   tokenize='unicode61 remove_diacritics 2', prefix='3 4 5'
 );
 `,
+	// 15: Entwürfe beim Verfassen (siehe web/drafts.go). Die Mail liegt als Kopie im
+	// Ordner „Entwürfe“ des Postfachs, der vollständige Stand verschlüsselt hier.
+	`
+CREATE TABLE compose_drafts (
+  id          INTEGER PRIMARY KEY,
+  account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  message_key TEXT NOT NULL DEFAULT '', -- Message-ID der Kopie in „Entwürfe“
+  data        BLOB NOT NULL,            -- Inhalt (JSON), verschlüsselt
+  updated_at  INTEGER NOT NULL
+);
+CREATE INDEX compose_drafts_key ON compose_drafts(account_id, message_key);
+`,
 }
 
 func (s *Store) migrate() error {

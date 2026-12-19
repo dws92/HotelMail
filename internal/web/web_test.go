@@ -39,7 +39,7 @@ type testEnv struct {
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
-	imapAddr, admin := testutil.StartIMAP(t, "Gesendet", "Papierkorb", "Archiv")
+	imapAddr, admin := testutil.StartIMAP(t, "Gesendet", "Papierkorb", "Archiv", "Entwürfe")
 	smtpAddr, sink := testutil.StartSMTP(t)
 	testutil.Append(t, admin, "INBOX", evilMail)
 

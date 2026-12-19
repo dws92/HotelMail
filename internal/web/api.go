@@ -546,38 +546,51 @@ func (s *Server) handleSyncNow(w http.ResponseWriter, r *http.Request) {
 
 // --- Senden -------------------------------------------------------------------------
 
-func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+// composeReq ist der Inhalt des Verfassen-Fensters (Senden und Entwurf speichern).
+type composeReq struct {
+	IdentityID int64  `json:"identityId"`
+	To         string `json:"to"`
+	Cc         string `json:"cc"`
+	Bcc        string `json:"bcc"`
+	Subject    string `json:"subject"`
+	Body       string `json:"body"`
+	HTML       string `json:"html"` // aus dem Editor; hat Vorrang vor body
+	ReplyToID  int64  `json:"replyToId"`
+	// SigInline: die Signatur steht im Editor (Marke smtpx.SignatureMark). Fehlt die
+	// Marke dann, hat der Benutzer sie gelöscht – außer bei erzwungener Firmensignatur.
+	SigInline   bool         `json:"sigInline"`
+	Attachments []uploadFile `json:"attachments"`
+	ForwardID   int64        `json:"forwardId"`   // weitergeleitete Mail …
+	ForwardAtts []int        `json:"forwardAtts"` // … und welche ihrer Anhänge mitgehen
+	// Entwurf, aus dem die Mail entsteht: gespeicherter Entwurf von HotelMail
+	// und/oder eine Mail im Ordner „Entwürfe“ (z. B. aus Outlook)
+	DraftID        int64 `json:"draftId"`
+	DraftMessageID int64 `json:"draftMessageId"`
+}
+
+// composed ist eine aus dem Verfassen-Fenster gebaute Mail.
+type composed struct {
+	d          *smtpx.Draft
+	ident      *store.Identity
+	files      []smtpx.File
+	orig       *store.Message // beantwortete Mail
+	origFolder *store.Folder
+}
+
+// buildCompose prüft Absender, Empfänger und Anhänge. Fehlertexte gehen an den
+// Benutzer (400). Beim Entwurf dürfen Empfänger fehlen oder noch unvollständig sein.
+func (s *Server) buildCompose(r *http.Request, req *composeReq, draft bool) (*composed, error) {
 	u := userFrom(r)
-	var req struct {
-		IdentityID int64  `json:"identityId"`
-		To         string `json:"to"`
-		Cc         string `json:"cc"`
-		Bcc        string `json:"bcc"`
-		Subject    string `json:"subject"`
-		Body       string `json:"body"`
-		HTML       string `json:"html"` // aus dem Editor; hat Vorrang vor body
-		ReplyToID  int64  `json:"replyToId"`
-		// SigInline: die Signatur steht im Editor (Marke smtpx.SignatureMark). Fehlt die
-		// Marke dann, hat der Benutzer sie gelöscht – außer bei erzwungener Firmensignatur.
-		SigInline   bool         `json:"sigInline"`
-		Attachments []uploadFile `json:"attachments"`
-		ForwardID   int64        `json:"forwardId"`   // weitergeleitete Mail …
-		ForwardAtts []int        `json:"forwardAtts"` // … und welche ihrer Anhänge mitgehen
-	}
-	if err := readJSON(w, r, &req, maxSendRequest); err != nil { // Platz für Bilder und Anhänge
-		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
-		return
-	}
 	ident, err := s.st.Identity(r.Context(), req.IdentityID)
 	if err != nil || !s.identityAllowed(r, ident) {
-		httpError(w, http.StatusBadRequest, "Absender nicht erlaubt")
-		return
+		return nil, errors.New("Absender nicht erlaubt")
 	}
 	d := &smtpx.Draft{
 		From:          &mail.Address{Name: ident.Name, Address: ident.Email},
 		Subject:       req.Subject,
 		Body:          req.Body,
 		SignatureHTML: mailparse.SanitizeSignature(expandSignature(s.signatureOf(r.Context(), ident), u)),
+		IsDraft:       draft,
 	}
 	if strings.TrimSpace(req.HTML) != "" {
 		d.HTML = mailparse.SanitizeCompose(req.HTML)
@@ -588,8 +601,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	files, err := s.sendFiles(r, req.Attachments, req.ForwardID, req.ForwardAtts)
 	if err != nil {
-		httpError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, err
 	}
 	d.Attachments = files
 	if ident.ReplyTo != "" {
@@ -600,18 +612,19 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		out *[]*mail.Address
 	}{{req.To, &d.To}, {req.Cc, &d.Cc}, {req.Bcc, &d.Bcc}} {
 		if *f.out, err = smtpx.ParseList(f.in); err != nil {
-			httpError(w, http.StatusBadRequest, err.Error())
-			return
+			if !draft {
+				return nil, err
+			}
+			*f.out = nil // im Entwurf darf eine Adresse noch halb getippt sein
 		}
 	}
-	if n := len(d.Recipients()); n == 0 || n > 100 {
-		httpError(w, http.StatusBadRequest, "1 bis 100 Empfänger erlaubt")
-		return
+	if n := len(d.Recipients()); (!draft && n == 0) || n > 100 {
+		return nil, errors.New("1 bis 100 Empfänger erlaubt")
 	}
-	var orig *store.Message
-	var origFolder *store.Folder
+	c := &composed{d: d, ident: ident, files: files}
 	if req.ReplyToID > 0 {
-		if orig, origFolder, err = s.allowedMessage(r, req.ReplyToID); err == nil {
+		if orig, origFolder, err := s.allowedMessage(r, req.ReplyToID); err == nil {
+			c.orig, c.origFolder = orig, origFolder
 			if orig.MessageID != "" {
 				d.InReplyTo = orig.MessageID
 				refs := orig.References
@@ -622,6 +635,22 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	return c, nil
+}
+
+func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	var req composeReq
+	if err := readJSON(w, r, &req, maxSendRequest); err != nil { // Platz für Bilder und Anhänge
+		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
+		return
+	}
+	c, err := s.buildCompose(r, &req, false)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	d, ident, files, orig, origFolder := c.d, c.ident, c.files, c.orig, c.origFolder
 	raw, _, err := smtpx.Build(d)
 	if err != nil {
 		httpError(w, http.StatusBadRequest, err.Error())
@@ -658,6 +687,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 			warn = "Gesendet, aber Kopie konnte nicht in 'Gesendet' abgelegt werden."
 		}
 	}
+	s.dropDrafts(r, req.DraftID, req.DraftMessageID)
 	if orig != nil && origFolder != nil {
 		if err := s.pool.SetFlag(r.Context(), origFolder.AccountID, origFolder.Name, orig.UID, "answered", true); err == nil {
 			_ = s.st.SetMessageFlag(r.Context(), orig.ID, "answered", true)

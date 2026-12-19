@@ -1030,10 +1030,12 @@ function renderReader(data, images) {
     sortFolders(state.folders).filter((f) => !f.noSelect && f.id !== m.folderId)
       .map((f) => h("option", { value: f.id }, "\u00a0\u00a0".repeat(f.depth) + folderLabel(f)[0])));
 
+  const isDraft = state.folders.some((f) => f.id === m.folderId && f.specialUse === "\\Drafts");
   const actions = h("div", { class: "rd-actions" },
-    h("button", { class: "primary", onclick: () => openCompose("reply") }, "Antworten"),
-    h("button", { onclick: () => openCompose("replyAll") }, "Allen antworten"),
-    h("button", { onclick: () => openCompose("forward") }, "Weiterleiten"),
+    ...(isDraft ? [h("button", { class: "primary", onclick: () => openDraft(m.id) }, "Bearbeiten")] : [
+      h("button", { class: "primary", onclick: () => openCompose("reply") }, "Antworten"),
+      h("button", { onclick: () => openCompose("replyAll") }, "Allen antworten"),
+      h("button", { onclick: () => openCompose("forward") }, "Weiterleiten")]),
     h("button", { onclick: () => toggleFlag(m, "seen") }, m.seen ? "Als ungelesen" : "Als gelesen"),
     h("button", { onclick: () => toggleFlag(m, "flagged") }, m.flagged ? "Markierung entfernen" : "Markieren"),
     moveSel,
@@ -1695,6 +1697,9 @@ async function openCompose(mode, prefill) {
   composeFiles = [];
   composeFwd = null;
   attachHintOff = false;
+  composeDraftId = 0;
+  composeDraftMsg = 0;
+  draftSavedLabel("");
   showCc(false);
   const ids = state.identities.filter((i) => i.accountId === state.accountId);
   f.identityId.replaceChildren(...(ids.length ? ids : state.identities).map((i) => h("option", { value: i.id }, `${i.name} <${i.email}>`)));
@@ -1706,10 +1711,12 @@ async function openCompose(mode, prefill) {
     alert("Es ist noch kein Absender eingerichtet. Ein Administrator kann das unter „Absender & Signaturen“ tun.");
     return;
   }
-  $("#compose-title").textContent = { reply: "Antworten", replyAll: "Allen antworten", forward: "Weiterleiten" }[mode] || "Neue E-Mail";
+  $("#compose-title").textContent = { reply: "Antworten", replyAll: "Allen antworten", forward: "Weiterleiten", draft: "Entwurf" }[mode] || "Neue E-Mail";
   const cur = state.current;
   let html = "";
-  if (mode && cur) {
+  if (mode === "draft") {
+    html = restoreDraft(prefill);
+  } else if (mode && cur) {
     const m = cur.message;
     const header = `Am ${fmtDate(m.date, true)} schrieb ${m.fromName || m.fromAddr}:`;
     if (mode === "forward") {
@@ -1749,9 +1756,125 @@ async function openCompose(mode, prefill) {
   $("#compose-warning").hidden = true;
   $("#compose").showModal();
   if (composeReplyTo) startPresence(composeReplyTo);
-  if (mode && mode !== "forward") composeEd.focus(true);
+  composeDirty = false;
+  if (mode && mode !== "forward" && (mode !== "draft" || f.to.value)) composeEd.focus(true);
   else f.to.focus();
 }
+
+// --- Entwürfe ----------------------------------------------------------------------------
+// Gespeichert wird im Ordner „Entwürfe“ des Postfachs (für alle mit Zugriff sichtbar,
+// auch in Outlook) und vollständig mit Anhängen in HotelMail. Während des Schreibens
+// speichert HotelMail alle 30 Sekunden selbst, beim Schließen mit Esc ebenfalls.
+let composeDraftId = 0; // gespeicherter Entwurf
+let composeDraftMsg = 0; // Mail im Ordner „Entwürfe“, aus der dieser Entwurf stammt
+let composeDirty = false;
+let draftSaving = null;
+
+function restoreDraft(d) {
+  const f = $("#compose-form");
+  composeDraftId = d.draftId || 0;
+  composeDraftMsg = d.draftMessageId || 0;
+  if (d.identityId && [...f.identityId.options].some((o) => +o.value === d.identityId)) f.identityId.value = d.identityId;
+  f.to.value = d.to || "";
+  f.cc.value = d.cc || "";
+  f.bcc.value = d.bcc || "";
+  if (d.cc || d.bcc) showCc(true);
+  f.subject.value = d.subject || "";
+  composeReplyTo = d.replyToId || 0;
+  composeFiles = (d.attachments || []).map((a) => ({ name: a.name, size: a.size, data: a.data }));
+  // Signaturstelle wiederherstellen (template: Bilder werden dabei nicht geladen)
+  const t = document.createElement("template");
+  t.innerHTML = d.html || "<div><br></div>";
+  for (const el of t.content.querySelectorAll("div, p")) {
+    if (el.textContent.trim() === d.mark && !el.querySelector("div, p")) {
+      el.replaceWith(document.createRange().createContextualFragment(SIG_SLOT));
+      break;
+    }
+  }
+  return t.innerHTML;
+}
+
+function composePayload() {
+  const f = $("#compose-form");
+  return {
+    identityId: +f.identityId.value, to: f.to.value, cc: f.cc.value, bcc: f.bcc.value,
+    subject: f.subject.value, body: composeEd.text(), html: composeSendHTML(), replyToId: composeReplyTo, sigInline: true,
+    attachments: composeFiles.map((x) => ({ name: x.name, data: x.data })),
+    forwardId: composeFwd?.id || 0, forwardAtts: (composeFwd?.atts || []).filter((a) => a.on).map((a) => a.index),
+    draftId: composeDraftId, draftMessageId: composeDraftMsg,
+  };
+}
+
+function composeHasContent() {
+  const f = $("#compose-form");
+  return !!(composeOwnText().trim() || f.subject.value.trim() || f.to.value.trim() || composeFiles.length);
+}
+
+function draftSavedLabel(text, isErr) {
+  const el = $("#draft-saved");
+  el.textContent = text;
+  el.classList.toggle("error", !!isErr);
+}
+
+// saveDraft speichert den Entwurf; nach Weiterleiten gehen die Anhänge dabei in den Entwurf über.
+async function saveDraft(quiet) {
+  if (draftSaving) return draftSaving;
+  const run = (async () => {
+    composeDirty = false;
+    draftSavedLabel("Wird gespeichert …");
+    try {
+      const res = await api("POST", "/api/drafts", composePayload());
+      composeDraftId = res.draftId;
+      composeDraftMsg = 0;
+      draftSavedLabel(`Entwurf gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`);
+      draftsChanged();
+      return true;
+    } catch (err) {
+      composeDirty = true;
+      draftSavedLabel("Entwurf nicht gespeichert", true);
+      if (!quiet) { $("#compose-error").textContent = err.message; $("#compose-error").hidden = false; }
+      return false;
+    }
+  })();
+  draftSaving = run;
+  try { return await run; } finally { draftSaving = null; }
+}
+
+// Liste neu laden, wenn gerade der Ordner „Entwürfe“ offen ist (Abgleich braucht einen Moment)
+function draftsChanged() {
+  const f = state.folders.find((x) => x.id === state.folderId);
+  if (f?.specialUse === "\\Drafts" && !state.query) setTimeout(() => loadList(), 1500);
+}
+
+async function openDraft(id) {
+  try {
+    const d = await api("GET", `/api/messages/${id}/draft`);
+    await openCompose("draft", d);
+  } catch (err) { status(err.message, true); }
+}
+
+function markComposeDirty() { composeDirty = true; }
+composeEd.root().addEventListener("input", markComposeDirty);
+$("#compose-form").addEventListener("input", markComposeDirty);
+setInterval(() => {
+  if ($("#compose").open && composeDirty && !draftSaving && composeHasContent()) saveDraft(true);
+}, 30000);
+$("#draft-save").addEventListener("click", async () => {
+  if (!composeHasContent()) { status("Der Entwurf ist leer.", true); return; }
+  if (await saveDraft(false)) {
+    $("#compose").close();
+    status("Als Entwurf gespeichert – zu finden im Ordner „Entwürfe“");
+  }
+});
+// Esc schließt das Fenster – Geschriebenes bleibt als Entwurf erhalten
+$("#compose").addEventListener("cancel", async (e) => {
+  e.preventDefault();
+  if (composeDirty && composeHasContent()) {
+    if (!(await saveDraft(false))) return;
+    status("Als Entwurf gespeichert – zu finden im Ordner „Entwürfe“");
+  }
+  $("#compose").close();
+});
 
 // --- Signatur im Text (wie Outlook) ----------------------------------------------------
 // Die Signatur steht zwischen eigenem Text und Zitat. Sie ist im Editor nicht änderbar,
@@ -1777,6 +1900,20 @@ async function placeSignature() {
   sig.innerHTML = html;
   slot.replaceWith(sig);
 }
+
+// Klick auf die Signatur: Schreibmarke ans Ende der Zeile davor – sonst landen
+// Tastendrücke im nicht änderbaren Block und gehen verloren
+composeEd.root().addEventListener("click", (e) => {
+  const sig = e.target.closest?.(".hm-sig");
+  if (!sig) return;
+  let prev = sig.previousElementSibling;
+  if (!prev) { prev = h("div", {}, h("br")); sig.before(prev); }
+  const r = document.createRange();
+  r.selectNodeContents(prev);
+  r.collapse(!prev.textContent);
+  composeEd.editor.setSelection(r);
+  composeEd.editor.focus();
+});
 
 // HTML zum Senden: Signatur durch die Marke ersetzen (der Server setzt die echte ein)
 function composeSendHTML() {
@@ -1807,6 +1944,7 @@ function renderComposeFiles() {
   ];
   box.replaceChildren(...chips, ...(chips.length > 1 ? [h("small", { class: "hint" }, `zusammen ${fmtSize(attachTotal())}`)] : []));
   box.hidden = !chips.length;
+  composeDirty = true; // beim Öffnen setzt openCompose das danach zurück
   checkAttachHint();
 }
 
@@ -1869,9 +2007,18 @@ function showCc(on) {
 $("#cc-toggle").addEventListener("click", (e) => { e.preventDefault(); showCc(true); $("#compose-form").cc.focus(); });
 
 $("#compose-btn").addEventListener("click", () => openCompose(null));
-$("#compose-cancel").addEventListener("click", () => {
-  const f = $("#compose-form");
-  if ((composeOwnText().trim().length > 20 || composeFiles.length) && !confirm("Entwurf verwerfen?")) return;
+$("#compose-cancel").addEventListener("click", async () => {
+  const saved = composeDraftId || composeDraftMsg;
+  if (saved) {
+    if (!confirm("Entwurf löschen?\n\nEr wird auch aus dem Ordner „Entwürfe“ entfernt.")) return;
+    await draftSaving;
+    try {
+      await api("POST", "/api/drafts/delete", { draftId: composeDraftId, draftMessageId: composeDraftMsg });
+      if (composeDraftMsg) removeFromList(composeDraftMsg);
+      draftsChanged();
+      status("Entwurf gelöscht");
+    } catch (err) { status(err.message, true); return; }
+  } else if ((composeOwnText().trim().length > 20 || composeFiles.length) && !confirm("Entwurf verwerfen?")) return;
   $("#compose").close();
 });
 $("#compose-form").identityId.addEventListener("change", placeSignature);
@@ -1887,13 +2034,13 @@ $("#compose-form").addEventListener("submit", async (e) => {
   btn.disabled = true;
   btn.textContent = "Wird gesendet …";
   try {
-    const res = await api("POST", "/api/send", {
-      identityId: +f.identityId.value, to: f.to.value, cc: f.cc.value, bcc: f.bcc.value,
-      subject: f.subject.value, body: composeEd.text(), html: composeSendHTML(), replyToId: composeReplyTo, sigInline: true,
-      attachments: composeFiles.map((x) => ({ name: x.name, data: x.data })),
-      forwardId: composeFwd?.id || 0, forwardAtts: (composeFwd?.atts || []).filter((a) => a.on).map((a) => a.index),
-    });
+    await draftSaving; // laufendes Zwischenspeichern abwarten, sonst bliebe ein Entwurf übrig
+    const fromDraft = composeDraftMsg;
+    const res = await api("POST", "/api/send", composePayload());
+    composeDirty = false;
     $("#compose").close();
+    if (fromDraft) removeFromList(fromDraft);
+    draftsChanged();
     status(res.warning || "Nachricht gesendet", !!res.warning);
     if (composeReplyTo) {
       const m = state.messages.find((x) => x.id === composeReplyTo);

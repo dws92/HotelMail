@@ -454,6 +454,21 @@ mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
   SVG- und Skriptdateien werden nie im Browser geöffnet.
 - Der **Gesprächsverlauf** unter einer Mail ist eingeklappt; einmal aufgeklappt, bleibt er es.
 
+### Entwürfe (Mails vorbereiten)
+
+- **„Entwurf speichern“** im Verfassen-Fenster legt die Mail im Ordner **„Entwürfe“** des Postfachs ab –
+  auch ohne Empfänger. Alle mit Zugriff auf das Postfach sehen sie dort (auch in Outlook und auf dem Handy).
+- **Automatisch:** Während man schreibt, speichert HotelMail alle 30 Sekunden. Schließt man das Fenster
+  mit **Esc**, wird Geschriebenes ebenfalls als Entwurf gespeichert – es geht nichts verloren.
+- **Weiterschreiben:** Im Ordner „Entwürfe“ die Mail öffnen und **„Bearbeiten“** wählen. Text, Empfänger,
+  Signaturstelle und Anhänge sind wieder da; eine Antwort bleibt mit der ursprünglichen Mail verknüpft.
+  Auch Entwürfe aus Outlook oder Thunderbird lassen sich so weiterbearbeiten.
+- **Senden** entfernt den Entwurf aus „Entwürfe“. **„Verwerfen“** löscht einen gespeicherten Entwurf
+  (nach Rückfrage).
+- Datenschutz: Die vollständige Fassung (mit Anhängen) liegt verschlüsselt in HotelMail; Entwürfe werden
+  nicht ins Mail-Archiv übernommen. Ist ein Entwurf im Postfach gelöscht worden (z. B. in Outlook),
+  entfernt HotelMail die gespeicherte Fassung nach 30 Tagen.
+
 ### Formatierte Mails und Outlook
 
 Der Editor beim Verfassen ist [Squire](https://github.com/neilj/Squire) (MIT-Lizenz, von Fastmail
@@ -752,9 +767,10 @@ make perf   # Leistungstest mit 150.000 Mails
 ## Fahrplan
 
 - **Phase 1 – Kern** ✅ (dieser Stand)
-- **Phase 1b**: Entwürfe speichern, Ordner anlegen/umbenennen,
+- **Phase 1b**: Ordner anlegen/umbenennen,
   Mehrfachauswahl, Text aus PDF/Word-Anhängen durchsuchbar, Löschen aus dem Archiv nach Ablauf der
-  Aufbewahrungsfrist. Erledigt: Push (IMAP IDLE), Mail-Archiv, Anhänge beim Verfassen/Weiterleiten
+  Aufbewahrungsfrist. Erledigt: Push (IMAP IDLE), Mail-Archiv, Anhänge beim Verfassen/Weiterleiten,
+  Entwürfe
 - **Phase 2 – Team** ✅ interne Notizen mit @Erwähnung, Zuweisung + Status, Kollisionswarnung,
   Vorlagen mit Platzhaltern. Offen: Wiedervorlage/Erinnerung, Browser-Benachrichtigungen
 - **Phase 3 – KI** ✅ lokales Modell (Ollama): Erkennung der Anfrageart, Antwortentwürfe aus Hotel-Infos und

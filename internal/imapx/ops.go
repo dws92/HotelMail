@@ -122,3 +122,23 @@ func (p *Pool) Append(ctx context.Context, accountID int64, folder string, raw [
 		return err
 	})
 }
+
+// DeleteByMessageID löscht alle Nachrichten mit dieser Message-ID aus einem
+// Ordner – für die alte Kopie eines Entwurfs, auch wenn sie noch nicht im
+// Index steht.
+func (p *Pool) DeleteByMessageID(ctx context.Context, accountID int64, folder, msgID string) error {
+	if msgID == "" {
+		return nil
+	}
+	return p.Do(ctx, accountID, folder, func(c *imapclient.Client) error {
+		res, err := c.UIDSearch(&imap.SearchCriteria{Header: []imap.SearchCriteriaHeaderField{{Key: "Message-ID", Value: msgID}}}, nil).Wait()
+		if err != nil {
+			return err
+		}
+		uids := res.AllUIDs()
+		if len(uids) == 0 {
+			return nil
+		}
+		return expunge(c, imap.UIDSetNum(uids...))
+	})
+}

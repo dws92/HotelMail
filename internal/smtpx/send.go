@@ -38,6 +38,7 @@ type Draft struct {
 	InReplyTo     string
 	References    string
 	Attachments   []File // angehängte Dateien
+	IsDraft       bool   // Entwurf: Empfänger dürfen fehlen
 }
 
 // File ist ein Dateianhang.
@@ -73,7 +74,7 @@ func clean(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").R
 
 // Build erzeugt die fertige Nachricht (multipart/alternative: Text + HTML).
 func Build(d *Draft) ([]byte, string, error) {
-	if d.From == nil || len(d.To)+len(d.Cc)+len(d.Bcc) == 0 {
+	if d.From == nil || (!d.IsDraft && len(d.To)+len(d.Cc)+len(d.Bcc) == 0) {
 		return nil, "", errors.New("Absender und mindestens ein Empfänger erforderlich")
 	}
 	var h gomail.Header
