@@ -139,3 +139,23 @@ func TestDrafts(t *testing.T) {
 		t.Fatalf("verworfener Entwurf noch da: %+v", list)
 	}
 }
+
+// Postfach ohne Absender (z. B. das allgemeine Postfach): HotelMail legt einen
+// mit Name und Adresse des Postfachs an, statt aus einem anderen Postfach zu antworten.
+func TestIdentityForMailboxWithoutSender(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.st.DB.Exec(`UPDATE accounts SET email='info@hotel-test.de' WHERE id=?`, e.accID); err != nil {
+		t.Fatal(err)
+	}
+	c := e.client(t)
+	c.loginAs("anna")
+	var ids []store.Identity
+	c.json("GET", "/api/identities", "", &ids)
+	if len(ids) != 1 || ids[0].AccountID != e.accID || ids[0].Email != "info@hotel-test.de" || ids[0].UserID != 0 || !ids[0].IsDefault {
+		t.Fatalf("Absender: %+v", ids)
+	}
+	c.json("GET", "/api/identities", "", &ids) // nicht doppelt
+	if len(ids) != 1 {
+		t.Fatalf("doppelt angelegt: %+v", ids)
+	}
+}

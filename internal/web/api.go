@@ -718,6 +718,7 @@ func htmlEsc(s string) string {
 func (s *Server) handleIdentities(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	all := u.IsAdmin() && r.URL.Query().Get("all") == "1"
+	s.ensureIdentities(r)
 	ids, err := s.st.Identities(r.Context(), u.ID, all)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -731,6 +732,45 @@ func (s *Server) handleIdentities(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, out)
+}
+
+// ensureIdentities legt für erlaubte Postfächer ohne jeden Absender einen an
+// (Name und Adresse des Postfachs). Sonst fehlt z. B. beim allgemeinen Postfach
+// der Absender, und man antwortet versehentlich aus einem anderen Postfach.
+func (s *Server) ensureIdentities(r *http.Request) {
+	ctx := r.Context()
+	accs, err := s.st.Accounts(ctx)
+	if err != nil {
+		return
+	}
+	ids, err := s.st.Identities(ctx, 0, true)
+	if err != nil {
+		return
+	}
+	has := map[int64]bool{}
+	for _, i := range ids {
+		has[i.AccountID] = true
+	}
+	for _, a := range accs {
+		if has[a.ID] || !s.accountAllowed(r, a.ID) {
+			continue
+		}
+		email := strings.TrimSpace(a.Email)
+		if email == "" && strings.Contains(a.IMAPUser, "@") {
+			email = a.IMAPUser
+		}
+		addr, err := mail.ParseAddress(email)
+		if err != nil {
+			continue
+		}
+		name := a.Name
+		if a.OwnerID != 0 {
+			if o, err := s.st.UserByID(ctx, a.OwnerID); err == nil {
+				name = o.DisplayName
+			}
+		}
+		_ = s.st.SaveIdentity(ctx, &store.Identity{AccountID: a.ID, UserID: a.OwnerID, Name: name, Email: addr.Address, IsDefault: true})
+	}
 }
 
 // handleIdentityPreview zeigt die Signatur so, wie sie verschickt wird.

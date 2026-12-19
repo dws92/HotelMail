@@ -435,8 +435,9 @@ mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
 ### Antworten, Signatur und Anhänge
 
 - **Absender:** Beim Antworten ist automatisch das Postfach eingestellt, in dem die Mail liegt
-  (eine Mail an info@ wird als info@ beantwortet). Gibt es dort keinen passenden Absender, gilt der
-  Standard-Absender des Postfachs.
+  (eine Mail an info@ wird als info@ beantwortet) – auch in „Für mich“, „Wichtig“ und der Suche. Gibt es
+  dort keinen passenden Absender, gilt der Standard-Absender des Postfachs. Hat ein Postfach noch gar keinen
+  Absender, legt HotelMail einen mit Name und Adresse des Postfachs an (änderbar unter „Absender & Signaturen“).
 - **Signatur im Text wie in Outlook:** Sie steht zwischen eigenem Text und Zitat bzw. weitergeleiteter
   Mail. Im Editor ist sie nicht änderbar (die Platzhalter wie `{{name}}` sind schon ausgefüllt), kann
   aber gelöscht werden. Beim Wechsel des Absenders wechselt sie mit. Ist die Firmensignatur erzwungen,

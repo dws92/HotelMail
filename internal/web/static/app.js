@@ -1701,11 +1701,15 @@ async function openCompose(mode, prefill) {
   composeDraftMsg = 0;
   draftSavedLabel("");
   showCc(false);
-  const ids = state.identities.filter((i) => i.accountId === state.accountId);
+  // Absender = das Postfach, in dem die Mail liegt (info@ antwortet als info@) – auch
+  // in „Für mich“, „Wichtig“ oder der Suche, wo Mails aus mehreren Postfächern stehen
+  const accId = (mode && state.current?.folder?.accountId) || state.accountId;
+  const acc = state.accounts.find((a) => a.id === accId);
+  const accMail = (acc?.email || "").toLowerCase();
+  const ids = state.identities.filter((i) => i.accountId === accId);
   f.identityId.replaceChildren(...(ids.length ? ids : state.identities).map((i) => h("option", { value: i.id }, `${i.name} <${i.email}>`)));
-  // Absender = das Postfach, aus dem die Mail kommt (info@ antwortet als info@)
-  const acc = state.accounts.find((a) => a.id === state.accountId);
-  const own = ids.find((i) => acc?.email && i.email.toLowerCase() === acc.email.toLowerCase()) || ids.find((i) => i.isDefault) || ids[0];
+  const own = ids.find((i) => accMail && i.email.toLowerCase() === accMail) || ids.find((i) => i.isDefault) || ids[0]
+    || state.identities.find((i) => accMail && i.email.toLowerCase() === accMail);
   if (own) f.identityId.value = own.id;
   if (!state.identities.length) {
     alert("Es ist noch kein Absender eingerichtet. Ein Administrator kann das unter „Absender & Signaturen“ tun.");
