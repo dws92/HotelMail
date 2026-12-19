@@ -820,15 +820,19 @@
   <form id="compose-form">
     <h2 id="compose-title">Neue E-Mail</h2>
     <label>Von<select name="identityId" required></select></label>
-    <label>An<input name="to" required placeholder="name@beispiel.de, …"></label>
-    <label>CC<input name="cc"></label>
-    <label>BCC<input name="bcc"></label>
+    <label>An<span class="to-row"><input name="to" required placeholder="name@beispiel.de, …"><button type="button" id="cc-toggle" class="ghost" title="CC und BCC einblenden">CC/BCC</button></span></label>
+    <label id="cc-row" hidden>CC<input name="cc"></label>
+    <label id="bcc-row" hidden>BCC<input name="bcc"></label>
     <label>Betreff<input name="subject"></label>
     <div class="tpl-bar">
       <select id="tpl-select" title="Vorlage einfügen"><option value="">Vorlage einfügen …</option></select>
       <button type="button" id="tpl-save-from-compose" class="ghost">Als Vorlage speichern</button>
+      <button type="button" id="attach-btn" class="ghost" title="Dateien anhängen (oder hierher ziehen)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg> Anhängen</button>
+      <input type="file" id="attach-input" multiple hidden>
       <span id="compose-warning" class="warn" hidden></span>
     </div>
+    <div id="attach-hint" class="attach-hint" hidden><span></span> <button type="button" id="attach-hint-btn">Datei anhängen</button> <button type="button" id="attach-hint-no" class="ghost">Kein Anhang nötig</button></div>
+    <div id="compose-atts" class="compose-atts" hidden></div>
     <div class="rte" id="compose-rte">
       <div class="rte-toolbar" role="toolbar" aria-label="Formatierung">
         <div class="rte-group">
@@ -908,8 +912,6 @@
       </div>
       <div class="rte-area" id="compose-editor" aria-label="Nachricht" role="textbox" aria-multiline="true"></div>
     </div>
-    <div class="sig-label">Signatur</div>
-    <iframe id="sig-preview" class="sig-preview" sandbox title="Signatur"></iframe>
     <p id="compose-error" class="error" hidden></p>
     <div class="actions">
       <button type="button" id="compose-cancel" class="ghost">Verwerfen</button>

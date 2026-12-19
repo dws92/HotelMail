@@ -37,7 +37,21 @@ type Draft struct {
 	SignatureHTML string // bereits bereinigt
 	InReplyTo     string
 	References    string
+	Attachments   []File // angehängte Dateien
 }
+
+// File ist ein Dateianhang.
+type File struct {
+	Name        string
+	ContentType string
+	Data        []byte
+}
+
+// SignatureMark markiert im Editor-HTML die Stelle der Signatur (wie in Outlook:
+// zwischen eigenem Text und Zitat). Fehlt die Marke, steht die Signatur am Ende.
+const SignatureMark = "[[hm-signatur]]"
+
+var markRe = regexp.MustCompile(`(?i)<(div|p)>\s*` + regexp.QuoteMeta(SignatureMark) + `\s*</(div|p)>`)
 
 // ParseList liest eine Empfängerliste ("Max <max@x.de>, info@y.de").
 func ParseList(s string) ([]*mail.Address, error) {
@@ -92,8 +106,16 @@ func Build(d *Draft) ([]byte, string, error) {
 
 	text := strings.ReplaceAll(d.Body, "\r\n", "\n")
 	plain := text
+	inline := d.HTML != "" && strings.Contains(d.HTML, SignatureMark)
+	sigText := ""
 	if d.SignatureHTML != "" {
-		plain += "\n\n-- \n" + mailparse.HTMLToText(d.SignatureHTML)
+		sigText = "-- \n" + mailparse.HTMLToText(d.SignatureHTML)
+	}
+	if inline {
+		plain = strings.Replace(plain, SignatureMark, sigText, 1)
+		plain = strings.ReplaceAll(plain, SignatureMark, "")
+	} else if sigText != "" {
+		plain += "\n\n" + sigText
 	}
 	ex := &imageExtractor{domain: domain}
 	var content string
@@ -107,23 +129,56 @@ func Build(d *Draft) ([]byte, string, error) {
 		return nil, "", ex.err
 	}
 	images := ex.imgs
+	sigBlock := ""
+	if sig != "" {
+		sigBlock = "<div class=\"signature\">" + sig + "</div>"
+	}
+	if inline {
+		done := false
+		content = markRe.ReplaceAllStringFunc(content, func(string) string {
+			if done {
+				return ""
+			}
+			done = true
+			return sigBlock
+		})
+		if !done {
+			content = strings.Replace(content, SignatureMark, sigBlock, 1)
+		}
+		content = strings.ReplaceAll(content, SignatureMark, "")
+	}
 	htmlBody := `<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head>` +
 		`<body><div style="font-family:Arial,Helvetica,sans-serif;font-size:11pt">` + content + `</div>`
-	if sig != "" {
-		htmlBody += "<br>\n<div class=\"signature\">" + sig + "</div>"
+	if sigBlock != "" && !inline {
+		htmlBody += "<br>\n" + sigBlock
 	}
 	htmlBody += "</body></html>"
 
-	// Aufbau:  multipart/alternative
-	//            ├─ text/plain
-	//            └─ multipart/related   (nur wenn Bilder in der Signatur)
-	//                 ├─ text/html
-	//                 └─ image/* (Content-ID, inline)
+	// Aufbau:  multipart/mixed            (nur mit Dateianhängen)
+	//            ├─ multipart/alternative
+	//            │    ├─ text/plain
+	//            │    └─ multipart/related   (nur wenn Bilder im Text oder in der Signatur)
+	//            │         ├─ text/html
+	//            │         └─ image/* (Content-ID, inline)
+	//            └─ Dateianhänge
 	var buf bytes.Buffer
-	h.SetContentType("multipart/alternative", nil)
-	root, err := message.CreateWriter(&buf, h.Header)
-	if err != nil {
-		return nil, "", err
+	var mixed, root *message.Writer
+	var err error
+	if len(d.Attachments) > 0 {
+		h.SetContentType("multipart/mixed", nil)
+		if mixed, err = message.CreateWriter(&buf, h.Header); err != nil {
+			return nil, "", err
+		}
+		var ah message.Header
+		ah.SetContentType("multipart/alternative", nil)
+		if root, err = mixed.CreatePart(ah); err != nil {
+			return nil, "", err
+		}
+	} else {
+		h.SetContentType("multipart/alternative", nil)
+		if root, err = message.CreateWriter(&buf, h.Header); err != nil {
+			return nil, "", err
+		}
 	}
 	if err := writeText(root, "text/plain", plain); err != nil {
 		return nil, "", err
@@ -161,6 +216,29 @@ func Build(d *Draft) ([]byte, string, error) {
 	}
 	if err := root.Close(); err != nil {
 		return nil, "", err
+	}
+	if mixed != nil {
+		for _, f := range d.Attachments {
+			var fh message.Header
+			ct := f.ContentType
+			if ct == "" {
+				ct = "application/octet-stream"
+			}
+			fh.SetContentType(ct, map[string]string{"name": f.Name})
+			fh.Set("Content-Transfer-Encoding", "base64")
+			fh.SetContentDisposition("attachment", map[string]string{"filename": f.Name})
+			pw, err := mixed.CreatePart(fh)
+			if err != nil {
+				return nil, "", err
+			}
+			if _, err := pw.Write(f.Data); err != nil {
+				return nil, "", err
+			}
+			pw.Close()
+		}
+		if err := mixed.Close(); err != nil {
+			return nil, "", err
+		}
 	}
 	return buf.Bytes(), msgID, nil
 }

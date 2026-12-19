@@ -159,6 +159,7 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/archive/{id}/restore", s.handleArchiveRestore)
 	api("GET /api/identities", s.handleIdentities)
 	api("GET /api/identities/{id}/preview", s.handleIdentityPreview)
+	api("GET /api/identities/{id}/signature", s.handleIdentitySignature)
 	api("POST /api/sync", s.handleSyncNow)
 	api("GET /api/users", s.handleUsers)
 	api("POST /api/profile", s.handleProfile)

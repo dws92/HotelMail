@@ -182,7 +182,7 @@ func (s *Server) handleArchiveAttachment(w http.ResponseWriter, r *http.Request)
 		httpError(w, http.StatusNotFound, "Anhang nicht gefunden")
 		return
 	}
-	writeAttachment(w, p.Attachments[idx])
+	writeAttachment(w, r, p.Attachments[idx])
 }
 
 // handleArchiveEML: Originalmail unverändert herunterladen (z. B. für Steuerberater oder Gericht).

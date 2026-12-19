@@ -186,7 +186,8 @@ nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `g
   2. Anzeige in `<iframe sandbox>` ohne Skriptrechte
   3. Eigene Content-Security-Policy: keine Skripte; **externe Bilder (Tracking-Pixel)
      blockiert**, bis man „Bilder laden“ klickt
-- **Anhänge** werden immer als Download ausgeliefert, nie im Browser ausgeführt
+- **Anhänge**: nur geprüfte PDFs, Bilder (PNG, JPEG, GIF, WebP) und Textdateien öffnen im Browser –
+  ohne Skripte (Bilder und Text in einer abgeschotteten Ansicht); alles andere, auch HTML und SVG, nur als Download
 - Strenge Sicherheits-Header (CSP, HSTS, X-Frame-Options, …), keine Inline-Skripte
 - **Protokoll** (`audit_log`): Anmeldungen, Fehlversuche, Senden, Löschen, Verschieben
 - Unverschlüsselte IMAP/SMTP-Verbindungen sind standardmäßig verboten
@@ -430,6 +431,28 @@ Zertifikat (z. B. für `mail.ihr-hotel.de`) oder das selbst erzeugte, das auf de
 wurde (siehe oben). Mit einer bloß weggeklickten Zertifikatswarnung bietet Chrome nur eine
 Verknüpfung statt einer richtigen App an; das Symbol erscheint trotzdem. Das Symbol selbst wird
 mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
+
+### Antworten, Signatur und Anhänge
+
+- **Absender:** Beim Antworten ist automatisch das Postfach eingestellt, in dem die Mail liegt
+  (eine Mail an info@ wird als info@ beantwortet). Gibt es dort keinen passenden Absender, gilt der
+  Standard-Absender des Postfachs.
+- **Signatur im Text wie in Outlook:** Sie steht zwischen eigenem Text und Zitat bzw. weitergeleiteter
+  Mail. Im Editor ist sie nicht änderbar (die Platzhalter wie `{{name}}` sind schon ausgefüllt), kann
+  aber gelöscht werden. Beim Wechsel des Absenders wechselt sie mit. Ist die Firmensignatur erzwungen,
+  wird sie auch dann angefügt, wenn man sie löscht.
+- **CC und BCC** sind ausgeblendet – „CC/BCC“ neben dem Empfänger blendet sie ein („Allen antworten“
+  zeigt sie automatisch). **Senden** bleibt unten immer sichtbar, auch bei langen Mails.
+- **Anhänge:** „Anhängen“ oder Dateien auf das Fenster ziehen (Bilder, die man direkt in den Text zieht,
+  landen im Text). Höchstens 20 Dateien und 25 MB je Mail. Beim **Weiterleiten** gehen die Anhänge der
+  Originalmail automatisch mit; einzelne lassen sich mit × entfernen.
+- **Anhang vergessen?** Steht im eigenen Text „anbei“, „im Anhang“, „beigefügt“, „attached“ o. Ä. und
+  ist keine Datei angehängt, erscheint ein Hinweis – und beim Senden eine Rückfrage.
+- **Empfangene Anhänge** öffnen sich mit einem Klick im Browser (neuer Tab): PDF, Bilder (PNG, JPEG,
+  GIF, WebP) und Textdateien. Alles andere (Word, Excel, ZIP …) wird heruntergeladen. Aus Sicherheitsgründen
+  zeigt HotelMail nur echte PDFs und Bilder an (der Inhalt wird geprüft, nicht nur die Endung); HTML-,
+  SVG- und Skriptdateien werden nie im Browser geöffnet.
+- Der **Gesprächsverlauf** unter einer Mail ist eingeklappt; einmal aufgeklappt, bleibt er es.
 
 ### Formatierte Mails und Outlook
 
@@ -729,9 +752,9 @@ make perf   # Leistungstest mit 150.000 Mails
 ## Fahrplan
 
 - **Phase 1 – Kern** ✅ (dieser Stand)
-- **Phase 1b**: Anhänge beim Verfassen/Weiterleiten, Entwürfe speichern, Ordner anlegen/umbenennen,
+- **Phase 1b**: Entwürfe speichern, Ordner anlegen/umbenennen,
   Mehrfachauswahl, Text aus PDF/Word-Anhängen durchsuchbar, Löschen aus dem Archiv nach Ablauf der
-  Aufbewahrungsfrist. Erledigt: Push (IMAP IDLE), Mail-Archiv
+  Aufbewahrungsfrist. Erledigt: Push (IMAP IDLE), Mail-Archiv, Anhänge beim Verfassen/Weiterleiten
 - **Phase 2 – Team** ✅ interne Notizen mit @Erwähnung, Zuweisung + Status, Kollisionswarnung,
   Vorlagen mit Platzhaltern. Offen: Wiedervorlage/Erinnerung, Browser-Benachrichtigungen
 - **Phase 3 – KI** ✅ lokales Modell (Ollama): Erkennung der Anfrageart, Antwortentwürfe aus Hotel-Infos und

@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"mime"
 	"net/http"
 	"net/mail"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -433,18 +431,7 @@ func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "Anhang nicht gefunden")
 		return
 	}
-	writeAttachment(w, p.Attachments[idx])
-}
-
-func writeAttachment(w http.ResponseWriter, a *mailparse.Attachment) {
-	name := filepath.Base(strings.ReplaceAll(a.Filename, "\\", "/"))
-	h := w.Header()
-	// Immer als Download – nie im Browser anzeigen (HTML-Anhänge könnten sonst Skripte ausführen).
-	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	h.Set("Content-Length", strconv.Itoa(len(a.Data())))
-	_, _ = w.Write(a.Data())
+	writeAttachment(w, r, p.Attachments[idx])
 }
 
 // --- Aktionen -----------------------------------------------------------------------
@@ -570,8 +557,14 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		Body       string `json:"body"`
 		HTML       string `json:"html"` // aus dem Editor; hat Vorrang vor body
 		ReplyToID  int64  `json:"replyToId"`
+		// SigInline: die Signatur steht im Editor (Marke smtpx.SignatureMark). Fehlt die
+		// Marke dann, hat der Benutzer sie gelöscht – außer bei erzwungener Firmensignatur.
+		SigInline   bool         `json:"sigInline"`
+		Attachments []uploadFile `json:"attachments"`
+		ForwardID   int64        `json:"forwardId"`   // weitergeleitete Mail …
+		ForwardAtts []int        `json:"forwardAtts"` // … und welche ihrer Anhänge mitgehen
 	}
-	if err := readJSON(w, r, &req, 32<<20); err != nil { // Platz für eingefügte Bilder
+	if err := readJSON(w, r, &req, maxSendRequest); err != nil { // Platz für Bilder und Anhänge
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}
@@ -590,6 +583,15 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		d.HTML = mailparse.SanitizeCompose(req.HTML)
 		d.Body = mailparse.ComposeText(d.HTML)
 	}
+	if req.SigInline && !strings.Contains(d.HTML, smtpx.SignatureMark) && s.st.Setting(r.Context(), SettingSignatureForce) != "1" {
+		d.SignatureHTML = "" // im Editor entfernt
+	}
+	files, err := s.sendFiles(r, req.Attachments, req.ForwardID, req.ForwardAtts)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	d.Attachments = files
 	if ident.ReplyTo != "" {
 		d.ReplyTo = &mail.Address{Address: ident.ReplyTo}
 	}
@@ -635,7 +637,11 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadGateway, "Versand fehlgeschlagen: "+err.Error())
 		return
 	}
-	s.st.Audit(r.Context(), u.ID, "send", fmt.Sprintf("an %s: %s", strings.Join(d.Recipients(), ", "), req.Subject), s.clientIP(r))
+	att := ""
+	if len(files) > 0 {
+		att = fmt.Sprintf(" (%d Anhänge)", len(files))
+	}
+	s.st.Audit(r.Context(), u.ID, "send", fmt.Sprintf("an %s: %s%s", strings.Join(d.Recipients(), ", "), req.Subject, att), s.clientIP(r))
 	// Ausgehende Mail sofort archivieren (auch wenn die Ablage in „Gesendet“ scheitert)
 	if arc := s.archive(); arc != nil {
 		if _, err := arc.Put(r.Context(), raw, archive.Meta{AccountID: acc.ID, AccountName: acc.Name, OwnerID: acc.OwnerID,
@@ -707,6 +713,19 @@ func (s *Server) handleIdentityPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeSignaturePreview(w, expandSignature(s.signatureOf(r.Context(), ident), u))
+}
+
+// handleIdentitySignature liefert die fertige Signatur (Platzhalter ersetzt, bereinigt)
+// zum Einsetzen in den Editor – wie in Outlook zwischen eigenem Text und Zitat.
+func (s *Server) handleIdentitySignature(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r, "id")
+	ident, err := s.st.Identity(r.Context(), id)
+	if err != nil || !s.identityAllowed(r, ident) {
+		httpError(w, http.StatusNotFound, "nicht gefunden")
+		return
+	}
+	html := mailparse.SanitizeSignature(expandSignature(s.signatureOf(r.Context(), ident), userFrom(r)))
+	writeJSON(w, map[string]any{"html": html, "mark": smtpx.SignatureMark})
 }
 
 func (s *Server) handleSaveIdentity(w http.ResponseWriter, r *http.Request) {

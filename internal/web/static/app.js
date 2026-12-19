@@ -1111,7 +1111,7 @@ function threadPanel(m) {
     h("ol", { id: "thread-list", class: "thread-list" }));
 }
 
-let threadOpen = true; // zuletzt gewählter Zustand gilt auch für die nächste Mail
+let threadOpen = localStorage.getItem("hm-verlauf-offen") === "1"; // standardmäßig eingeklappt; Wahl wird gemerkt
 async function loadThread(m) {
   let data;
   try { data = await api("GET", `/api/messages/${m.id}/thread`); } catch (_) { return; }
@@ -1138,7 +1138,10 @@ async function loadThread(m) {
   }));
   panel.classList.toggle("collapsed", !threadOpen);
   panel.hidden = false;
-  panel.querySelector(".team-head").addEventListener("click", () => { threadOpen = !panel.classList.contains("collapsed"); });
+  panel.querySelector(".team-head").addEventListener("click", () => {
+    threadOpen = !panel.classList.contains("collapsed");
+    localStorage.setItem("hm-verlauf-offen", threadOpen ? "1" : "0");
+  });
 }
 
 async function trustSender(data, pattern) {
@@ -1667,6 +1670,7 @@ function placeholderName(k) {
 function composeOwnHTML() {
   const root = composeEd.root().cloneNode(true);
   root.querySelector(".squire-image-resize-container")?.remove();
+  root.querySelector(".hm-sig, .hm-sig-slot")?.remove();
   const mark = root.querySelector(".hm-quote-head, .hm-fwd-head");
   if (mark) {
     let top = mark;
@@ -1688,8 +1692,16 @@ async function openCompose(mode, prefill) {
   const f = $("#compose-form");
   f.reset();
   composeReplyTo = 0;
+  composeFiles = [];
+  composeFwd = null;
+  attachHintOff = false;
+  showCc(false);
   const ids = state.identities.filter((i) => i.accountId === state.accountId);
   f.identityId.replaceChildren(...(ids.length ? ids : state.identities).map((i) => h("option", { value: i.id }, `${i.name} <${i.email}>`)));
+  // Absender = das Postfach, aus dem die Mail kommt (info@ antwortet als info@)
+  const acc = state.accounts.find((a) => a.id === state.accountId);
+  const own = ids.find((i) => acc?.email && i.email.toLowerCase() === acc.email.toLowerCase()) || ids.find((i) => i.isDefault) || ids[0];
+  if (own) f.identityId.value = own.id;
   if (!state.identities.length) {
     alert("Es ist noch kein Absender eingerichtet. Ein Administrator kann das unter „Absender & Signaturen“ tun.");
     return;
@@ -1710,7 +1722,9 @@ async function openCompose(mode, prefill) {
         const r = await api("GET", `/api/messages/${m.id}/forward${state.readerImages ? "?images=1" : ""}`).catch(() => null);
         orig = r?.html || "";
       }
-      html = `<div><br></div><div><br></div><div class="hm-fwd-head">${head}</div><div><br></div>` + (orig || textToHTML(cur.text));
+      html = `<div><br></div><div><br></div>${SIG_SLOT}<div class="hm-fwd-head">${head}</div><div><br></div>` + (orig || textToHTML(cur.text));
+      const atts = (cur.attachments || []).filter((a) => !a.inline);
+      if (atts.length) composeFwd = { id: m.id, atts: atts.map((a) => ({ ...a, on: true })) };
     } else {
       composeReplyTo = m.id;
       f.subject.value = prefixSubject("AW: ", m.subject);
@@ -1721,15 +1735,15 @@ async function openCompose(mode, prefill) {
         const others = [m.to, m.cc].filter(Boolean).join(", ").split(/,(?![^<]*>)/).map((s) => s.trim())
           .filter((s) => s && !own.has((s.match(/<([^>]+)>/)?.[1] || s).toLowerCase()));
         f.cc.value = others.join(", ");
+        if (f.cc.value) showCc(true);
       }
-      html = (prefill ? textToHTML(prefill) + "<div><br></div>" : "<div><br></div><div><br></div>") +
+      html = (prefill ? textToHTML(prefill) + "<div><br></div>" : "<div><br></div><div><br></div>") + SIG_SLOT +
         `<div class="hm-quote-head">${escapeHTML(header)}</div><blockquote>${textToHTML(cur.text)}</blockquote>`;
     }
-    const match = ids.find((i) => (m.to + " " + m.cc).toLowerCase().includes(i.email.toLowerCase()));
-    if (match) f.identityId.value = match.id;
   }
-  composeEd.setHTML(html);
-  updateSigPreview();
+  composeEd.setHTML(html || "<div><br></div><div><br></div>" + SIG_SLOT);
+  await placeSignature();
+  renderComposeFiles();
   fillTemplateSelect();
   $("#compose-error").hidden = true;
   $("#compose-warning").hidden = true;
@@ -1739,20 +1753,128 @@ async function openCompose(mode, prefill) {
   else f.to.focus();
 }
 
-function updateSigPreview() {
-  const id = +$("#compose-form").identityId.value;
-  const ident = state.identities.find((i) => i.id === id);
-  // Vorschau kommt vom Server (bereinigt, eigene CSP, sandbox-iframe).
-  $("#sig-preview").src = ident ? `/api/identities/${ident.id}/preview` : "about:blank";
+// --- Signatur im Text (wie Outlook) ----------------------------------------------------
+// Die Signatur steht zwischen eigenem Text und Zitat. Sie ist im Editor nicht änderbar,
+// kann aber gelöscht werden; beim Senden setzt der Server sie an dieser Stelle ein.
+const SIG_SLOT = '<div class="hm-sig-slot"><br></div>';
+const sigCache = new Map();
+async function signatureHTML(identId) {
+  if (!sigCache.has(identId)) {
+    sigCache.set(identId, api("GET", `/api/identities/${identId}/signature`).then((r) => r.html || "").catch(() => ""));
+  }
+  return sigCache.get(identId);
 }
+
+async function placeSignature() {
+  const root = composeEd.root();
+  const id = +$("#compose-form").identityId.value;
+  const html = id ? await signatureHTML(id) : "";
+  const slot = root.querySelector(".hm-sig, .hm-sig-slot");
+  if (!slot) return;
+  if (!html) { slot.replaceWith(h("div", {}, h("br"))); return; }
+  const sig = h("div", { class: "hm-sig", contenteditable: "false", title: "Signatur – wird beim Senden eingesetzt" });
+  // vom Server bereinigt (gleiche Regeln wie beim Versand)
+  sig.innerHTML = html;
+  slot.replaceWith(sig);
+}
+
+// HTML zum Senden: Signatur durch die Marke ersetzen (der Server setzt die echte ein)
+function composeSendHTML() {
+  const root = composeEd.root().cloneNode(true);
+  root.querySelector(".squire-image-resize-container")?.remove();
+  root.querySelector(".hm-sig")?.replaceWith(Object.assign(document.createElement("div"), { textContent: "[[hm-signatur]]" }));
+  root.querySelector(".hm-sig-slot")?.remove();
+  return root.innerHTML;
+}
+
+// --- Anhänge beim Verfassen ------------------------------------------------------------
+const ATTACH_MAX = 25 * 1024 * 1024;
+let composeFiles = []; // { name, size, data (Base64) }
+let composeFwd = null; // Weiterleiten: { id, atts: [{ index, filename, size, on }] }
+let attachHintOff = false;
+
+function attachTotal() {
+  return composeFiles.reduce((n, x) => n + x.size, 0) + (composeFwd?.atts || []).filter((a) => a.on).reduce((n, a) => n + (a.size || 0), 0);
+}
+
+function renderComposeFiles() {
+  const box = $("#compose-atts");
+  const chip = (name, size, remove) => h("span", { class: "att-chip" }, icon("clip"), h("span", { class: "att-name" }, name),
+    h("small", {}, fmtSize(size)), h("button", { type: "button", class: "ghost", title: "Entfernen", "aria-label": `${name} entfernen`, onclick: remove }, "×"));
+  const chips = [
+    ...(composeFwd?.atts || []).filter((a) => a.on).map((a) => chip(a.filename, a.size, () => { a.on = false; renderComposeFiles(); })),
+    ...composeFiles.map((x, i) => chip(x.name, x.size, () => { composeFiles.splice(i, 1); renderComposeFiles(); })),
+  ];
+  box.replaceChildren(...chips, ...(chips.length > 1 ? [h("small", { class: "hint" }, `zusammen ${fmtSize(attachTotal())}`)] : []));
+  box.hidden = !chips.length;
+  checkAttachHint();
+}
+
+function readBase64(file) {
+  return new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(",")[1] || "");
+    r.onerror = () => fail(new Error(`„${file.name}“ konnte nicht gelesen werden.`));
+    r.readAsDataURL(file);
+  });
+}
+
+async function addComposeFiles(list) {
+  for (const file of list) {
+    if (!file.size) { status(`„${file.name}“ ist leer oder ein Ordner.`, true); continue; }
+    if (attachTotal() + file.size > ATTACH_MAX) { status("Anhänge zusammen höchstens 25 MB.", true); break; }
+    try { composeFiles.push({ name: file.name, size: file.size, data: await readBase64(file) }); } catch (err) { status(err.message, true); }
+  }
+  renderComposeFiles();
+}
+
+// Hinweis wie in Thunderbird: Text erwähnt einen Anhang, es ist aber keiner dabei
+const ATTACH_WORDS = /\b(anbei|im anhang|in der anlage|als anlage|angehängt|anhängend|beigefügt|beiliegend|attached|attachment|enclosed)\b/i;
+function composeOwnText() {
+  const d = document.createElement("div");
+  d.innerHTML = composeOwnHTML();
+  return d.innerText || d.textContent || "";
+}
+function attachWord() {
+  const m = composeOwnText().match(ATTACH_WORDS);
+  return m ? m[1] : "";
+}
+function checkAttachHint() {
+  const word = !attachHintOff && !composeFiles.length && !(composeFwd?.atts || []).some((a) => a.on) ? attachWord() : "";
+  $("#attach-hint").hidden = !word;
+  if (word) $("#attach-hint span").textContent = `Anhang vergessen? Im Text steht „${word}“.`;
+}
+let attachHintTimer;
+composeEd.root().addEventListener("input", () => { clearTimeout(attachHintTimer); attachHintTimer = setTimeout(checkAttachHint, 600); });
+$("#attach-btn").addEventListener("click", () => $("#attach-input").click());
+$("#attach-hint-btn").addEventListener("click", () => $("#attach-input").click());
+$("#attach-hint-no").addEventListener("click", () => { attachHintOff = true; checkAttachHint(); });
+$("#attach-input").addEventListener("change", (e) => { addComposeFiles([...e.target.files]); e.target.value = ""; });
+// Dateien auf das Fenster ziehen (Bilder direkt in den Text gehen weiter in den Editor)
+$("#compose").addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+$("#compose").addEventListener("drop", (e) => {
+  let files = [...(e.dataTransfer?.files || [])];
+  // Bilder in den Text zieht der Editor selbst ein; andere Dateien werden Anhänge
+  if (e.target.closest(".rte-area")) files = files.filter((f) => !f.type.startsWith("image/"));
+  if (!files.length) return;
+  e.preventDefault();
+  addComposeFiles(files);
+});
+
+function showCc(on) {
+  $("#cc-row").hidden = !on;
+  $("#bcc-row").hidden = !on;
+  $("#cc-toggle").hidden = on;
+}
+$("#cc-toggle").addEventListener("click", (e) => { e.preventDefault(); showCc(true); $("#compose-form").cc.focus(); });
 
 $("#compose-btn").addEventListener("click", () => openCompose(null));
 $("#compose-cancel").addEventListener("click", () => {
   const f = $("#compose-form");
-  if (composeEd.text().trim().length > 20 && !confirm("Entwurf verwerfen?")) return;
+  if ((composeOwnText().trim().length > 20 || composeFiles.length) && !confirm("Entwurf verwerfen?")) return;
   $("#compose").close();
 });
-$("#compose-form").identityId.addEventListener("change", updateSigPreview);
+$("#compose-form").identityId.addEventListener("change", placeSignature);
 $("#compose").addEventListener("close", stopPresence);
 $("#compose-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1760,12 +1882,16 @@ $("#compose-form").addEventListener("submit", async (e) => {
   const btn = f.querySelector("button[type=submit]");
   const gaps = (composeEd.text().match(/\[bitte prüfen/gi) || []).length;
   if (gaps && !confirm(`Im Text ${gaps === 1 ? "steht noch eine Stelle" : `stehen noch ${gaps} Stellen`} „[bitte prüfen: …]“ aus dem KI-Vorschlag. Trotzdem senden?`)) return;
+  const word = attachTotal() ? "" : attachWord();
+  if (word && !attachHintOff && !confirm(`Im Text steht „${word}“, aber es ist keine Datei angehängt.\n\nTrotzdem ohne Anhang senden?`)) return;
   btn.disabled = true;
   btn.textContent = "Wird gesendet …";
   try {
     const res = await api("POST", "/api/send", {
       identityId: +f.identityId.value, to: f.to.value, cc: f.cc.value, bcc: f.bcc.value,
-      subject: f.subject.value, body: composeEd.text(), html: composeEd.getHTML(), replyToId: composeReplyTo,
+      subject: f.subject.value, body: composeEd.text(), html: composeSendHTML(), replyToId: composeReplyTo, sigInline: true,
+      attachments: composeFiles.map((x) => ({ name: x.name, data: x.data })),
+      forwardId: composeFwd?.id || 0, forwardAtts: (composeFwd?.atts || []).filter((a) => a.on).map((a) => a.index),
     });
     $("#compose").close();
     status(res.warning || "Nachricht gesendet", !!res.warning);
@@ -4012,8 +4138,12 @@ function savePref(key, v) {
 // Anhangsleiste: bei vielen Dateien auf eine Zeile eingeklappt (eingebettete
 // Logos und Signaturbilder zeigt der Server ohnehin nicht als Anhang).
 const ATTACH_FOLD = 4;
+const VIEWABLE = /\.(pdf|png|jpe?g|gif|webp|txt|csv|log)$/i;
 function attachBar(m, all, base = `/api/messages/${m.id}`) {
-  const chip = (a) => h("a", { href: `${base}/attachments/${a.index}`, download: a.filename, title: a.filename },
+  // PDF, Bilder und Text öffnet der Browser selbst (neuer Tab), alles andere wird heruntergeladen
+  const chip = (a) => h("a", VIEWABLE.test(a.filename)
+    ? { href: `${base}/attachments/${a.index}?view=1`, target: "_blank", rel: "noopener", title: `${a.filename} – im Browser öffnen` }
+    : { href: `${base}/attachments/${a.index}`, download: a.filename, title: `${a.filename} – herunterladen` },
     icon("clip"), h("span", { class: "att-name" }, a.filename), h("small", {}, fmtSize(a.size)));
   if (all.length <= ATTACH_FOLD) return h("div", { class: "rd-attach" }, all.map(chip));
   const open = loadPref("hm-anhaenge-offen", false); // einmal aufgeklappt, bleibt es so
