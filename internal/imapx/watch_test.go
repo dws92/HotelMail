@@ -102,9 +102,8 @@ func TestWatchInboxImmediate(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor("Verschieben in anderem Programm", func() bool { return e.inboxCount(t) == 1 })
-	if e.syncer.Changes(e.acc.ID) == gen {
-		t.Fatal("Änderungszähler nicht erhöht")
-	}
+	// der Zähler steigt erst nach dem Speichern im Index – kurz darauf warten
+	waitFor("Änderungszähler erhöht", func() bool { return e.syncer.Changes(e.acc.ID) != gen })
 
 	// gelesen in einem anderen Programm
 	if err := e.admin.Store(imap.SeqSetNum(1), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagSeen}}, nil).Close(); err != nil {
