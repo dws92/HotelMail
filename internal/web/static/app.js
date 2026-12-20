@@ -559,36 +559,165 @@ function renderFolders() {
 // --- Ordner: Kontextmenü (rechte Maustaste, auf dem Handy lange drücken) ----------------
 const canManageFolders = (accId) => state.me.role === "admin" || !!state.accounts.find((a) => a.id === accId)?.personal;
 
-function folderContext(el, f) {
-  el.addEventListener("contextmenu", (e) => { e.preventDefault(); showFolderMenu(f, e.clientX, e.clientY); });
-  let t = 0;
+// onContext: rechte Maustaste, auf Touch-Geräten langes Drücken
+function onContext(el, fn) {
+  el.addEventListener("contextmenu", (e) => { e.preventDefault(); fn(e.clientX, e.clientY); });
+  let t = 0, fired = false;
   el.addEventListener("touchstart", (e) => {
     const p = e.touches[0];
-    t = setTimeout(() => { t = 0; showFolderMenu(f, p.clientX, p.clientY); }, 550);
+    fired = false;
+    t = setTimeout(() => { t = 0; fired = true; fn(p.clientX, p.clientY); }, 550);
   }, { passive: true });
   for (const ev of ["touchend", "touchmove", "touchcancel"]) el.addEventListener(ev, () => { if (t) clearTimeout(t); t = 0; }, { passive: true });
+  // der Klick nach langem Drücken soll die Mail nicht zusätzlich öffnen
+  el.addEventListener("click", (e) => { if (fired) { fired = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+}
+
+// ctxItem: Eintrag im Kontextmenü; sub = Untermenü (Liste von Einträgen)
+const ctxItem = (label, fn, opt = {}) => ({ label, fn, ...opt });
+const ctxSep = { sep: true };
+
+function showCtxMenu(items, x, y, title) {
+  hideFolderMenu();
+  items = items.filter(Boolean);
+  if (!items.some((i) => !i.sep)) return;
+  const m = h("div", { id: "folder-menu", class: "menu-pop ctx-menu", role: "menu" });
+  const render = (list, head, back) => {
+    const els = [];
+    if (head) els.push(h("div", { class: "ctx-head" }, head));
+    if (back) els.push(h("button", { type: "button", class: "ctx-back", onclick: (e) => { e.stopPropagation(); render(...back); } }, "‹ Zurück"));
+    let lastSep = true;
+    for (const it of list) {
+      if (it.sep) { if (!lastSep) els.push(h("div", { class: "menu-sep" })); lastSep = true; continue; }
+      lastSep = false;
+      els.push(h("button", {
+        type: "button", role: "menuitem", class: (it.cls || "") + (it.checked ? " checked" : ""), title: it.title || null,
+        onclick: (e) => {
+          e.stopPropagation();
+          if (it.sub) render(it.sub.filter(Boolean), it.label.replace(/ …$|\s*›$/, ""), [list, head, back]);
+          else { hideFolderMenu(); it.fn(); }
+        },
+      }, it.label, it.sub ? h("span", { class: "ctx-arrow" }, "›") : null));
+    }
+    m.replaceChildren(...els);
+    place();
+    m.querySelector("button")?.focus();
+  };
+  const place = () => {
+    const r = m.getBoundingClientRect();
+    m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
+    m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
+  };
+  document.body.append(m);
+  render(items, title || "", null);
+}
+
+function folderContext(el, f) {
+  onContext(el, (x, y) => showFolderMenu(f, x, y));
 }
 
 function showFolderMenu(f, x, y) {
-  hideFolderMenu();
   const manage = canManageFolders(f.accountId);
   const fixed = f.name.toUpperCase() === "INBOX" || !!f.specialUse;
-  const item = (label, fn, cls) => h("button", { type: "button", class: cls || "", onclick: () => { hideFolderMenu(); fn(); } }, label);
+  showCtxMenu([
+    !f.noSelect && f.unread ? ctxItem("Alle als gelesen markieren", () => folderReadAll(f)) : null,
+    !f.noSelect ? ctxItem("Öffnen", () => openFolder(f.id)) : null,
+    ctxSep,
+    manage ? ctxItem("Neuer Unterordner …", () => folderCreate(f.accountId, f)) : null,
+    manage ? ctxItem("Neuer Ordner …", () => folderCreate(f.accountId, null)) : null,
+    manage && !fixed ? ctxItem("Umbenennen …", () => folderRename(f)) : null,
+    manage && !fixed ? ctxItem("Löschen", () => folderDelete(f), { cls: "danger" }) : null,
+  ], x, y);
+}
+
+// --- Mails: Kontextmenü in der Liste -----------------------------------------------------
+function msgContext(el, m) {
+  onContext(el, (x, y) => showMsgMenu(m, x, y));
+}
+
+function showMsgMenu(m, x, y) {
+  const folder = state.folders.find((f) => f.id === m.folderId);
+  const accId = folder?.accountId ?? state.accountId;
+  const personal = !!state.accounts.find((a) => a.id === accId)?.personal;
+  const isDraft = folder?.specialUse === "\\Drafts";
+  const inTrash = folder?.specialUse === "\\Trash";
+  const spam = specialFolder("\\Junk", "spam", "junk", "junk-e-mail");
+  const inbox = state.folders.find((f) => f.name.toUpperCase() === "INBOX");
+  const here = state.folders.some((f) => f.id === m.folderId); // Ordner des angezeigten Postfachs
+  const prio = (lvl, label) => ctxItem(label, () => setPriority(m, lvl), { checked: (m.priority || 0) === lvl });
+  const users = (state.users || []).filter((u) => !u.disabled);
   const items = [
-    !f.noSelect ? item("Alle als gelesen markieren", () => folderReadAll(f)) : null,
-    manage ? h("div", { class: "menu-sep" }) : null,
-    manage ? item("Neuer Unterordner …", () => folderCreate(f.accountId, f)) : null,
-    manage ? item("Neuer Ordner …", () => folderCreate(f.accountId, null)) : null,
-    manage && !fixed ? item("Umbenennen …", () => folderRename(f)) : null,
-    manage && !fixed ? item("Löschen", () => folderDelete(f), "danger") : null,
-  ].filter(Boolean);
-  if (!items.length) return;
-  const m = h("div", { id: "folder-menu", class: "menu-pop ctx-menu", role: "menu" }, items);
-  document.body.append(m);
-  const r = m.getBoundingClientRect();
-  m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
-  m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
-  m.querySelector("button")?.focus();
+    ...(isDraft ? [ctxItem("Entwurf bearbeiten", () => openDraft(m.id))] : [
+      ctxItem("Antworten", () => composeFor(m, "reply")),
+      ctxItem("Allen antworten", () => composeFor(m, "replyAll")),
+      ctxItem("Weiterleiten", () => composeFor(m, "forward")),
+    ]),
+    ctxSep,
+    ctxItem(m.seen ? "Als ungelesen markieren" : "Als gelesen markieren", () => setMsgFlag(m, "seen", !m.seen)),
+    ctxItem(m.flagged ? "Fähnchen entfernen" : "Mit Fähnchen markieren", () => setMsgFlag(m, "flagged", !m.flagged)),
+    ctxItem("Priorität / Wichtig …", null, { sub: [
+      prio(1, "Dringend"), prio(2, "Hoch (erscheint unter „Wichtig“)"), prio(0, "Normal"), prio(4, "Niedrig")] }),
+    !personal && users.length ? ctxItem("Zuweisen an …", null, { sub: [
+      ...users.map((u) => ctxItem(u.id === state.me.id ? `${u.displayName} (ich)` : u.displayName,
+        () => assignFromList(m, u.id, "offen"), { checked: m.assigneeId === u.id && m.status !== "erledigt" })),
+      ctxSep,
+      m.assignee ? ctxItem("Zuweisung entfernen", () => assignFromList(m, 0, "offen")) : null] }) : null,
+    !personal && m.assignee ? ctxItem(m.status === "erledigt" ? "Wieder offen" : "Als erledigt markieren",
+      () => assignFromList(m, m.assigneeId || 0, m.status === "erledigt" ? "offen" : "erledigt")) : null,
+    !personal ? ctxItem("Interne Notiz …", () => noteFor(m)) : null,
+    ctxSep,
+    here ? ctxItem("Verschieben nach …", null, { sub: sortFolders(state.folders).filter((f) => !f.noSelect && f.id !== m.folderId)
+      .map((f) => ctxItem("\u00a0\u00a0".repeat(f.depth || 0) + folderLabel(f)[0], () => moveMessage(m.id, f.id))) }) : null,
+    here && spam && !inTrash && spam.id !== m.folderId ? ctxItem("Spam", () => moveMessage(m.id, spam.id)) : null,
+    here && spam && spam.id === m.folderId && inbox ? ctxItem("Kein Spam", () => moveMessage(m.id, inbox.id)) : null,
+    ctxItem("Regel erstellen …", () => openRuleDialog(ruleFromMail(m))),
+    ctxItem("Weitere Mails dieses Absenders", () => searchFor(`von:${m.fromAddr}`)),
+    ctxSep,
+    ctxItem(inTrash ? "Aus dem Postfach löschen" : "Löschen", () => deleteMessage(m.id), { cls: "danger" }),
+  ];
+  showCtxMenu(items, x, y, m.subject || "(kein Betreff)");
+}
+
+// Mail öffnen und dann das Antwortfenster (Antworten braucht den Inhalt der Mail)
+async function composeFor(m, mode) {
+  if (state.current?.message.id !== m.id) await openMessage(m.id);
+  if (state.current?.message.id === m.id) openCompose(mode);
+}
+
+async function noteFor(m) {
+  if (state.current?.message.id !== m.id) await openMessage(m.id);
+  toggleTeam(true);
+  $("#team-input")?.focus();
+}
+
+async function setMsgFlag(m, flag, value) {
+  try {
+    await api("POST", `/api/messages/${m.id}/flag`, { flag, value }, true);
+    m[flag] = value;
+    if (state.current?.message.id === m.id) {
+      state.current.message[flag] = value;
+      renderReader(state.current, false);
+    }
+    renderList();
+    refreshCounts();
+  } catch (err) { status(err.message, true); }
+}
+
+async function assignFromList(m, userId, statusValue) {
+  try {
+    const t = await api("POST", `/api/messages/${m.id}/assign`, { userId, status: statusValue }, true);
+    t.msgId = m.id;
+    if (state.selectedId === m.id) { state.team = t; renderTeam(t); }
+    bumpListTeam(m.id, t);
+    const u = (state.users || []).find((x) => x.id === userId);
+    status(statusValue === "erledigt" ? "Als erledigt markiert" : u ? `Zugewiesen an ${u.displayName}` : "Zuweisung entfernt");
+    refreshMyCounts().then(renderFolders);
+  } catch (err) { status(err.message, true); }
+}
+
+function searchFor(q) {
+  $("#search").value = q;
+  $("#search").dispatchEvent(new Event("input"));
 }
 function hideFolderMenu() { document.getElementById("folder-menu")?.remove(); }
 document.addEventListener("click", (e) => { if (!e.target.closest("#folder-menu")) hideFolderMenu(); });
@@ -910,6 +1039,12 @@ function quickActions(m) {
 }
 
 function msgItem(m, forMe) {
+  const el = msgItemEl(m, forMe);
+  msgContext(el, m);
+  return el;
+}
+
+function msgItemEl(m, forMe) {
   const sent = state.folders.find((f) => f.id === m.folderId && f.specialUse === "\\Sent");
   const who = sent ? "An: " + (m.to || "") : (m.fromName || m.fromAddr);
   const toAddr = sent ? ((m.to || "").match(/[^\s<>,"]+@[^\s<>,"]+/) || [""])[0] : "";
@@ -1311,6 +1446,7 @@ function removeFromList(id) {
   const idx = state.messages.findIndex((x) => x.id === id);
   state.messages = state.messages.filter((x) => x.id !== id);
   renderList();
+  if (state.selectedId && state.selectedId !== id) return; // andere Mail ist offen (Kontextmenü)
   const next = state.messages[Math.min(idx, state.messages.length - 1)];
   if (next) openMessage(next.id, true);
   else {

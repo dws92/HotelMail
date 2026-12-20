@@ -705,3 +705,11 @@ a.btn:hover { background: var(--hover); }
 .fa-name small { color: var(--muted); }
 .fa-actions { display: flex; gap: 4px; flex-wrap: wrap; }
 .fa-actions button { padding: 3px 8px; font-size: .9em; }
+.ctx-menu { max-height: calc(100vh - 8px); overflow-y: auto; min-width: 230px; max-width: min(340px, 96vw); }
+.ctx-menu button { display: flex; align-items: center; gap: 8px; width: 100%; }
+.ctx-menu button.checked::before { content: "✓"; width: 1em; color: var(--accent-ink); }
+.ctx-menu button:not(.checked):not(.ctx-back)::before { content: ""; width: 1em; }
+.ctx-arrow { margin-left: auto; color: var(--muted); }
+.ctx-head { padding: 6px 14px 4px; font-size: .8em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.ctx-back { color: var(--muted) !important; }
+@media (pointer: coarse) { .ctx-menu button { padding: 11px 16px; } }

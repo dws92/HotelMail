@@ -13,6 +13,11 @@ Millisekunden antwortet.
 
 - Klassische IMAP-Ordnerstruktur, 1:1 wie auf dem Server (auch Plesk-typisches `INBOX.Ordner`)
 - Lesen, Antworten, Allen antworten, Weiterleiten, Verschieben, Löschen (Papierkorb), Markieren
+- **Mail-Menü** (rechte Maustaste auf eine Mail in der Liste, auf dem Handy lange drücken): Antworten,
+  Allen antworten, Weiterleiten (bei Entwürfen: Bearbeiten), als gelesen/ungelesen, Fähnchen, **Priorität**
+  (Dringend/Hoch – erscheint dann unter „Wichtig“ –, Normal, Niedrig), **Zuweisen an** einen Mitarbeiter,
+  als erledigt markieren, interne Notiz, Verschieben nach, Spam/Kein Spam, Regel erstellen, weitere Mails
+  dieses Absenders suchen, Löschen. Die gerade geöffnete Mail bleibt dabei offen.
 - **Ordner-Menü** (rechte Maustaste auf einen Ordner, auf dem Handy lange drücken): **Alle als gelesen
   markieren** (auch auf dem Mailserver), **Neuer Ordner**, **Neuer Unterordner**, **Umbenennen**, **Löschen**.
   Dasselbe unter Einstellungen → **Ordner**. Ordner werden direkt auf dem Mailserver angelegt und erscheinen
