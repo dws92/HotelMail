@@ -17,11 +17,13 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +38,7 @@ import (
 const (
 	SettingAI     = "ai"      // JSON: aiConfig
 	SettingAISite = "ai_site" // JSON: siteResult (letztes Einlesen der Webseite)
+	SettingAIKeys = "ai_keys" // JSON: Anbieter → API-Schlüssel (verschlüsselt, Base64)
 
 	factBudget    = 2000 // Zeichen Hotel-Infos im Prompt
 	siteBudget    = 2000 // Zeichen Webseite im Prompt (kürzer = schneller auf schwachen Rechnern)
@@ -45,33 +48,106 @@ const (
 )
 
 type aiConfig struct {
-	Enabled    bool   `json:"enabled"`
-	Auto       bool   `json:"auto"`       // neue Mails im Hintergrund bearbeiten
-	URL        string `json:"url"`        // Ollama, z. B. http://ollama:11434
-	Model      string `json:"model"`      // z. B. qwen2.5:3b
-	Address    string `json:"address"`    // "Sie" oder "du"
-	Tone       string `json:"tone"`       // Hinweise zum Stil
-	MaxAgeDays int    `json:"maxAgeDays"` // nur Mails der letzten … Tage automatisch
-	SiteURL    string `json:"siteUrl"`    // eigene Webseite
-	SiteDaily  bool   `json:"siteDaily"`  // täglich neu einlesen
+	Enabled bool `json:"enabled"`
+	Auto    bool `json:"auto"` // neue Mails im Hintergrund bearbeiten
+	// Anbieter: ollama (lokal) oder ein Cloud-Dienst (siehe ai.Kinds)
+	Provider     string `json:"provider"`
+	URL          string `json:"url"`          // Ollama / eigene Adresse, z. B. http://ollama:11434
+	Model        string `json:"model"`        // z. B. qwen2.5:3b
+	CloudConsent bool   `json:"cloudConsent"` // Cloud: Auftragsverarbeitung geregelt, Daten dürfen das Haus verlassen
+	NoRedact     bool   `json:"noRedact"`     // Cloud: Kontaktdaten NICHT schwärzen
+	// Verhalten
+	Address      string   `json:"address"` // "Sie" oder "du"
+	Tone         string   `json:"tone"`    // Hinweise zum Stil
+	Role         string   `json:"role"`    // wer antwortet
+	Greeting     string   `json:"greeting"`
+	Length       string   `json:"length"`   // kurz | mittel | ausfuehrlich
+	Language     string   `json:"language"` // gast | de
+	Instructions string   `json:"instructions"`
+	Avoid        string   `json:"avoid"`
+	Example      string   `json:"example"`
+	Creativity   string   `json:"creativity"` // niedrig | mittel | hoch
+	Categories   []string `json:"categories"` // automatisch Vorschläge zu diesen Kategorien
+	MaxAgeDays   int      `json:"maxAgeDays"` // nur Mails der letzten … Tage automatisch
+	SiteURL      string   `json:"siteUrl"`    // eigene Webseite
+	SiteDaily    bool     `json:"siteDaily"`  // täglich neu einlesen
+	SiteOff      bool     `json:"siteOff"`    // Webseite nicht für Vorschläge verwenden
 }
 
 func defaultAIConfig() aiConfig {
-	return aiConfig{Auto: true, URL: "http://ollama:11434", Model: "qwen2.5:3b", Address: "Sie", MaxAgeDays: 3, SiteDaily: true}
+	return aiConfig{Auto: true, Provider: "ollama", URL: "http://ollama:11434", Model: "qwen2.5:3b", Address: "Sie", MaxAgeDays: 3,
+		SiteDaily: true, Length: "mittel", Language: "gast", Creativity: "niedrig", Categories: ai.DefaultDraftCategories}
 }
 
 func (s *Server) aiConfig(ctx context.Context) aiConfig {
 	c := defaultAIConfig()
 	if v := s.st.Setting(ctx, SettingAI); v != "" {
+		c.Categories = nil
 		if err := json.Unmarshal([]byte(v), &c); err != nil {
 			s.log.Warn("KI-Einstellungen nicht lesbar", "err", err)
 			return defaultAIConfig()
+		}
+		if c.Categories == nil { // ältere Einstellungen ohne Auswahl
+			c.Categories = ai.DefaultDraftCategories
 		}
 	}
 	if c.MaxAgeDays <= 0 {
 		c.MaxAgeDays = 3
 	}
+	if ai.KindByID(c.Provider) == nil {
+		c.Provider = "ollama"
+	}
 	return c
+}
+
+// cloud: Daten gehen an einen Dienst außerhalb des Hauses.
+func (c aiConfig) cloud() bool { return !ai.KindByID(c.Provider).Local }
+
+func (c aiConfig) wantsDraft(cat string) bool { return slices.Contains(c.Categories, cat) }
+
+func (c aiConfig) temperature() float64 {
+	switch c.Creativity {
+	case "mittel":
+		return 0.5
+	case "hoch":
+		return 0.8
+	}
+	return 0.2
+}
+
+// --- API-Schlüssel (verschlüsselt, nie in Antworten) ------------------------------------
+
+func (s *Server) aiKeys(ctx context.Context) map[string]string {
+	m := map[string]string{}
+	_ = json.Unmarshal([]byte(s.st.Setting(ctx, SettingAIKeys)), &m)
+	return m
+}
+
+func (s *Server) aiKey(ctx context.Context, provider string) string {
+	enc, ok := s.aiKeys(ctx)[provider]
+	if !ok {
+		return ""
+	}
+	b, err := base64.StdEncoding.DecodeString(enc)
+	if err != nil {
+		return ""
+	}
+	key, err := s.box.Open(b)
+	if err != nil {
+		return ""
+	}
+	return key
+}
+
+func (s *Server) setAIKey(ctx context.Context, provider, key string) error {
+	m := s.aiKeys(ctx)
+	if key == "" {
+		delete(m, provider)
+	} else {
+		m[provider] = base64.StdEncoding.EncodeToString(s.box.Seal(key))
+	}
+	b, _ := json.Marshal(m)
+	return s.st.SetSetting(ctx, SettingAIKeys, string(b))
 }
 
 type siteResult struct {
@@ -96,8 +172,8 @@ func (s *Server) aiWake() {
 	}
 }
 
-func (s *Server) aiClient(c aiConfig) *ai.Client {
-	return &ai.Client{BaseURL: c.URL, Model: c.Model, HTTP: s.ai.http}
+func (s *Server) aiClient(ctx context.Context, c aiConfig) (ai.LLM, error) {
+	return ai.New(c.Provider, c.URL, s.aiKey(ctx, c.Provider), c.Model, s.ai.http)
 }
 
 // RunAI arbeitet die Warteschlange ab, bis ctx endet.
@@ -184,10 +260,10 @@ func (s *Server) aiStep(ctx context.Context, c aiConfig) (did bool, err error) {
 
 func aiErrorText(err error) string {
 	if errors.Is(err, ai.ErrUnreachable) {
-		return "Ollama ist nicht erreichbar – läuft der Container, stimmt die Adresse in den Einstellungen?"
+		return "Der KI-Dienst ist nicht erreichbar – läuft Ollama bzw. hat der Server Internet, stimmt die Adresse in den Einstellungen?"
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return "Ollama hat zu lange gebraucht. Ein kleineres Modell wählen oder später noch einmal versuchen."
+		return "Der KI-Dienst hat zu lange gebraucht. Ein kleineres Modell wählen oder später noch einmal versuchen."
 	}
 	return err.Error()
 }
@@ -254,17 +330,32 @@ func (s *Server) aiProcess(ctx context.Context, c aiConfig, job *store.AIJob) (*
 		return &aiResult{note: "Verdacht auf Spam oder Phishing – nicht automatisch bearbeitet."}, nil
 	}
 	body := ai.StripQuoted(text)
-	cl := s.aiClient(c)
+	cl, err := s.aiClient(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if c.cloud() && !c.CloudConsent {
+		return nil, errors.New("Cloud-Anbieter ohne Bestätigung des Datenschutzes – bitte in den KI-Einstellungen bestätigen")
+	}
 	now := time.Now()
+	// Cloud: Kontaktdaten schwärzen, die Absenderadresse geht gar nicht mit
+	redact := func(t string) string { return t }
+	from := strings.TrimSpace(m.FromName + " <" + m.FromAddr + ">")
+	fromAddr := m.FromAddr
+	if c.cloud() && !c.NoRedact {
+		redact = ai.Redact
+		from, fromAddr = m.FromName, ""
+		body = ai.Redact(body)
+	}
 
-	out, err := cl.Chat(ctx, ai.ClassifyPrompt(m.Subject, strings.TrimSpace(m.FromName+" <"+m.FromAddr+">"), body, now), true)
+	out, err := cl.Chat(ctx, ai.ClassifyPrompt(redact(m.Subject), from, body, now), ai.Options{JSON: true, MaxTokens: 300, Temperature: 0.1})
 	if err != nil {
 		return nil, err
 	}
 	cls := ai.ParseClassification(out)
 	res := &aiResult{category: cls.Category}
 	info := aiInfo{Classification: cls}
-	if !job.Manual && !ai.WantsDraft(cls.Category) {
+	if !job.Manual && !c.wantsDraft(cls.Category) {
 		res.note = "Keine Gästeanfrage (" + ai.Categories[cls.Category] + ") – kein Vorschlag nötig."
 		b, _ := json.Marshal(info)
 		res.info = string(b)
@@ -286,9 +377,11 @@ func (s *Server) aiProcess(ctx context.Context, c aiConfig, job *store.AIJob) (*
 	if len(terms) > 25 {
 		terms = terms[:25]
 	}
-	found, err := s.st.SearchSite(ctx, terms, 8)
-	if err != nil {
-		s.log.Warn("Suche in der Webseite", "err", err)
+	var found []store.SiteSnippet
+	if !c.SiteOff {
+		if found, err = s.st.SearchSite(ctx, terms, 5); err != nil {
+			s.log.Warn("Suche in der Webseite", "err", err)
+		}
 	}
 	var snips []ai.Snippet
 	for _, f := range found {
@@ -306,11 +399,16 @@ func (s *Server) aiProcess(ctx context.Context, c aiConfig, job *store.AIJob) (*
 		}
 	}
 
+	hist := s.aiHistory(ctx, m, f)
+	for i := range hist {
+		hist[i].Text = redact(hist[i].Text)
+	}
 	draft, err := cl.Chat(ctx, ai.DraftPrompt(ai.DraftInput{
-		Hotel: s.brand(ctx).Name, Address: c.Address, Tone: c.Tone,
-		Subject: m.Subject, FromName: m.FromName, FromAddr: m.FromAddr, Body: body,
-		Class: cls, Facts: facts, Snippets: snips, History: s.aiHistory(ctx, m, f), Today: now,
-	}), false)
+		Hotel: s.brand(ctx).Name, Address: c.Address, Tone: c.Tone, Role: c.Role, Greeting: c.Greeting, Length: c.Length,
+		Language: c.Language, Instructions: c.Instructions, Avoid: c.Avoid, Example: c.Example,
+		Subject: redact(m.Subject), FromName: m.FromName, FromAddr: fromAddr, Body: body,
+		Class: cls, Facts: facts, Snippets: snips, History: hist, Today: now,
+	}), ai.Options{MaxTokens: draftTokens(c.Length), Temperature: c.temperature()})
 	if err != nil {
 		return nil, err
 	}
@@ -321,6 +419,16 @@ func (s *Server) aiProcess(ctx context.Context, c aiConfig, job *store.AIJob) (*
 	b, _ := json.Marshal(info)
 	res.info = string(b)
 	return res, nil
+}
+
+func draftTokens(length string) int {
+	switch length {
+	case "kurz":
+		return 450
+	case "ausfuehrlich":
+		return 1100
+	}
+	return 700
 }
 
 // --- Webseite einlesen -------------------------------------------------------------
@@ -570,67 +678,163 @@ func (s *Server) handleAISettings(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []string{}
 	}
-	writeJSON(w, map[string]any{"config": s.aiConfig(ctx), "stats": stats,
+	// welche Anbieter einen gespeicherten Schlüssel haben (der Schlüssel selbst geht nie hinaus)
+	keys := map[string]bool{}
+	for k := range s.aiKeys(ctx) {
+		keys[k] = true
+	}
+	cats := make([]map[string]string, 0, len(ai.CategoryOrder))
+	for _, id := range ai.CategoryOrder {
+		cats = append(cats, map[string]string{"id": id, "label": ai.Categories[id]})
+	}
+	writeJSON(w, map[string]any{"config": s.aiConfig(ctx), "stats": stats, "kinds": ai.Kinds, "keySaved": keys, "categories": cats,
 		"site": map[string]any{"result": s.siteResult(ctx), "running": running, "pages": pages, "chunks": chunks, "list": list}})
 }
 
-var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
+var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$`)
 
-// checkOllamaURL: http(s)-Adresse mit Rechnername, ohne Zugangsdaten und Pfad.
-func checkOllamaURL(raw string) (string, error) {
+// checkAIURL: http(s)-Adresse mit Rechnername, ohne Zugangsdaten und Suchteil. Ollama ohne Pfad,
+// andere Dienste mit Pfad (z. B. /v1). Außer im eigenen Netz (Ollama, eigener Dienst) nur https.
+func checkAIURL(provider, raw string) (string, error) {
 	u, err := ai.ParseStart(raw)
-	if err != nil || u.RawQuery != "" || (u.Path != "/" && u.Path != "") {
-		return "", errors.New("Adresse von Ollama: z. B. http://ollama:11434")
+	if provider == "ollama" {
+		if err != nil || u.RawQuery != "" || (u.Path != "/" && u.Path != "") {
+			return "", errors.New("Adresse von Ollama: z. B. http://ollama:11434")
+		}
+		return strings.TrimSuffix(u.String(), "/"), nil
+	}
+	if err != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("bitte die Adresse des Dienstes angeben, z. B. https://…/v1")
+	}
+	if provider == "azure" && u.Scheme != "https" {
+		return "", errors.New("Azure nur über https")
 	}
 	return strings.TrimSuffix(u.String(), "/"), nil
 }
 
-func (s *Server) handleSaveAI(w http.ResponseWriter, r *http.Request) {
-	var in aiConfig
-	if err := readJSON(w, r, &in, 16384); err != nil {
-		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
-		return
+type aiIn struct {
+	aiConfig
+	APIKey   string `json:"apiKey"`   // neu eingegeben (leer = gespeicherten behalten)
+	ClearKey bool   `json:"clearKey"` // gespeicherten Schlüssel löschen
+}
+
+const (
+	maxAIText    = 2000
+	maxAIShort   = 100
+	maxAIKeySize = 400
+)
+
+// validAI prüft und bereinigt die Einstellungen; Fehlertexte gehen an den Benutzer.
+func validAI(in *aiConfig) error {
+	if in.Provider == "" {
+		in.Provider = "ollama"
 	}
-	bad := func(msg string) { httpError(w, http.StatusBadRequest, msg) }
+	k := ai.KindByID(in.Provider)
+	if k == nil {
+		return errors.New("Bitte einen Anbieter wählen.")
+	}
 	var err error
-	if in.URL, err = checkOllamaURL(in.URL); err != nil {
-		bad(err.Error())
-		return
+	if k.URL != "" {
+		in.URL = ""
+	} else if in.URL, err = checkAIURL(in.Provider, in.URL); err != nil {
+		return err
 	}
 	in.Model = strings.TrimSpace(in.Model)
 	if !modelRe.MatchString(in.Model) {
-		bad("Bitte den Namen des Modells angeben, z. B. qwen2.5:3b")
-		return
+		return errors.New("Bitte das Modell angeben („Modelle laden“ zeigt die verfügbaren).")
+	}
+	if !k.Local && in.Enabled && !in.CloudConsent {
+		return errors.New("Bei einem Cloud-Anbieter verlassen Gästemails das Haus. Bitte den Datenschutz-Hinweis bestätigen.")
 	}
 	if in.Address != "du" {
 		in.Address = "Sie"
 	}
-	in.Tone = strings.TrimSpace(in.Tone)
-	if utf8.RuneCountInString(in.Tone) > 800 {
-		bad("Hinweise zum Stil: höchstens 800 Zeichen.")
-		return
+	if in.Length != "kurz" && in.Length != "ausfuehrlich" {
+		in.Length = "mittel"
 	}
+	if in.Language != "de" {
+		in.Language = "gast"
+	}
+	if in.Creativity != "mittel" && in.Creativity != "hoch" {
+		in.Creativity = "niedrig"
+	}
+	for _, f := range []struct {
+		v    *string
+		max  int
+		name string
+	}{{&in.Tone, 800, "Stil"}, {&in.Role, maxAIShort, "Wer antwortet"}, {&in.Greeting, maxAIShort, "Anrede"},
+		{&in.Instructions, maxAIText, "Weitere Anweisungen"}, {&in.Avoid, 1000, "Niemals"}, {&in.Example, maxAIText, "Beispielantwort"}} {
+		*f.v = strings.TrimSpace(*f.v)
+		if utf8.RuneCountInString(*f.v) > f.max {
+			return fmt.Errorf("%s: höchstens %d Zeichen.", f.name, f.max)
+		}
+	}
+	if hasCtl(in.Role) || hasCtl(in.Greeting) {
+		return errors.New("ungültige Zeichen")
+	}
+	if in.Categories == nil { // nicht angegeben: Standard
+		in.Categories = ai.DefaultDraftCategories
+	}
+	cats := []string{}
+	for _, c := range ai.CategoryOrder { // nur bekannte, feste Reihenfolge
+		if slices.Contains(in.Categories, c) {
+			cats = append(cats, c)
+		}
+	}
+	in.Categories = cats
 	if in.MaxAgeDays < 1 || in.MaxAgeDays > 30 {
-		bad("Automatisch bearbeiten: 1 bis 30 Tage.")
-		return
+		return errors.New("Automatisch bearbeiten: 1 bis 30 Tage.")
 	}
 	in.SiteURL = strings.TrimSpace(in.SiteURL)
 	if in.SiteURL != "" {
 		u, err := ai.ParseStart(in.SiteURL)
 		if err != nil {
-			bad(err.Error())
-			return
+			return err
 		}
 		in.SiteURL = u.String()
 	}
+	return nil
+}
+
+func (s *Server) handleSaveAI(w http.ResponseWriter, r *http.Request) {
+	var in aiIn
+	if err := readJSON(w, r, &in, 65536); err != nil {
+		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
+		return
+	}
+	if err := validAI(&in.aiConfig); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	ctx := r.Context()
+	key := strings.TrimSpace(in.APIKey)
+	if len(key) > maxAIKeySize || hasCtl(key) || strings.ContainsAny(key, " \t") {
+		httpError(w, http.StatusBadRequest, "Der API-Schlüssel sieht nicht gültig aus.")
+		return
+	}
+	k := ai.KindByID(in.Provider)
+	if in.Enabled && k.NeedsKey && key == "" && (in.ClearKey || s.aiKey(ctx, in.Provider) == "") {
+		httpError(w, http.StatusBadRequest, "Bitte den API-Schlüssel des Anbieters eintragen.")
+		return
+	}
+	if in.ClearKey || key != "" {
+		if err := s.setAIKey(ctx, in.Provider, key); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		what := "gelöscht"
+		if key != "" {
+			what = "gespeichert"
+		}
+		s.st.Audit(ctx, userFrom(r).ID, "settings.ai.key", in.Provider+": Schlüssel "+what, s.clientIP(r))
+	}
 	old := s.aiConfig(ctx)
-	b, _ := json.Marshal(in)
+	b, _ := json.Marshal(in.aiConfig)
 	if err := s.st.SetSetting(ctx, SettingAI, string(b)); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	s.st.Audit(ctx, userFrom(r).ID, "settings.ai", fmt.Sprintf("an=%v auto=%v modell=%s", in.Enabled, in.Auto, in.Model), s.clientIP(r))
+	s.st.Audit(ctx, userFrom(r).ID, "settings.ai", fmt.Sprintf("an=%v auto=%v anbieter=%s modell=%s", in.Enabled, in.Auto, in.Provider, in.Model), s.clientIP(r))
 	// neue Webseite: gleich einlesen
 	if in.Enabled && in.SiteURL != "" && in.SiteURL != old.SiteURL {
 		s.startCrawl(ctx, in.SiteURL)
@@ -639,26 +843,52 @@ func (s *Server) handleSaveAI(w http.ResponseWriter, r *http.Request) {
 	s.handleAISettings(w, r)
 }
 
+// handleTestAI prüft den Zugang und liefert die Modelle des Anbieters.
 func (s *Server) handleTestAI(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		URL   string `json:"url"`
-		Model string `json:"model"`
+		Provider string `json:"provider"`
+		URL      string `json:"url"`
+		Model    string `json:"model"`
+		APIKey   string `json:"apiKey"`
 	}
 	if err := readJSON(w, r, &in, 4096); err != nil {
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}
-	u, err := checkOllamaURL(in.URL)
+	if in.Provider == "" {
+		in.Provider = "ollama"
+	}
+	k := ai.KindByID(in.Provider)
+	if k == nil {
+		httpError(w, http.StatusBadRequest, "unbekannter Anbieter")
+		return
+	}
+	u := in.URL
+	if k.URL == "" {
+		var err error
+		if u, err = checkAIURL(in.Provider, in.URL); err != nil {
+			httpError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	key := strings.TrimSpace(in.APIKey)
+	if key == "" {
+		key = s.aiKey(r.Context(), in.Provider)
+	}
+	cl, err := ai.New(in.Provider, u, key, in.Model, s.ai.http)
 	if err != nil {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	models, err := (&ai.Client{BaseURL: u, HTTP: s.ai.http}).Models(ctx)
+	models, err := cl.Models(ctx)
 	if err != nil {
 		httpError(w, http.StatusBadGateway, aiErrorText(err))
 		return
+	}
+	if models == nil {
+		models = []string{}
 	}
 	writeJSON(w, map[string]any{"ok": true, "models": models, "hasModel": ai.HasModel(models, strings.TrimSpace(in.Model))})
 }

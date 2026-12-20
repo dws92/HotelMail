@@ -26,6 +26,7 @@ type User struct {
 	IdleMinutes int    `json:"idleMinutes"` // eigene Zeit bis zur Abmeldung, 0 = Vorgabe der Firma
 	HasPIN      bool   `json:"hasPin"`      // PIN für die Anmeldung im Hotelnetz gesetzt
 	LocalOnly   bool   `json:"localOnly"`   // kein Passwort: Anmeldung nur mit PIN im Hotelnetz
+	Avatar      int64  `json:"avatar"`      // Profilbild: 0 = keins, sonst Stand (für den Browser-Cache)
 	// SessionLocal: die aktuelle Sitzung wurde mit PIN im Hotelnetz begonnen
 	// (nur bei Benutzern aus SessionUser gesetzt).
 	SessionLocal bool `json:"-"`
@@ -65,7 +66,7 @@ func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
 
 func (s *Store) scanUser(row *sql.Row) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.Theme, &u.OIDCSub, &u.IdleMinutes, &u.pwHash, &u.pinHash)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Phone, &u.Email, &u.Theme, &u.OIDCSub, &u.IdleMinutes, &u.pwHash, &u.pinHash, &u.Avatar)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -74,7 +75,7 @@ func (s *Store) scanUser(row *sql.Row) (*User, error) {
 	return u, err
 }
 
-const userCols = `id,username,display_name,role,disabled,position,phone,email,theme,oidc_sub,idle_minutes,pw_hash,pin_hash`
+const userCols = `id,username,display_name,role,disabled,position,phone,email,theme,oidc_sub,idle_minutes,pw_hash,pin_hash,avatar_ver`
 
 // SetPIN speichert den Hash der PIN ("" = PIN entfernen). Alle mit PIN
 // begonnenen Sitzungen des Benutzers enden damit.
@@ -180,7 +181,7 @@ func (s *Store) UpdateProfile(ctx context.Context, id int64, display, position, 
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,username,display_name,role,disabled,position FROM users ORDER BY display_name`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,username,display_name,role,disabled,position,avatar_ver FROM users ORDER BY display_name`)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +189,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	var out []User
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Disabled, &u.Position, &u.Avatar); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -273,4 +274,33 @@ func (s *Store) DeleteSession(ctx context.Context, token string) {
 
 func (s *Store) PurgeSessions(ctx context.Context, maxAge time.Duration) {
 	_, _ = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE created_at < ?`, now()-int64(maxAge.Seconds()))
+}
+
+// --- Profilbilder ------------------------------------------------------------
+
+// SetAvatar speichert das Profilbild (nil = entfernen).
+// SetAvatar speichert das Profilbild (nil = entfernen) und liefert den neuen Stand.
+func (s *Store) SetAvatar(ctx context.Context, userID int64, jpeg []byte) (int64, error) {
+	ver := int64(0)
+	if jpeg != nil {
+		ver = time.Now().UnixMilli()
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE users SET avatar=?, avatar_ver=? WHERE id=?`, jpeg, ver, userID)
+	if err != nil {
+		return 0, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return 0, ErrNotFound
+	}
+	return ver, nil
+}
+
+// Avatar liefert das Profilbild (ErrNotFound, wenn keins gesetzt ist).
+func (s *Store) Avatar(ctx context.Context, userID int64) ([]byte, error) {
+	var b []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT avatar FROM users WHERE id=? AND avatar_ver<>0`, userID).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(b) == 0) {
+		return nil, ErrNotFound
+	}
+	return b, err
 }

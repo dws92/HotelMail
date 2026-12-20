@@ -385,6 +385,13 @@ CREATE TABLE compose_drafts (
 );
 CREATE INDEX compose_drafts_key ON compose_drafts(account_id, message_key);
 `,
+	// 16: Profilbilder (JPEG 256×256, von HotelMail neu kodiert – ohne Metadaten)
+	`
+ALTER TABLE users ADD COLUMN avatar BLOB;
+ALTER TABLE users ADD COLUMN avatar_ver INTEGER NOT NULL DEFAULT 0; -- 0 = kein Bild, sonst Zeitpunkt (für den Browser-Cache)
+`,
+	// 17: Vorlagen: persönlich oder für alle. Bisherige Vorlagen waren für alle sichtbar und bleiben es.
+	`ALTER TABLE templates ADD COLUMN shared INTEGER NOT NULL DEFAULT 1;`,
 }
 
 func (s *Store) migrate() error {

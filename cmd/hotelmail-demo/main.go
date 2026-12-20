@@ -247,7 +247,7 @@ func main() {
 		{Name: "Absage – ausgebucht", Category: "Reservierung",
 			Body: "Sehr geehrte/r {{gast}},\n\nvielen Dank für Ihre Anfrage. Leider sind wir im gewünschten Zeitraum bereits vollständig ausgebucht. Gerne prüfen wir alternative Termine für Sie.\n\n"},
 	} {
-		t.CreatedBy = demoID
+		t.CreatedBy, t.Shared = demoID, true
 		st.SaveTemplate(ctx, &t)
 	}
 	st.AddSafeSender(ctx, "@booking.com", demoID)

@@ -191,6 +191,50 @@ func TestTemplatesPermissions(t *testing.T) {
 	if code := max.json("POST", "/api/templates", `{"name":"","body":""}`, nil); code != 400 {
 		t.Errorf("leere Vorlage angenommen: %d", code)
 	}
+
+	// Persönliche Vorlage: nur der Ersteller sieht und verwendet sie – auch kein Admin
+	var own store.Template
+	if code := max.json("POST", "/api/templates", `{"name":"Meine","body":"privat","shared":false}`, &own); code != 200 || own.Shared {
+		t.Fatalf("persönliche Vorlage: %d %+v", code, own)
+	}
+	oid := strconv.FormatInt(own.ID, 10)
+	for _, c := range []*client{lena, admin} {
+		var l []store.Template
+		c.json("GET", "/api/templates", "", &l)
+		for _, x := range l {
+			if x.ID == own.ID {
+				t.Errorf("persönliche Vorlage für andere sichtbar")
+			}
+		}
+		if code := c.json("DELETE", "/api/templates/"+oid, "", nil); code != 404 {
+			t.Errorf("fremde persönliche Vorlage löschbar: %d", code)
+		}
+		if code := c.json("POST", "/api/templates", `{"id":`+oid+`,"name":"x","body":"y"}`, nil); code != 404 {
+			t.Errorf("fremde persönliche Vorlage änderbar: %d", code)
+		}
+	}
+	var mine []store.Template
+	max.json("GET", "/api/templates", "", &mine)
+	found := false
+	for _, x := range mine {
+		found = found || x.ID == own.ID
+	}
+	if !found {
+		t.Errorf("eigene persönliche Vorlage fehlt")
+	}
+	// Ersteller macht sie zur globalen Vorlage
+	if code := max.json("POST", "/api/templates", `{"id":`+oid+`,"name":"Meine","body":"privat","shared":true}`, nil); code != 200 {
+		t.Fatalf("freigeben: %d", code)
+	}
+	var l2 []store.Template
+	lena.json("GET", "/api/templates", "", &l2)
+	found = false
+	for _, x := range l2 {
+		found = found || (x.ID == own.ID && x.Shared)
+	}
+	if !found {
+		t.Errorf("globale Vorlage nicht für alle sichtbar")
+	}
 }
 
 func TestSafeSendersAndTextMode(t *testing.T) {

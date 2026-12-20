@@ -670,3 +670,16 @@ a.btn:hover { background: var(--hover); }
 .folder.drop-over { background: var(--accent-soft); outline: 2px dashed var(--accent); outline-offset: -2px; }
 .drag-tag { position: fixed; top: -100px; left: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 6px 10px; background: var(--accent); color: var(--accent-fg); border-radius: 6px; font-size: 13px; }
+/* KI-Einstellungen */
+.ai-cloud { border: 1px solid var(--warn-fg); background: var(--warn-bg); color: var(--fg, inherit); border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
+.ai-cloud p { margin: 0 0 6px; }
+.ai-cats { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 8px; }
+.ai-cats label.check { margin: 0; }
+
+/* Profilbild */
+.avatar-row { display: flex; gap: 16px; align-items: center; margin: 4px 0 12px; }
+.avatar-row .hint { margin: 6px 0 0; }
+.me-pic { flex: none; width: 24px; height: 24px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center;
+  justify-content: center; background: var(--accent); color: var(--accent-fg); font-weight: 600; font-size: 11px; }
+.me-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.me-pic.big { width: 88px; height: 88px; font-size: 32px; }

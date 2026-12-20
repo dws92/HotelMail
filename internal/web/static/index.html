@@ -143,6 +143,18 @@
   <form id="profile-form" class="set-form">
     <h2>Mein Profil</h2>
     <p class="hint">Diese Angaben werden in die Signatur eingesetzt.</p>
+    <div class="avatar-row">
+      <span id="avatar-preview" class="me-pic big"></span>
+      <div>
+        <div class="actions left">
+          <button type="button" id="avatar-pick" class="ghost">Profilbild hochladen</button>
+          <button type="button" id="avatar-remove" class="ghost danger" hidden>Entfernen</button>
+        </div>
+        <p class="hint">JPEG, PNG oder GIF. Das Bild wird quadratisch zugeschnitten und verkleinert.
+          In der Signatur fügt der Platzhalter <code>{{profilbild}}</code> es ein.</p>
+        <input type="file" id="avatar-file" accept="image/png,image/jpeg,image/gif" hidden>
+      </div>
+    </div>
     <label>Name<input name="displayName" required></label>
     <label>Position<input name="position" placeholder="z. B. Rezeption, Bankettleitung"></label>
     <label>Telefon / Durchwahl<input name="phone"></label>
@@ -239,7 +251,8 @@
     <div class="set-panel" data-panel="vorlagen" hidden>
 
   <h2>Vorlagen</h2>
-  <p class="hint">Vorlagen stehen allen Kollegen beim Schreiben zur Verfügung („Vorlage einfügen“).</p>
+  <p class="hint">Vorlagen stehen beim Schreiben unter „Vorlage einfügen“ bereit – entweder für alle Mitarbeiter
+    oder nur für Sie selbst. Vorlagen für alle ändern oder löschen nur der Ersteller und die Verwaltung.</p>
   <div class="split">
     <ul id="template-list" class="tpl-list"></ul>
     <form id="template-form">
@@ -250,6 +263,10 @@
       </div>
       <datalist id="tpl-categories"></datalist>
       <label>Betreff (optional)<input name="subject" placeholder="Ihr Angebot für {{anreise}}"></label>
+      <label>Verfügbar für<select name="shared">
+        <option value="1">Alle Mitarbeiter (globale Vorlage)</option>
+        <option value="0">Nur für mich (persönliche Vorlage)</option>
+      </select></label>
       <div class="tpl-text">Text</div>
       <div id="tpl-rte-slot"></div>
       <p class="hint">Automatisch gefüllt: <code>{{gast}}</code> <code>{{gast_email}}</code> <code>{{name}}</code>
@@ -342,6 +359,7 @@
           <option value="">Platzhalter …</option>
           <option value="{{name}}">Name</option><option value="{{position}}">Position</option>
           <option value="{{telefon}}">Telefon</option><option value="{{email}}">E-Mail</option>
+          <option value="{{profilbild}}">Profilbild</option>
         </select>
         <button type="button" id="sig-source-btn" data-sig="source" title="HTML-Quelltext bearbeiten">HTML</button>
         <input type="file" id="sig-image-file" accept="image/png,image/jpeg,image/gif" hidden>
@@ -563,28 +581,55 @@
 
     <div class="set-panel" data-panel="ki" hidden>
       <h2>KI-Assistent: Antwortvorschläge</h2>
-      <p class="hint">Ein Sprachmodell auf Ihrem eigenen Server (Ollama) liest neue Gästemails, ordnet sie ein (Anfrage, Änderung,
-        Storno, Rechnung, Werbung …) und schreibt zu Anfragen einen Antwortentwurf – aus den <a href="#einstellungen/hotelinfos">Hotel-Infos</a>
-        und Ihrer Webseite. Keine Mail verlässt Ihr Haus. Gesendet wird nie automatisch: Mitarbeiter sehen den Vorschlag über der Mail,
-        übernehmen ihn ins Antwortfenster, prüfen und senden selbst. Was das Modell nicht weiß, markiert es mit „[bitte prüfen: …]“.</p>
+      <p class="hint">Ein Sprachmodell liest neue Mails, ordnet sie ein (Anfrage, Änderung, Storno, Geschäftspartner, Rechnung, Werbung …)
+        und schreibt einen Antwortentwurf – aus den <a href="#einstellungen/hotelinfos">Hotel-Infos</a> und Ihrer Webseite.
+        Gesendet wird nie automatisch: Mitarbeiter sehen den Vorschlag über der Mail, übernehmen ihn ins Antwortfenster, prüfen und
+        senden selbst. Was das Modell nicht weiß oder nicht zusagen darf, markiert es mit „[bitte prüfen: …]“.</p>
       <form id="ai-form" class="set-form">
         <label class="check"><input type="checkbox" name="enabled"> KI-Assistent einschalten</label>
-        <div class="grid2">
-          <label>Adresse von Ollama<input name="url" placeholder="http://ollama:11434" autocomplete="off" spellcheck="false"></label>
-          <label>Modell<input name="model" placeholder="qwen2.5:3b" autocomplete="off" spellcheck="false"></label>
-        </div>
-        <div class="actions left"><button type="button" id="ai-test">Verbindung testen</button> <span id="ai-test-result" class="hint"></span></div>
 
-        <h3>Stil der Antworten</h3>
-        <div class="grid2">
-          <label>Anrede der Gäste<select name="address"><option value="Sie">Sie (förmlich)</option><option value="du">du (locker)</option></select></label>
-          <span></span>
+        <h3>Anbieter</h3>
+        <label>Sprachmodell von<select name="provider" id="ai-provider"></select></label>
+        <label id="ai-url-row">Adresse<input name="url" placeholder="http://ollama:11434" autocomplete="off" spellcheck="false"></label>
+        <p class="hint" id="ai-kind-hint"></p>
+        <div id="ai-key-row">
+          <label>API-Schlüssel<input name="apiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="vom Anbieter (beginnt oft mit sk-…)"></label>
+          <p class="hint"><span id="ai-key-state"></span> <button type="button" id="ai-key-clear" class="ghost" hidden>Gespeicherten Schlüssel löschen</button></p>
         </div>
-        <label>Hinweise zum Stil (optional)<textarea name="tone" rows="3" maxlength="800" placeholder="z. B. herzlich und persönlich, kurze Sätze, Zimmer heißen bei uns „Kammern“, auf Wunsch immer den Shuttle anbieten"></textarea></label>
-        <p class="hint">Anrede und Gruß am Ende kommen aus der Signatur des Absenders – der Vorschlag enthält keinen Namen.</p>
+        <div class="grid2">
+          <label>Modell<input name="model" list="ai-models" placeholder="qwen2.5:3b" autocomplete="off" spellcheck="false"></label>
+          <div class="actions left" style="align-self:end"><button type="button" id="ai-test">Modelle laden / Verbindung testen</button></div>
+        </div>
+        <datalist id="ai-models"></datalist>
+        <p id="ai-test-result" class="hint"></p>
+        <div id="ai-cloud" class="ai-cloud" hidden>
+          <p><strong>Datenschutz:</strong> Bei diesem Anbieter verlassen Inhalte von Gästemails (Text, Betreff, Name) Ihr Haus und werden
+            auf Servern des Anbieters verarbeitet – je nach Anbieter auch außerhalb der EU. Das ist nur zulässig mit einem
+            Auftragsverarbeitungsvertrag (AVV/DPA) mit dem Anbieter, einem Hinweis in Ihrer Datenschutzerklärung und einem Konto,
+            dessen Daten nicht zum Training verwendet werden (bei den API-Zugängen der großen Anbieter üblich – bitte prüfen).</p>
+          <label class="check"><input type="checkbox" name="cloudConsent"> Ein Auftragsverarbeitungsvertrag mit dem Anbieter liegt vor; Gästemails dürfen dorthin übermittelt werden.</label>
+          <label class="check"><input type="checkbox" name="redact"> Kontaktdaten vorher schwärzen (E-Mail-Adressen, Telefonnummern, IBAN, Kartennummern) – empfohlen</label>
+        </div>
+
+        <h3>So antwortet der Assistent</h3>
+        <div class="grid2">
+          <label>Wer antwortet<input name="role" maxlength="100" placeholder="z. B. die Rezeption, das Reservierungsteam"></label>
+          <label>Anrede der Gäste<select name="address"><option value="Sie">Sie (förmlich)</option><option value="du">du (locker)</option></select></label>
+          <label>Begrüßung<input name="greeting" maxlength="100" placeholder="z. B. Moin Frau Muster, / Guten Tag Herr Muster,"></label>
+          <label>Sprache<select name="language"><option value="gast">in der Sprache des Gastes</option><option value="de">immer Deutsch</option></select></label>
+          <label>Länge<select name="length"><option value="kurz">kurz</option><option value="mittel">mittel</option><option value="ausfuehrlich">ausführlich</option></select></label>
+          <label>Kreativität<select name="creativity"><option value="niedrig">niedrig – sachlich, nah an den Fakten</option><option value="mittel">mittel</option><option value="hoch">hoch – freier formuliert</option></select></label>
+        </div>
+        <label>Stil (optional)<textarea name="tone" rows="2" maxlength="800" placeholder="z. B. herzlich und persönlich, kurze Sätze, Zimmer heißen bei uns „Kammern“"></textarea></label>
+        <label>Weitere Anweisungen (optional)<textarea name="instructions" rows="4" maxlength="2000" placeholder="z. B. Bei Gruppen ab 10 Personen auf unser Bankett-Team (bankett@…) verweisen. Hunde sind willkommen – immer den Hundepreis aus den Hotel-Infos nennen. Bei Beschwerden zuerst entschuldigen."></textarea></label>
+        <label>Das schreibt oder verspricht der Assistent nie (optional)<textarea name="avoid" rows="2" maxlength="1000" placeholder="z. B. keine Rabatte, keine festen Zusagen für Zimmer oder Termine, keine Preise ohne Hotel-Info, keine Emojis"></textarea></label>
+        <label>Beispielantwort im Stil des Hauses (optional)<textarea name="example" rows="5" maxlength="2000" placeholder="Eine echte, gelungene Antwort hineinkopieren (ohne Gruß und Signatur). Der Assistent übernimmt Ton und Aufbau, nicht den Inhalt."></textarea></label>
+        <p class="hint">Gruß und Unterschrift kommen aus der Signatur des Absenders – der Vorschlag endet ohne Grußformel und Namen.</p>
 
         <h3>Automatisch</h3>
         <label class="check"><input type="checkbox" name="auto"> Neue Mails in den Firmenpostfächern automatisch bearbeiten</label>
+        <p class="hint" style="margin-bottom:4px">Automatisch einen Vorschlag schreiben für:</p>
+        <div id="ai-cats" class="ai-cats"></div>
         <label>Nur Mails der letzten … Tage<input type="number" name="maxAgeDays" min="1" max="30" style="max-width:8em"></label>
         <p class="hint">Bearbeitet wird der Posteingang der Firmenpostfächer, nicht die eigenen Postfächer der Mitarbeiter (dort nur auf
           Knopfdruck). Mails mit Verdacht auf Spam oder Phishing werden übersprungen. Ein Vorschlag kann zu jeder Mail auch von Hand erstellt werden.</p>
@@ -593,6 +638,7 @@
         <h3>Ihre Webseite als Quelle</h3>
         <label>Adresse der Webseite<input name="siteUrl" placeholder="https://www.ihr-hotel.de" autocomplete="off" spellcheck="false"></label>
         <label class="check"><input type="checkbox" name="siteDaily"> Täglich neu einlesen</label>
+        <label class="check"><input type="checkbox" name="siteUse"> Webseite für Vorschläge verwenden</label>
         <p class="hint">HotelMail liest nur Seiten dieser Adresse (keine fremden Seiten, keine PDFs) und merkt sich den Text für die Suche.
           Hotel-Infos haben Vorrang: was dort steht, gilt auch, wenn die Webseite etwas anderes sagt.</p>
         <p id="ai-site-state"></p>

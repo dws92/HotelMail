@@ -64,5 +64,5 @@ func (s *Server) handleSaveCompanySignature(w http.ResponseWriter, r *http.Reque
 // handleCompanySignaturePreview zeigt die Firmensignatur mit den Daten des
 // angemeldeten Mitarbeiters – im selben abgeschotteten Dokument wie bei Absendern.
 func (s *Server) handleCompanySignaturePreview(w http.ResponseWriter, r *http.Request) {
-	writeSignaturePreview(w, expandSignature(s.st.Setting(r.Context(), SettingCompanySignature), userFrom(r)))
+	writeSignaturePreview(w, s.expandSig(r.Context(), s.st.Setting(r.Context(), SettingCompanySignature), userFrom(r)))
 }

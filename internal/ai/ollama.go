@@ -1,10 +1,10 @@
-// Package ai: Antwortvorschläge mit einem lokalen Sprachmodell (Ollama).
+// Package ai: Antwortvorschläge mit einem Sprachmodell – lokal (Ollama) oder,
+// wenn das Haus es ausdrücklich will, bei einem Cloud-Anbieter (siehe llm.go).
 //
-// Alles bleibt im Haus: HotelMail spricht nur mit dem eigenen Ollama-Server
-// (z. B. http://ollama:11434 im Docker-Netz). Das Modell bekommt die Gästemail,
-// die passenden Hotel-Infos und Auszüge der eigenen Webseite und schreibt
-// daraus einen Vorschlag. Es kann nichts ausführen – der Vorschlag ist nur
-// Text, den ein Mitarbeiter prüft und selbst abschickt.
+// Das Modell bekommt die Gästemail, die passenden Hotel-Infos und Auszüge der
+// eigenen Webseite und schreibt daraus einen Vorschlag. Es kann nichts
+// ausführen – der Vorschlag ist nur Text, den ein Mitarbeiter prüft und selbst
+// abschickt.
 package ai
 
 import (
@@ -20,9 +20,10 @@ import (
 	"time"
 )
 
-// ErrUnreachable: Ollama antwortet nicht (Container aus, falsche Adresse).
-var ErrUnreachable = errors.New("Ollama ist nicht erreichbar")
+// ErrUnreachable: der KI-Dienst antwortet nicht (Container aus, falsche Adresse, kein Netz).
+var ErrUnreachable = errors.New("der KI-Dienst ist nicht erreichbar")
 
+// Client spricht mit Ollama (lokal).
 type Client struct {
 	BaseURL string // z. B. http://ollama:11434
 	Model   string // z. B. qwen2.5:3b
@@ -53,19 +54,17 @@ func wrapNet(err error) error {
 	return err
 }
 
-// Chat schickt die Nachrichten an das Modell. asJSON verlangt eine Antwort
-// als JSON-Objekt (für die Einordnung).
-func (c *Client) Chat(ctx context.Context, msgs []Message, asJSON bool) (string, error) {
+// Chat schickt die Nachrichten an das Modell.
+func (c *Client) Chat(ctx context.Context, msgs []Message, o Options) (string, error) {
+	o = o.withDefaults()
 	body := map[string]any{
 		// keine eigene Haltezeit: es gilt OLLAMA_KEEP_ALIVE des Ollama-Servers
 		"model": c.Model, "messages": msgs, "stream": false,
 		// num_predict begrenzt die Länge (und damit die Rechenzeit auf schwachen Rechnern)
-		"options": map[string]any{"temperature": 0.3, "num_ctx": 8192, "num_predict": 700},
+		"options": map[string]any{"temperature": o.Temperature, "num_ctx": 8192, "num_predict": o.MaxTokens},
 	}
-	if asJSON {
+	if o.JSON {
 		body["format"] = "json"
-		body["options"].(map[string]any)["temperature"] = 0.1
-		body["options"].(map[string]any)["num_predict"] = 300
 	}
 	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url("/api/chat"), bytes.NewReader(b))

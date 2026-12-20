@@ -31,12 +31,19 @@ Millisekunden antwortet.
   mitgeschickt. Siehe „Formatierte Mails und Outlook“.
 - Mehrere **Absender mit HTML-Signatur** und **Signatur-Editor** (fett, Schrift, Farbe, Links, Logo,
   Trennlinie, HTML-Quelltext). Platzhalter `{{name}}`, `{{position}}`, `{{telefon}}`, `{{email}}`
-  werden mit dem Profil des sendenden Mitarbeiters gefüllt („Mein Profil“). Bilder in der Signatur
+  und `{{profilbild}}` werden mit dem Profil des sendenden Mitarbeiters gefüllt („Mein Profil“). Bilder in der Signatur
   werden als echte Inline-Anhänge verschickt – so erscheinen sie auch in Outlook und Gmail.
 - **HTML-Anzeige wie in Outlook**: externe Bilder blockiert, „Bilder laden“, „Absender immer
   vertrauen“ bzw. „@firma.de immer vertrauen“ (Liste **sicherer Absender**), Umschalten auf Nur-Text
-- **Vorlagen** (jeder Mitarbeiter kann anlegen; ändern/löschen nur eigene, Admins alle), nach
-  Kategorien sortiert. Automatisch gefüllt: `{{gast}}`, `{{gast_vorname}}`, `{{gast_email}}`,
+- **Profilbilder**: Unter „Mein Profil“ lädt jeder Mitarbeiter ein Foto hoch (JPEG, PNG, GIF). HotelMail
+  schneidet es quadratisch zu, verkleinert es auf 256×256 und speichert es neu als JPEG – ohne
+  Metadaten wie Kamera- oder GPS-Angaben. Das Bild erscheint oben rechts; in einer Signatur setzt der
+  Platzhalter `{{profilbild}}` (im Signatur-Editor unter „Platzhalter …“) es rund und 72 Pixel groß ein.
+  Ohne Profilbild bleibt die Stelle leer.
+- **Vorlagen** – **global** („Alle Mitarbeiter“) oder **persönlich** („Nur für mich“, Auswahl „Verfügbar
+  für“). Persönliche Vorlagen sieht und verwendet nur der Ersteller, auch Administratoren nicht. Globale
+  Vorlagen kann jeder Mitarbeiter anlegen; ändern/löschen nur der Ersteller und Administratoren. Bestehende
+  Vorlagen aus älteren Versionen sind global. Nach Kategorien sortiert. Automatisch gefüllt: `{{gast}}`, `{{gast_vorname}}`, `{{gast_email}}`,
   `{{name}}`, `{{position}}`, `{{telefon}}`, `{{datum}}`, `{{betreff}}`. Alle anderen Platzhalter
   (z. B. `{{anreise}}`, `{{preis}}`) werden beim Einfügen in einem kleinen Formular abgefragt.
   „Als Vorlage speichern“ direkt aus dem Antwortfenster (übernimmt nur den eigenen Text, nicht das
@@ -57,7 +64,8 @@ Millisekunden antwortet.
   längst in „Archiv/2024“, „Gesendet“ oder einem anderen Postfach liegen – mit Ordner, Datum und
   Vorschau; ein Klick öffnet die jeweilige Mail. Die **internen Notizen** zu früheren Mails des
   Verlaufs werden bei den Notizen mit angezeigt („zu ‚Betreff‘ vom …“).
-- **KI-Assistent** (optional, lokal mit Ollama): ordnet neue Gästemails ein (Anfrage, Änderung, Storno,
+- **KI-Assistent** (optional, lokal mit Ollama oder bei einem Cloud-Anbieter wie OpenAI, Anthropic,
+  Google, Mistral, xAI, Azure): ordnet neue Mails ein (Anfrage, Änderung, Storno, Geschäftspartner,
   Rechnung, Werbung …) und schreibt zu Anfragen einen **Antwortvorschlag** aus den **Hotel-Infos** und der
   eigenen **Webseite**. Der Vorschlag steht über der Mail; „Als Antwort übernehmen“ öffnet das
   Antwortfenster – gesendet wird nie automatisch. Siehe „KI-Assistent: Antwortvorschläge“.
@@ -172,8 +180,11 @@ nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `g
 - **PIN im Hotelnetz** (optional): nur aus eingetragenen internen Netzen, PIN als Argon2id-Hash,
   5 Fehlversuche → 15 Minuten Sperre; mit PIN begonnene Sitzungen enden sofort, sobald eine Anfrage
   von außen kommt (siehe „Schneller im Hotelnetz“)
-- **KI-Assistent**: Das Sprachmodell läuft auf dem eigenen Server (Ollama); keine Mail geht an einen
-  fremden Dienst. Das Modell bekommt keine Werkzeuge und kann nichts senden, löschen oder abrufen – es
+- **KI-Assistent**: Mit Ollama läuft das Sprachmodell auf dem eigenen Server; keine Mail geht an einen
+  fremden Dienst. Ein Cloud-Anbieter lässt sich erst nutzen, wenn ein Administrator bestätigt, dass ein
+  Auftragsverarbeitungsvertrag besteht; E-Mail-Adressen, Telefonnummern, IBAN und Kartennummern werden
+  vorher geschwärzt (abschaltbar), die Absenderadresse wird nie übermittelt. API-Schlüssel werden
+  verschlüsselt gespeichert und nie wieder angezeigt. Das Modell bekommt keine Werkzeuge und kann nichts senden, löschen oder abrufen – es
   liefert nur Text. Der Mailtext gilt als nicht vertrauenswürdig (Anweisungen darin werden ignoriert),
   Mails mit Spam-/Phishing-Verdacht werden nicht bearbeitet. Vorschläge werden mit AES-256-GCM
   verschlüsselt gespeichert. Die Webseite wird nur von der eingetragenen Adresse gelesen (keine
@@ -625,17 +636,19 @@ Adresse) erreichen, im internen DNS die Adresse von HotelMail auf den Proxy zeig
 
 ### KI-Assistent: Antwortvorschläge
 
-Ein Sprachmodell auf dem eigenen Server liest neue Gästemails, ordnet sie ein und schreibt zu Anfragen
-einen Antwortentwurf. Keine Mail verlässt das Haus. **Gesendet wird nie automatisch** – der Vorschlag
+Ein Sprachmodell liest neue Mails, ordnet sie ein und schreibt zu Anfragen einen Antwortentwurf – lokal
+mit Ollama (keine Mail verlässt das Haus) oder bei einem Cloud-Anbieter (siehe unten). **Gesendet wird
+nie automatisch** – der Vorschlag
 steht über der Mail, „Als Antwort übernehmen“ öffnet das Antwortfenster mit dem Text, Anrede und Gruß
 kommen wie immer aus der Signatur.
 
 **So arbeitet er**
 
 1. Neue Mails im Posteingang der Firmenpostfächer (eigene Postfächer der Mitarbeiter nur auf Knopfdruck)
-   werden eingeordnet: Anfrage, Änderung, Storno, Buchungsbestätigung, Rechnung, Werbung, Bewerbung, Sonstiges.
-2. Nur zu **Anfragen, Änderungen und Stornos** entsteht automatisch ein Vorschlag. Zu jeder anderen Mail
-   gibt es den Knopf „Vorschlag erstellen“.
+   werden eingeordnet: Anfrage, Änderung, Storno, Geschäftspartner (Lieferanten, Verzeichnisse, Agenturen,
+   Partner – keine Gäste), Buchungsbestätigung, Rechnung, Werbung, Bewerbung, Sonstiges.
+2. Automatisch entsteht ein Vorschlag nur für die angehakten Arten („Automatisch einen Vorschlag schreiben
+   für“, Standard: Anfrage, Änderung, Storno). Zu jeder anderen Mail gibt es den Knopf „Vorschlag erstellen“.
 3. Quellen sind die **Hotel-Infos** (Einstellungen → Hotel-Infos) und die eingelesene **Webseite**. Was das
    Modell daraus nicht sicher weiß – vor allem **freie Zimmer und Preise für bestimmte Tage** – markiert es
    gelb mit **„[bitte prüfen: …]“**. Steht so eine Stelle beim Senden noch im Text, fragt HotelMail nach.
@@ -690,10 +703,37 @@ eintragen. `ollama.exe serve` als geplante Aufgabe „Beim Start“ unter SYSTEM
 Windows-Firewall Port 11434 **nur für die Adresse der Synology** freigeben – Ollama hat keine Anmeldung.
 In HotelMail dann `http://<Server-IP>:11434` eintragen.
 
-**In HotelMail** (Einstellungen → KI-Assistent): einschalten, Adresse `http://ollama:11434` und Modell
-eintragen, „Verbindung testen“, Anrede (Sie/du) und Stil festlegen, die Adresse der Webseite eintragen und
-speichern. Die Webseite wird dann eingelesen (nur Seiten dieser Adresse, höchstens 150, keine PDFs) und auf
+**In HotelMail** (Einstellungen → KI-Assistent): einschalten, Anbieter „Ollama“, Adresse
+`http://ollama:11434` und Modell eintragen, „Modelle laden / Verbindung testen“, das Verhalten festlegen
+(siehe unten), die Adresse der Webseite eintragen und speichern. Die Webseite wird dann eingelesen (nur Seiten dieser Adresse, höchstens 150, keine PDFs) und auf
 Wunsch täglich aktualisiert.
+
+**Cloud-Anbieter** (statt Ollama): OpenAI (ChatGPT), Anthropic (Claude), Google Gemini, Mistral AI (EU),
+xAI (Grok), Microsoft Azure OpenAI (eigene Ressource, EU-Rechenzentrum wählbar) oder jeder andere Dienst mit
+OpenAI-Schnittstelle (z. B. IONOS AI Model Hub, DeepSeek, LM Studio). Beim Anbieter einen API-Schlüssel
+anlegen, in HotelMail eintragen, „Modelle laden“ und ein Modell wählen. Die Antworten sind deutlich
+besser und schneller als mit einem kleinen lokalen Modell; es fallen Kosten je Mail beim Anbieter an.
+**Datenschutz:** Die Inhalte der Mails (Text, Betreff, Name) gehen an den Anbieter. Das ist nur mit einem
+**Auftragsverarbeitungsvertrag (AVV/DPA)** zulässig, einem Hinweis in der Datenschutzerklärung und einem
+API-Zugang, dessen Daten nicht zum Training verwendet werden. Ohne den Haken „Ein
+Auftragsverarbeitungsvertrag liegt vor“ bearbeitet HotelMail keine Mail mit einem Cloud-Anbieter.
+Kontaktdaten (E-Mail-Adressen, Telefonnummern, IBAN, Kartennummern) werden vorher durch „[E-Mail]“,
+„[Telefon]“ usw. ersetzt; die Absenderadresse wird nie übermittelt. Mistral (Frankreich) und Azure mit
+EU-Rechenzentrum halten die Daten in der EU.
+
+**So antwortet der Assistent** – damit die Vorschläge zum Haus passen:
+
+- **Wer antwortet** (z. B. „die Rezeption“), **Anrede** (Sie/du), **Begrüßung** (z. B. „Moin Frau Muster,“),
+  **Sprache** (wie der Gast oder immer Deutsch), **Länge** (kurz/mittel/ausführlich) und **Kreativität**
+  (niedrig = sachlich, nah an den Fakten – empfohlen).
+- **Stil**, **weitere Anweisungen** (z. B. „Bei Gruppen ab 10 Personen auf das Bankett-Team verweisen“) und
+  **was der Assistent nie schreibt oder verspricht** (z. B. Rabatte, feste Zusagen, Emojis).
+- **Beispielantwort**: eine echte, gelungene Antwort des Hauses; der Assistent übernimmt Ton und Aufbau.
+- **Webseite für Vorschläge verwenden** lässt sich abschalten, wenn die Webseite eher stört.
+
+Der Assistent sagt grundsätzlich keine Handlungen, Termine oder Fristen zu, die nicht in den Hotel-Infos
+stehen (z. B. „wir senden Ihnen Fotos bis Freitag“), übernimmt Daten nur, wenn sie wörtlich in der Mail
+stehen, und schreibt an Geschäftspartner wie an Geschäftspartner – nicht wie an Gäste.
 
 **Geplant:** Anbindung des Hotelprogramms (z. B. ibelsa) – nur lesend –, damit der Vorschlag freie Zimmer
 und Preise für den angefragten Zeitraum enthält.

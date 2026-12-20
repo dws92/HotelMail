@@ -389,8 +389,18 @@ $("#brand-remove").addEventListener("click", async () => {
   } catch (err) { showErr("#brand-error", err); }
 });
 
+// mePic zeigt das Profilbild (oder die Initialen) des angemeldeten Benutzers.
+function mePic(big) {
+  const me = state.me;
+  const el = h("span", { class: "me-pic" + (big ? " big" : ""), "aria-hidden": "true" });
+  if (me.avatar) el.append(h("img", { src: `/api/users/${me.id}/avatar?v=${me.avatar}`, alt: "" }));
+  else el.textContent = (me.displayName || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+  return el;
+}
+
 function setUserBtn() {
-  $("#user-btn").replaceChildren(icon("user", "only-narrow"), h("span", { class: "lbl" }, state.me.displayName), icon("chev"));
+  $("#user-btn").replaceChildren(state.me.avatar ? mePic() : icon("user", "only-narrow"),
+    h("span", { class: "lbl" }, state.me.displayName), icon("chev"));
   $("#user-btn").title = state.me.displayName;
 }
 
@@ -2424,7 +2434,7 @@ function fillTemplateSelect() {
     groups.get(c).push(t);
   }
   sel.replaceChildren(h("option", { value: "" }, "Vorlage einfügen …"),
-    ...[...groups].map(([c, ts]) => h("optgroup", { label: c }, ts.map((t) => h("option", { value: t.id }, t.name)))));
+    ...[...groups].map(([c, ts]) => h("optgroup", { label: c }, ts.map((t) => h("option", { value: t.id }, t.name + (t.shared ? "" : " (nur für mich)"))))));
 }
 
 function autoPlaceholders() {
@@ -2537,7 +2547,7 @@ function renderTemplateList() {
     items.push(h("li", { class: "tpl-cat" }, c));
     for (const t of ts) {
       items.push(h("li", { class: "tpl-item", onclick: () => fillTemplateForm(t) },
-        h("span", {}, t.name), h("small", {}, t.author ? `von ${t.author}` : "")));
+        h("span", {}, t.name), h("small", {}, !t.shared ? "persönlich – nur für mich" : t.author ? `für alle · von ${t.author}` : "für alle")));
     }
   }
   if (!items.length) items.push(h("li", { class: "hint" }, "Noch keine Vorlagen. Rechts eine neue anlegen."));
@@ -2554,9 +2564,11 @@ function fillTemplateForm(t) {
     f.category.value = t.category;
     f.subject.value = t.subject;
   }
+  f.shared.value = !t || !t.id || t.shared !== false ? "1" : "0";
   tplEd.setHTML(t ? (t.bodyHtml || textToHTML(t.body || "")) : "");
   const editable = !t || !t.id || canEditTemplate(t);
   for (const el of f.elements) if (el.name) el.readOnly = !editable;
+  f.shared.disabled = !editable;
   tplEd.setReadOnly(!editable);
   f.querySelector("button[type=submit]").disabled = !editable;
   $("#template-delete").hidden = !(t && t.id && editable);
@@ -2579,7 +2591,7 @@ $("#template-form").addEventListener("submit", async (e) => {
   try {
     const t = await api("POST", "/api/templates", {
       id: +f.id.value || 0, name: f.name.value, category: f.category.value, subject: f.subject.value,
-      body: tplEd.text(), bodyHtml: tplEd.getHTML(),
+      body: tplEd.text(), bodyHtml: tplEd.getHTML(), shared: f.shared.value === "1",
     });
     await openTemplates(t);
     fillTemplateSelect();
@@ -2893,6 +2905,7 @@ function openProfile() {
   f.position.value = state.me.position || "";
   f.phone.value = state.me.phone || "";
   f.email.value = state.me.email || "";
+  fillAvatar();
   $("#profile-error").hidden = true;
   $("#password-form").reset();
   $("#password-error").hidden = true;
@@ -2967,6 +2980,49 @@ $("#idle-form").addEventListener("submit", async (e) => {
     status(`Automatische Abmeldung nach ${fmtMin(idle.info.minutes)}`);
   } catch (err) { showErr("#idle-error", err); }
 });
+// --- Profilbild ---
+// Das Bild wird schon im Browser quadratisch zugeschnitten und verkleinert, damit
+// keine riesigen Fotos hochgeladen werden. Der Server prüft und verkleinert erneut.
+function fillAvatar() {
+  $("#avatar-preview").replaceWith(Object.assign(mePic(true), { id: "avatar-preview" }));
+  $("#avatar-remove").hidden = !state.me.avatar;
+}
+
+function avatarDone(r) {
+  state.me.avatar = r.user.avatar;
+  fillAvatar();
+  setUserBtn();
+}
+
+$("#avatar-pick").addEventListener("click", () => $("#avatar-file").click());
+$("#avatar-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  showErr("#profile-error", null);
+  try {
+    if (file.size > 20 << 20) throw new Error("Das Bild ist zu groß (höchstens 20 MB).");
+    const img = await createImageBitmap(file).catch(() => { throw new Error("Das Bild kann nicht gelesen werden."); });
+    const side = Math.min(img.width, img.height), size = Math.min(512, side);
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+    const data = c.toDataURL("image/jpeg", 0.9).split(",")[1];
+    avatarDone(await api("POST", "/api/profile/avatar", { data }, true));
+    status("Profilbild gespeichert");
+  } catch (err) { showErr("#profile-error", err); }
+});
+$("#avatar-remove").addEventListener("click", async () => {
+  if (!confirm("Profilbild entfernen?")) return;
+  try {
+    avatarDone(await api("POST", "/api/profile/avatar/delete", {}, true));
+    status("Profilbild entfernt");
+  } catch (err) { showErr("#profile-error", err); }
+});
+
 $("#profile-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
@@ -3300,16 +3356,32 @@ async function openAI() {
   fillAI(await api("GET", "/api/admin/ai"));
 }
 
+let aiKinds = [], aiKeySaved = {};
 function fillAI(v) {
   const f = $("#ai-form");
   const c = v.config;
   state.ai = !!c.enabled;
-  for (const k of ["url", "model", "tone", "siteUrl"]) f[k].value = c[k] || "";
-  for (const k of ["enabled", "auto", "siteDaily"]) f[k].checked = !!c[k];
+  aiKinds = v.kinds || [];
+  aiKeySaved = v.keySaved || {};
+  f.provider.replaceChildren(...aiKinds.map((k) => h("option", { value: k.id }, k.label)));
+  f.provider.value = c.provider || "ollama";
+  for (const k of ["url", "model", "tone", "siteUrl", "role", "greeting", "instructions", "avoid", "example"]) f[k].value = c[k] || "";
+  for (const k of ["enabled", "auto", "siteDaily", "cloudConsent"]) f[k].checked = !!c[k];
+  f.redact.checked = !c.noRedact;
+  f.siteUse.checked = !c.siteOff;
   f.address.value = c.address === "du" ? "du" : "Sie";
+  f.language.value = c.language === "de" ? "de" : "gast";
+  f.length.value = c.length || "mittel";
+  f.creativity.value = c.creativity || "niedrig";
   f.maxAgeDays.value = c.maxAgeDays || 3;
+  f.apiKey.value = "";
+  aiClearKey = false;
+  const on = new Set(c.categories || []);
+  $("#ai-cats").replaceChildren(...(v.categories || []).map((x) => h("label", { class: "check" },
+    h("input", { type: "checkbox", name: "cat", value: x.id, checked: on.has(x.id) }), " ", x.label)));
+  aiProviderChanged(false);
   const st = v.stats || {};
-  $("#ai-stats").textContent = `Bisher: ${st.fertig || 0} Vorschläge, ${st.uebersprungen || 0} ohne Vorschlag (keine Gästeanfrage), ${st.fehler || 0} Fehler` +
+  $("#ai-stats").textContent = `Bisher: ${st.fertig || 0} Vorschläge, ${st.uebersprungen || 0} ohne Vorschlag, ${st.fehler || 0} Fehler` +
     (st.wartet || st.arbeitet ? `, ${(st.wartet || 0) + (st.arbeitet || 0)} in Arbeit` : "") + ".";
   const s = v.site, r = s.result || {};
   let txt;
@@ -3327,11 +3399,39 @@ function fillAI(v) {
   showErr("#ai-error", null);
 }
 
+let aiClearKey = false;
+// Felder je nach Anbieter: Adresse nur ohne feste Adresse, Schlüssel und Datenschutz nur bei Cloud-Diensten
+function aiProviderChanged(userChange) {
+  const f = $("#ai-form");
+  const k = aiKinds.find((x) => x.id === f.provider.value) || { local: true };
+  $("#ai-url-row").hidden = !!k.url;
+  f.url.placeholder = k.id === "ollama" ? "http://ollama:11434" : "https://…/v1";
+  if (userChange) {
+    f.url.value = k.id === "ollama" ? "http://ollama:11434" : "";
+    f.model.value = "";
+    $("#ai-models").replaceChildren();
+    $("#ai-test-result").textContent = k.local ? "" : "Schlüssel eintragen, dann „Modelle laden“ und ein Modell wählen.";
+  }
+  $("#ai-kind-hint").textContent = k.hint || "";
+  $("#ai-kind-hint").hidden = !k.hint;
+  $("#ai-key-row").hidden = !k.needsKey;
+  const saved = aiKeySaved[k.id] && !aiClearKey;
+  $("#ai-key-state").textContent = saved ? "Ein Schlüssel ist gespeichert (verschlüsselt). Leer lassen, um ihn zu behalten." : "Noch kein Schlüssel gespeichert.";
+  $("#ai-key-clear").hidden = !saved;
+  $("#ai-cloud").hidden = !!k.local;
+  f.model.placeholder = k.local ? "qwen2.5:3b" : "mit „Modelle laden“ auswählen";
+}
+$("#ai-provider").addEventListener("change", () => aiProviderChanged(true));
+$("#ai-key-clear").addEventListener("click", () => { aiClearKey = true; aiProviderChanged(false); });
+
 function aiBody(f) {
   return {
-    enabled: f.enabled.checked, auto: f.auto.checked, url: f.url.value.trim(), model: f.model.value.trim(),
-    address: f.address.value, tone: f.tone.value, maxAgeDays: +f.maxAgeDays.value,
-    siteUrl: f.siteUrl.value.trim(), siteDaily: f.siteDaily.checked,
+    enabled: f.enabled.checked, auto: f.auto.checked, provider: f.provider.value, url: f.url.value.trim(), model: f.model.value.trim(),
+    apiKey: f.apiKey.value.trim(), clearKey: aiClearKey, cloudConsent: f.cloudConsent.checked, noRedact: !f.redact.checked,
+    address: f.address.value, tone: f.tone.value, role: f.role.value, greeting: f.greeting.value, language: f.language.value,
+    length: f.length.value, creativity: f.creativity.value, instructions: f.instructions.value, avoid: f.avoid.value, example: f.example.value,
+    categories: [...f.querySelectorAll("input[name=cat]:checked")].map((x) => x.value), maxAgeDays: +f.maxAgeDays.value,
+    siteUrl: f.siteUrl.value.trim(), siteDaily: f.siteDaily.checked, siteOff: !f.siteUse.checked,
   };
 }
 
@@ -3347,11 +3447,20 @@ $("#ai-form").addEventListener("submit", async (e) => {
 $("#ai-test").addEventListener("click", async () => {
   const f = $("#ai-form"), out = $("#ai-test-result");
   out.textContent = "Wird geprüft …";
+  const model = f.model.value.trim();
   try {
-    const r = await api("POST", "/api/admin/ai/test", { url: f.url.value.trim(), model: f.model.value.trim() });
-    out.textContent = r.hasModel ? `Verbunden. Das Modell „${f.model.value.trim()}“ ist installiert.`
-      : `Verbunden, aber das Modell „${f.model.value.trim()}“ fehlt. Im Ollama-Container: ollama pull ${f.model.value.trim()}` +
-        (r.models?.length ? ` (vorhanden: ${r.models.join(", ")})` : "");
+    const r = await api("POST", "/api/admin/ai/test", { provider: f.provider.value, url: f.url.value.trim(), model, apiKey: f.apiKey.value.trim() });
+    $("#ai-models").replaceChildren(...r.models.map((m) => h("option", { value: m })));
+    const list = r.models.length > 12 ? r.models.slice(0, 12).join(", ") + ` … (${r.models.length} insgesamt)` : r.models.join(", ");
+    if (!model) {
+      out.textContent = r.models.length ? `Verbunden. Verfügbare Modelle (im Feld „Modell“ auswählen): ${list}` : "Verbunden, aber der Dienst meldet keine Modelle.";
+    } else if (r.hasModel) {
+      out.textContent = `Verbunden. Das Modell „${model}“ ist verfügbar.`;
+    } else if (f.provider.value === "ollama") {
+      out.textContent = `Verbunden, aber das Modell „${model}“ fehlt. Auf dem Ollama-Rechner: ollama pull ${model}` + (r.models.length ? ` (vorhanden: ${list})` : "");
+    } else {
+      out.textContent = `Verbunden, aber „${model}“ ist nicht in der Liste des Anbieters` + (r.models.length ? ` (verfügbar: ${list})` : "") + ".";
+    }
   } catch (err) { out.textContent = err.message; }
 });
 

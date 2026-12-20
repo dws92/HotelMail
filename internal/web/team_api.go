@@ -384,7 +384,7 @@ func (s *Server) handleCounts(w http.ResponseWriter, r *http.Request) {
 // --- Vorlagen ----------------------------------------------------------------------------
 
 func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
-	ts, err := s.st.Templates(r.Context())
+	ts, err := s.st.Templates(r.Context(), userFrom(r).ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -394,11 +394,16 @@ func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSaveTemplate(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
-	var in store.Template
-	if err := readJSON(w, r, &in, 8<<20); err != nil { // Platz für Bilder (Logo, Fotos)
+	var req struct {
+		store.Template
+		Shared *bool `json:"shared"` // fehlt = für alle (wie bisher)
+	}
+	if err := readJSON(w, r, &req, 8<<20); err != nil { // Platz für Bilder (Logo, Fotos)
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}
+	in := req.Template
+	in.Shared = req.Shared == nil || *req.Shared
 	in.Name, in.Category = strings.TrimSpace(in.Name), strings.TrimSpace(in.Category)
 	if len(in.BodyHTML) > 6<<20 {
 		httpError(w, http.StatusBadRequest, "Vorlage zu groß (Bilder zusammen höchstens etwa 4 MB)")
@@ -427,10 +432,15 @@ func (s *Server) handleSaveTemplate(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusNotFound, "Vorlage nicht gefunden")
 			return
 		}
+		if !old.Visible(u.ID) { // persönliche Vorlagen anderer – auch für Admins nicht sichtbar
+			httpError(w, http.StatusNotFound, "Vorlage nicht gefunden")
+			return
+		}
 		if old.CreatedBy != u.ID && old.CreatedBy != 0 && !u.IsAdmin() {
 			httpError(w, http.StatusForbidden, "nur eigene Vorlagen können geändert werden")
 			return
 		}
+		in.CreatedBy = old.CreatedBy
 	} else {
 		in.CreatedBy = u.ID
 	}
@@ -450,6 +460,10 @@ func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "Vorlage nicht gefunden")
 		return
 	}
+	if !t.Visible(u.ID) {
+		httpError(w, http.StatusNotFound, "Vorlage nicht gefunden")
+		return
+	}
 	if t.CreatedBy != u.ID && t.CreatedBy != 0 && !u.IsAdmin() {
 		httpError(w, http.StatusForbidden, "nur eigene Vorlagen können gelöscht werden")
 		return
@@ -464,7 +478,9 @@ func (s *Server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTemplateUsed(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathID(r, "id")
-	s.st.TemplateUsed(r.Context(), id)
+	if t, err := s.st.Template(r.Context(), id); err == nil && t.Visible(userFrom(r).ID) {
+		s.st.TemplateUsed(r.Context(), id)
+	}
 	writeJSON(w, map[string]any{"ok": true})
 }
 

@@ -137,11 +137,17 @@ type Template struct {
 	Author    string `json:"author"`
 	UpdatedAt int64  `json:"updatedAt"`
 	UseCount  int    `json:"useCount"`
+	Shared    bool   `json:"shared"` // für alle Mitarbeiter; sonst nur für den Ersteller
 }
 
-func (s *Store) Templates(ctx context.Context) ([]*Template, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT t.id,t.name,t.category,t.subject,t.body,t.body_html,COALESCE(t.created_by,0),COALESCE(u.display_name,''),t.updated_at,t.use_count
-		FROM templates t LEFT JOIN users u ON u.id=t.created_by ORDER BY t.category COLLATE NOCASE, t.name COLLATE NOCASE`)
+// Visible sagt, ob der Benutzer die Vorlage sehen und verwenden darf.
+func (t *Template) Visible(uid int64) bool { return t.Shared || t.CreatedBy == uid }
+
+// Templates liefert die Vorlagen für alle und die persönlichen Vorlagen des Benutzers.
+func (s *Store) Templates(ctx context.Context, uid int64) ([]*Template, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT t.id,t.name,t.category,t.subject,t.body,t.body_html,COALESCE(t.created_by,0),COALESCE(u.display_name,''),t.updated_at,t.use_count,t.shared
+		FROM templates t LEFT JOIN users u ON u.id=t.created_by WHERE t.shared=1 OR t.created_by=?
+		ORDER BY t.category COLLATE NOCASE, t.name COLLATE NOCASE`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +155,7 @@ func (s *Store) Templates(ctx context.Context) ([]*Template, error) {
 	out := []*Template{}
 	for rows.Next() {
 		t := &Template{}
-		if err := rows.Scan(&t.ID, &t.Name, &t.Category, &t.Subject, &t.Body, &t.BodyHTML, &t.CreatedBy, &t.Author, &t.UpdatedAt, &t.UseCount); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Category, &t.Subject, &t.Body, &t.BodyHTML, &t.CreatedBy, &t.Author, &t.UpdatedAt, &t.UseCount, &t.Shared); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -159,8 +165,8 @@ func (s *Store) Templates(ctx context.Context) ([]*Template, error) {
 
 func (s *Store) Template(ctx context.Context, id int64) (*Template, error) {
 	t := &Template{}
-	err := s.DB.QueryRowContext(ctx, `SELECT id,name,category,subject,body,body_html,COALESCE(created_by,0),updated_at,use_count FROM templates WHERE id=?`, id).
-		Scan(&t.ID, &t.Name, &t.Category, &t.Subject, &t.Body, &t.BodyHTML, &t.CreatedBy, &t.UpdatedAt, &t.UseCount)
+	err := s.DB.QueryRowContext(ctx, `SELECT id,name,category,subject,body,body_html,COALESCE(created_by,0),updated_at,use_count,shared FROM templates WHERE id=?`, id).
+		Scan(&t.ID, &t.Name, &t.Category, &t.Subject, &t.Body, &t.BodyHTML, &t.CreatedBy, &t.UpdatedAt, &t.UseCount, &t.Shared)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -169,16 +175,16 @@ func (s *Store) Template(ctx context.Context, id int64) (*Template, error) {
 
 func (s *Store) SaveTemplate(ctx context.Context, t *Template) error {
 	if t.ID == 0 {
-		res, err := s.DB.ExecContext(ctx, `INSERT INTO templates(name,category,subject,body,body_html,created_by,updated_at) VALUES(?,?,?,?,?,?,?)`,
-			t.Name, t.Category, t.Subject, t.Body, t.BodyHTML, nullID(t.CreatedBy), now())
+		res, err := s.DB.ExecContext(ctx, `INSERT INTO templates(name,category,subject,body,body_html,created_by,updated_at,shared) VALUES(?,?,?,?,?,?,?,?)`,
+			t.Name, t.Category, t.Subject, t.Body, t.BodyHTML, nullID(t.CreatedBy), now(), t.Shared)
 		if err != nil {
 			return err
 		}
 		t.ID, _ = res.LastInsertId()
 		return nil
 	}
-	_, err := s.DB.ExecContext(ctx, `UPDATE templates SET name=?,category=?,subject=?,body=?,body_html=?,updated_at=? WHERE id=?`,
-		t.Name, t.Category, t.Subject, t.Body, t.BodyHTML, now(), t.ID)
+	_, err := s.DB.ExecContext(ctx, `UPDATE templates SET name=?,category=?,subject=?,body=?,body_html=?,updated_at=?,shared=? WHERE id=?`,
+		t.Name, t.Category, t.Subject, t.Body, t.BodyHTML, now(), t.Shared, t.ID)
 	return err
 }
 

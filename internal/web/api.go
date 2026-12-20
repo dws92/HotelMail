@@ -589,7 +589,7 @@ func (s *Server) buildCompose(r *http.Request, req *composeReq, draft bool) (*co
 		From:          &mail.Address{Name: ident.Name, Address: ident.Email},
 		Subject:       req.Subject,
 		Body:          req.Body,
-		SignatureHTML: mailparse.SanitizeSignature(expandSignature(s.signatureOf(r.Context(), ident), u)),
+		SignatureHTML: mailparse.SanitizeSignature(s.expandSig(r.Context(), s.signatureOf(r.Context(), ident), u)),
 		IsDraft:       draft,
 	}
 	if strings.TrimSpace(req.HTML) != "" {
@@ -782,7 +782,7 @@ func (s *Server) handleIdentityPreview(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "nicht gefunden")
 		return
 	}
-	writeSignaturePreview(w, expandSignature(s.signatureOf(r.Context(), ident), u))
+	writeSignaturePreview(w, s.expandSig(r.Context(), s.signatureOf(r.Context(), ident), u))
 }
 
 // handleIdentitySignature liefert die fertige Signatur (Platzhalter ersetzt, bereinigt)
@@ -794,7 +794,7 @@ func (s *Server) handleIdentitySignature(w http.ResponseWriter, r *http.Request)
 		httpError(w, http.StatusNotFound, "nicht gefunden")
 		return
 	}
-	html := mailparse.SanitizeSignature(expandSignature(s.signatureOf(r.Context(), ident), userFrom(r)))
+	html := mailparse.SanitizeSignature(s.expandSig(r.Context(), s.signatureOf(r.Context(), ident), userFrom(r)))
 	writeJSON(w, map[string]any{"html": html, "mark": smtpx.SignatureMark})
 }
 

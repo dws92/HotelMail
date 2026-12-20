@@ -2,8 +2,10 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -105,7 +107,7 @@ func TestChatAndModels(t *testing.T) {
 	if err != nil || !HasModel(ms, "qwen2.5:3b") || !HasModel(ms, "llama3.2") || HasModel(ms, "mistral") {
 		t.Fatalf("Modelle: %v %v", ms, err)
 	}
-	if out, err := c.Chat(context.Background(), []Message{{Role: "user", Content: "Hi"}}, false); err != nil || out != "Hallo" {
+	if out, err := c.Chat(context.Background(), []Message{{Role: "user", Content: "Hi"}}, Options{}); err != nil || out != "Hallo" {
 		t.Fatalf("Chat: %q %v", out, err)
 	}
 	missing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +116,7 @@ func TestChatAndModels(t *testing.T) {
 	}))
 	defer missing.Close()
 	c.BaseURL = missing.URL
-	if _, err := c.Chat(context.Background(), nil, false); err == nil || !strings.Contains(err.Error(), "ollama pull") {
+	if _, err := c.Chat(context.Background(), nil, Options{}); err == nil || !strings.Contains(err.Error(), "ollama pull") {
 		t.Fatalf("fehlendes Modell: %v", err)
 	}
 	c.BaseURL = "http://127.0.0.1:1"
@@ -216,7 +218,7 @@ func TestDraftPromptHistoryAndRole(t *testing.T) {
 			{FromHotel: true, Date: day.AddDate(0, 0, -19), Text: "Anbei unser Angebot."},
 		}, Today: day})
 	sys, user := msgs[0].Content, msgs[1].Content
-	if !strings.Contains(sys, "ANTWORT DES HOTELS") || !strings.Contains(sys, "Gib die Mail des Gastes NICHT wieder") {
+	if !strings.Contains(sys, "ANTWORT DES HOTELS") || !strings.Contains(sys, "Gib die eingegangene Mail NICHT wieder") || !strings.Contains(sys, "Versprich KEINE") {
 		t.Fatal("Rolle fehlt im Prompt")
 	}
 	if !strings.Contains(user, "<verlauf>") || !strings.Contains(user, "--- Gast, 28.11.2026 ---") || !strings.Contains(user, "--- Hotel, 29.11.2026 ---") ||
@@ -234,5 +236,117 @@ func TestDraftPromptHistoryAndRole(t *testing.T) {
 	h := historyText(long)
 	if len(h) > maxHistory || !strings.Contains(h, "x9") || strings.Contains(h, "x0\n") {
 		t.Fatalf("Verlauf gekürzt falsch: %d", len(h))
+	}
+}
+
+func TestDraftPromptSettings(t *testing.T) {
+	msgs := DraftPrompt(DraftInput{Hotel: "Kräuterhotel", Role: "das Reservierungsteam", Greeting: "Moin Frau Muster,",
+		Length: "kurz", Language: "de", Instructions: "Bei Gruppen auf Frau Lenz verweisen.", Avoid: "Rabatte",
+		Example: "Moin Herr Beispiel, schön von Ihnen zu hören.", Class: Classification{Category: "geschaeftlich", Language: "en"},
+		Body: "Bitte Fragebogen ausfüllen.", Today: time.Now()})
+	sys := msgs[0].Content
+	for _, want := range []string{"das Reservierungsteam von Kräuterhotel", "Geschäftspartner", "„Moin Frau Muster,“", "1 bis 3",
+		"Bei Gruppen auf Frau Lenz", "NIE:\nRabatte", "Moin Herr Beispiel", "Antworte auf Deutsch"} {
+		if !strings.Contains(sys, want) {
+			t.Errorf("fehlt im Prompt: %q", want)
+		}
+	}
+	if strings.Contains(sys, "Frau Beispiel") {
+		t.Error("eingebautes Beispiel trotz eigener Beispielantwort")
+	}
+	// Sprache des Gastes
+	sys = DraftPrompt(DraftInput{Class: Classification{Category: "anfrage", Language: "en"}, Today: time.Now()})[0].Content
+	if !strings.Contains(sys, "„en“") || strings.Contains(sys, "Geschäftspartner (kein Gast") {
+		t.Error("Sprache des Gastes oder Gast-Rolle falsch")
+	}
+	if c := ParseClassification(`{"kategorie":"geschaeftlich"}`); c.Category != "geschaeftlich" || GuestCategory(c.Category) {
+		t.Error("Kategorie geschäftlich")
+	}
+}
+
+func TestRedact(t *testing.T) {
+	in := "Mail an max.muster@example.org, Tel. +49 171 1234567 oder 05141 / 98 76 54. IBAN DE89 3704 0044 0532 0130 00, " +
+		"Karte 4111 1111 1111 1111. Anreise 31.12.2026, Buchung 4711-2024, 2 Personen, Zimmer 12."
+	out := Redact(in)
+	for _, gone := range []string{"max.muster", "1234567", "98 76 54", "DE89", "4111"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("nicht geschwärzt: %q in %q", gone, out)
+		}
+	}
+	for _, keep := range []string{"31.12.2026", "4711-2024", "2 Personen", "Zimmer 12"} {
+		if !strings.Contains(out, keep) {
+			t.Errorf("zu viel geschwärzt: %q fehlt in %q", keep, out)
+		}
+	}
+}
+
+// Anbieter mit OpenAI-Schnittstelle und Anthropic: Anfrage, Schlüssel, Fehler, Modelle.
+func TestCloudProviders(t *testing.T) {
+	var got struct {
+		path, auth, apiKey, version string
+		body                        map[string]any
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.path, got.auth, got.apiKey, got.version = r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("x-api-key"), r.Header.Get("anthropic-version")
+		got.body = nil
+		json.NewDecoder(r.Body).Decode(&got.body)
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"Guten Tag"}}]}`)
+		case "/v1/models":
+			if r.Header.Get("x-api-key") != "" {
+				io.WriteString(w, `{"data":[{"id":"modell-neu"},{"id":"modell-alt"}],"has_more":false}`)
+				return
+			}
+			io.WriteString(w, `{"data":[{"id":"b-chat"},{"id":"a-chat"},{"id":"text-embedding-x"}]}`)
+		case "/v1/messages":
+			io.WriteString(w, `{"content":[{"type":"thinking","thinking":""},{"type":"text","text":"Moin"}],"stop_reason":"end_turn"}`)
+		case "/bad/chat/completions":
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"error":{"message":"Incorrect API key"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	ctx := context.Background()
+
+	c, err := New("compat", ts.URL+"/v1", "geheim", "a-chat", ts.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Chat(ctx, []Message{{Role: "system", Content: "S"}, {Role: "user", Content: "U"}}, Options{MaxTokens: 50, Temperature: 0.2})
+	if err != nil || out != "Guten Tag" || got.auth != "Bearer geheim" || got.body["max_tokens"] != float64(50) || got.body["response_format"] != nil {
+		t.Fatalf("compat: %q %v %+v", out, err, got)
+	}
+	ms, err := c.Models(ctx)
+	if err != nil || strings.Join(ms, ",") != "a-chat,b-chat" {
+		t.Fatalf("Modelle: %v %v", ms, err)
+	}
+	// Azure: Schlüssel im Kopf api-key, JSON-Modus
+	az, _ := New("azure", ts.URL+"/v1", "az-key", "bereitstellung", ts.Client())
+	if _, err := az.Chat(ctx, []Message{{Role: "user", Content: "U"}}, Options{JSON: true}); err != nil || got.auth != "" ||
+		got.body["response_format"] == nil || got.body["temperature"] != nil || got.body["max_completion_tokens"] == nil {
+		t.Fatalf("azure: %v %+v", err, got)
+	}
+	// verständlicher Fehler, Schlüssel fehlt
+	bad, _ := New("compat", ts.URL+"/bad", "x", "m", ts.Client())
+	if _, err := bad.Chat(ctx, nil, Options{}); err == nil || !strings.Contains(err.Error(), "API-Schlüssel ungültig") {
+		t.Fatalf("Fehlertext: %v", err)
+	}
+	if _, err := New("openai", "", "", "m", nil); err == nil {
+		t.Fatal("ohne Schlüssel angenommen")
+	}
+	// Anthropic: System getrennt, Version, keine Temperatur, nur Textblöcke
+	an := &anthropicLLM{base: ts.URL, key: "ant-key", model: "m", hc: ts.Client()}
+	out, err = an.Chat(ctx, []Message{{Role: "system", Content: "Regeln"}, {Role: "user", Content: "Mail"}}, Options{Temperature: 0.5})
+	if err != nil || out != "Moin" || got.apiKey != "ant-key" || got.version == "" || got.body["system"] != "Regeln" || got.body["temperature"] != nil {
+		t.Fatalf("anthropic: %q %v %+v", out, err, got)
+	}
+	if msgs := got.body["messages"].([]any); len(msgs) != 1 {
+		t.Fatalf("System in messages: %v", msgs)
+	}
+	if ms, err := an.Models(ctx); err != nil || len(ms) != 2 || ms[0] != "modell-neu" {
+		t.Fatalf("anthropic Modelle: %v %v", ms, err)
 	}
 }

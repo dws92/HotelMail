@@ -313,3 +313,90 @@ func TestAIDraftUsesHistory(t *testing.T) {
 		t.Fatalf("Verlauf fehlt im Prompt:\n%s", p)
 	}
 }
+
+// Cloud-Anbieter: Bestätigung nötig, Schlüssel verschlüsselt und nie in Antworten,
+// Kontaktdaten werden vor dem Senden geschwärzt, Absenderadresse geht nicht mit.
+func TestAICloudProvider(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	var auths, prompts []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		auths = append(auths, r.Header.Get("Authorization"))
+		if r.URL.Path == "/v1/models" {
+			io.WriteString(w, `{"data":[{"id":"cloud-modell"}]}`)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		prompts = append(prompts, string(b))
+		answer := "Guten Tag Frau Gast,\n\nvielen Dank für Ihre Anfrage."
+		if strings.Contains(string(b), "json_object") || strings.Contains(string(b), "kategorie") {
+			answer = `{"kategorie":"anfrage","sprache":"de","themen":[]}`
+		}
+		out, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": answer}}}})
+		w.Write(out)
+	}))
+	t.Cleanup(ts.Close)
+	e.srv.ai.http = ts.Client()
+	testutil.Append(t, e.admin, "INBOX", guestMail("cloud1", "Zimmer im Mai", "Hallo, bitte rufen Sie mich an: 0171 2345678 oder schreiben Sie an privat@gast.example. Gerda"))
+	e.resync(t)
+	anna := e.client(t)
+	anna.loginAs("anna")
+
+	base := `"provider":"compat","url":"` + ts.URL + `/v1","model":"cloud-modell","maxAgeDays":3,"auto":true`
+	if code := anna.json("POST", "/api/admin/ai", `{"enabled":true,`+base+`,"apiKey":"sk-geheim-123"}`, nil); code != 400 {
+		t.Fatalf("Cloud ohne Bestätigung: %d", code)
+	}
+	if code := anna.json("POST", "/api/admin/ai", `{"enabled":true,"cloudConsent":true,`+base+`}`, nil); code != 400 {
+		t.Fatalf("Cloud ohne Schlüssel: %d", code)
+	}
+	var test struct{ Models []string }
+	if code := anna.json("POST", "/api/admin/ai/test", `{"provider":"compat","url":"`+ts.URL+`/v1","apiKey":"sk-geheim-123"}`, &test); code != 200 || len(test.Models) != 1 {
+		t.Fatalf("Modelle laden: %d %+v", code, test)
+	}
+	_, raw := anna.do("POST", "/api/admin/ai", `{"enabled":true,"cloudConsent":true,`+base+`,"apiKey":"sk-geheim-123"}`, true)
+	if !strings.Contains(raw, `"compat":true`) || strings.Contains(raw, "sk-geheim") {
+		t.Fatalf("Schlüssel in der Antwort oder nicht gespeichert: %s", raw)
+	}
+	if v := e.st.Setting(ctx, SettingAIKeys); strings.Contains(v, "sk-geheim") {
+		t.Fatal("Schlüssel im Klartext gespeichert")
+	}
+	// ohne neuen Schlüssel speichern: der alte bleibt
+	if code := anna.json("POST", "/api/admin/ai", `{"enabled":true,"cloudConsent":true,`+base+`}`, nil); code != 200 {
+		t.Fatalf("speichern ohne neuen Schlüssel: %d", code)
+	}
+	for i := 0; i < 10; i++ {
+		did, err := e.srv.aiStep(ctx, e.srv.aiConfig(ctx))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !did {
+			break
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	draft := ""
+	for _, p := range prompts {
+		if strings.Contains(p, "Zimmer im Mai") && strings.Contains(p, "ANTWORT DES HOTELS") {
+			draft = p
+		}
+	}
+	for _, a := range auths {
+		if a != "Bearer sk-geheim-123" {
+			t.Fatalf("Schlüssel nicht gesendet: %q", a)
+		}
+	}
+	for _, p := range prompts {
+		for _, leak := range []string{"2345678", "privat@gast", "gerda@example.org"} {
+			if strings.Contains(p, leak) {
+				t.Fatalf("%q an den Cloud-Dienst gesendet", leak)
+			}
+		}
+	}
+	if !strings.Contains(draft, "[Telefon]") || !strings.Contains(draft, "Gerda Gast") {
+		t.Fatalf("geschwärzter Text oder Name fehlt: %s", draft)
+	}
+}
