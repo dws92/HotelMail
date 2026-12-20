@@ -117,6 +117,7 @@ func (s *Server) Handler() http.Handler {
 	})
 
 	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
+	mux.HandleFunc("GET /sw.js", serviceWorker(sub))
 	mux.HandleFunc("GET /favicon.ico", rootIcon(sub, "favicon.ico"))
 	mux.HandleFunc("GET /apple-touch-icon.png", rootIcon(sub, "apple-touch-icon.png"))
 	mux.HandleFunc("GET /apple-touch-icon-precomposed.png", rootIcon(sub, "apple-touch-icon.png"))
@@ -142,6 +143,7 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/idle", s.handleOwnIdle)
 	api("GET /api/accounts/{id}/folders", s.handleFolders)
 	api("GET /api/accounts/{id}/changes", s.handleChanges)
+	api("GET /api/notify", s.handleNotify)
 	api("GET /api/folders/{id}/messages", s.handleFolderMessages)
 	api("GET /api/search", s.handleSearch)
 	api("GET /api/messages/{id}", s.handleMessage)

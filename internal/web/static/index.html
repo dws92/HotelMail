@@ -165,6 +165,23 @@
     </div>
   </form>
 
+      <form id="notify-form" class="set-form">
+        <h2>Benachrichtigungen</h2>
+        <p class="hint">Bei neuen Mails meldet sich der Browser – auch wenn HotelMail nur im Hintergrund
+          oder in einem anderen Tab offen ist. Die Einstellung gilt nur für diesen Browser.</p>
+        <label class="check"><input type="checkbox" name="on"> Bei neuen Mails benachrichtigen</label>
+        <label class="check"><input type="checkbox" name="preview"> Absender und Betreff anzeigen
+          (aus = nur „Neue E-Mail in …“, z. B. an Bildschirmen, die Gäste sehen)</label>
+        <label class="check"><input type="checkbox" name="silent"> Ohne Ton</label>
+        <div id="notify-accounts" class="notify-accounts"></div>
+        <p class="hint" id="notify-state"></p>
+        <p id="notify-error" class="error" hidden></p>
+        <div class="actions">
+          <button type="button" id="notify-test" class="ghost">Test-Benachrichtigung</button>
+          <button type="submit" class="primary">Speichern</button>
+        </div>
+      </form>
+
       <form id="idle-form" class="set-form">
         <h2>Automatisch abmelden</h2>
         <p class="hint" id="idle-hint"></p>

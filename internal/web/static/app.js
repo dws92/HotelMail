@@ -319,8 +319,14 @@ async function start() {
     }).catch(() => {});
   }
   const tab = location.hash.match(/^#einstellungen(?:\/(\w+))?/);
+  const mail = location.hash.match(/^#mail=(\d+)\.(\d+)\.(\d+)$/); // aus einer Benachrichtigung
   if (tab) openSettings(tab[1] || "");
   else if (!state.accounts.length && state.me.role === "admin") openSettings("postfaecher");
+  else if (mail) {
+    history.replaceState(null, "", location.pathname);
+    openFromNotice({ accountId: +mail[1], folderId: +mail[2], id: +mail[3] }).catch(() => {});
+  }
+  checkNotify();
 }
 
 // --- Name & Logo des Hauses -------------------------------------------------------
@@ -2912,6 +2918,7 @@ function openProfile() {
   fillPasswordForm();
   fillIdleForm();
   fillPinForm();
+  fillNotifyForm();
 }
 
 function fillPinForm() {
@@ -4318,6 +4325,138 @@ async function checkChanges() {
 }
 setInterval(checkChanges, 5000);
 document.addEventListener("visibilitychange", checkChanges);
+
+// --- Browser-Benachrichtigungen bei neuen Mails ------------------------------------------
+// Die Oberfläche fragt den Server alle 15 Sekunden nach neuen, ungelesenen Mails im
+// Posteingang (auch im Hintergrund-Tab; der Browser bremst das dort auf etwa 1×/Minute).
+// Gemeldet wird nur, wenn HotelMail gerade nicht im Vordergrund ist. Nichts geht an
+// fremde Push-Dienste. Einstellungen je Browser und Benutzer im localStorage.
+const notify = { cursor: null, busy: false, reg: null };
+const notifyKey = () => `hm-notify-${state.me?.id}`;
+function notifyPrefs() {
+  try { return { on: false, preview: true, silent: false, accounts: null, ...JSON.parse(localStorage.getItem(notifyKey()) || "{}") }; }
+  catch (_) { return { on: false, preview: true, silent: false, accounts: null }; }
+}
+const notifySupported = () => "Notification" in window && window.isSecureContext;
+
+async function notifyRegister() {
+  if (notify.reg || !("serviceWorker" in navigator) || !window.isSecureContext) return notify.reg;
+  try {
+    await navigator.serviceWorker.register("/sw.js");
+    notify.reg = await navigator.serviceWorker.ready; // erst nutzbar, wenn er aktiv ist
+  } catch (_) { notify.reg = null; }
+  return notify.reg;
+}
+
+async function showNotice(title, opts, onclick) {
+  const reg = await notifyRegister();
+  if (reg) return reg.showNotification(title, opts);
+  const n = new Notification(title, opts); // ohne Service Worker (z. B. ältere Browser)
+  n.onclick = () => { window.focus(); n.close(); onclick?.(); };
+}
+
+function accountName(id) {
+  return state.accounts.find((a) => a.id === id)?.name || "HotelMail";
+}
+
+async function checkNotify() {
+  const p = notifyPrefs();
+  if (notify.busy || !state.me || $("#app-view").hidden || !p.on || !notifySupported() || Notification.permission !== "granted") {
+    if (!p.on) notify.cursor = null;
+    return;
+  }
+  notify.busy = true;
+  try {
+    const q = new URLSearchParams({ after: notify.cursor || "0" });
+    if (Array.isArray(p.accounts)) q.set("accounts", p.accounts.join(",") || "0");
+    const r = await api("GET", "/api/notify?" + q);
+    const first = notify.cursor === null;
+    notify.cursor = r.cursor;
+    if (first || !r.mails.length) return;
+    if (document.visibilityState === "visible" && document.hasFocus()) return; // man sieht es ja
+    const icon = "/apple-touch-icon.png";
+    if (r.mails.length > 3) {
+      await showNotice(`${r.mails.length} neue E-Mails`, { body: [...new Set(r.mails.map((m) => accountName(m.accountId)))].join(", "),
+        tag: "hm-sammel", icon, silent: p.silent, data: {} });
+      return;
+    }
+    for (const m of r.mails) {
+      const data = { id: m.id, accountId: m.accountId, folderId: m.folderId };
+      const title = p.preview ? (m.fromName || m.fromAddr) : `Neue E-Mail in ${accountName(m.accountId)}`;
+      const body = p.preview ? `${m.subject || "(kein Betreff)"}\n${accountName(m.accountId)}` : "";
+      await showNotice(title, { body, tag: `hm-${m.id}`, icon, silent: p.silent, data }, () => openFromNotice(data));
+    }
+  } catch (_) { /* nächster Versuch */ } finally { notify.busy = false; }
+}
+setInterval(checkNotify, 15000);
+
+// Mail aus einer Benachrichtigung öffnen: Postfach und Posteingang wählen, dann die Mail
+async function openFromNotice(d) {
+  if (!d || !d.id || !state.accounts.find((a) => a.id === d.accountId)) return;
+  if (!$("#settings-view").hidden) closeSettings();
+  if (state.accountId !== d.accountId) {
+    state.accountId = d.accountId;
+    $("#account-select").value = d.accountId;
+    await loadFolders(false);
+  }
+  if (state.view !== "folder" || state.folderId !== d.folderId) await openFolder(d.folderId);
+  await openMessage(d.id);
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.hmOpen) openFromNotice(e.data.hmOpen); });
+}
+
+function fillNotifyForm() {
+  const f = $("#notify-form"), p = notifyPrefs();
+  f.on.checked = p.on && notifySupported() && Notification.permission === "granted";
+  f.preview.checked = p.preview;
+  f.silent.checked = p.silent;
+  const sel = Array.isArray(p.accounts) ? new Set(p.accounts) : null;
+  $("#notify-accounts").replaceChildren(...(state.accounts.length > 1 ? [h("div", { class: "hint" }, "Für diese Postfächer:"),
+    ...state.accounts.map((a) => h("label", { class: "check" },
+      h("input", { type: "checkbox", value: a.id, checked: !sel || sel.has(a.id) }), a.personal ? `${a.name} (eigenes)` : a.name))] : []));
+  let st;
+  if (!window.isSecureContext) st = "Benachrichtigungen gehen nur, wenn HotelMail über https:// aufgerufen wird (z. B. über den Nginx Proxy Manager), nicht über http://<IP>.";
+  else if (!("Notification" in window)) st = "Dieser Browser unterstützt keine Benachrichtigungen. Auf dem iPhone: HotelMail erst über „Teilen → Zum Home-Bildschirm“ hinzufügen und von dort öffnen.";
+  else if (Notification.permission === "denied") st = "Der Browser hat Benachrichtigungen für HotelMail blockiert. Freigeben über das Schloss-Symbol links neben der Adresse → Benachrichtigungen → Zulassen, dann die Seite neu laden.";
+  else st = "Die Benachrichtigung erscheint nur, solange HotelMail in einem Tab oder Fenster geöffnet ist (es darf im Hintergrund oder minimiert sein).";
+  $("#notify-state").textContent = st;
+  showErr("#notify-error", null);
+}
+
+async function askNotifyPermission() {
+  if (!notifySupported()) throw new Error("Benachrichtigungen sind hier nicht möglich (siehe Hinweis).");
+  if (Notification.permission === "default") await Notification.requestPermission();
+  if (Notification.permission !== "granted") throw new Error("Der Browser hat keine Benachrichtigungen erlaubt.");
+  await notifyRegister();
+}
+
+$("#notify-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  showErr("#notify-error", null);
+  try {
+    if (f.on.checked) await askNotifyPermission();
+    const boxes = [...$("#notify-accounts").querySelectorAll("input")];
+    const accounts = boxes.length && boxes.some((b) => !b.checked) ? boxes.filter((b) => b.checked).map((b) => +b.value) : null;
+    localStorage.setItem(notifyKey(), JSON.stringify({ on: f.on.checked, preview: f.preview.checked, silent: f.silent.checked, accounts }));
+    notify.cursor = null;
+    fillNotifyForm();
+    checkNotify();
+    status(f.on.checked ? "Benachrichtigungen eingeschaltet" : "Benachrichtigungen ausgeschaltet");
+  } catch (err) { fillNotifyForm(); showErr("#notify-error", err); }
+});
+$("#notify-test").addEventListener("click", async () => {
+  showErr("#notify-error", null);
+  try {
+    await askNotifyPermission();
+    const f = $("#notify-form");
+    await showNotice(f.preview.checked ? "Erika Mustermann" : "Neue E-Mail in HotelMail",
+      { body: f.preview.checked ? "Anfrage Doppelzimmer\n(Test von HotelMail)" : "(Test von HotelMail)", tag: "hm-test",
+        icon: "/apple-touch-icon.png", silent: f.silent.checked, data: {} });
+    fillNotifyForm();
+  } catch (err) { showErr("#notify-error", err); }
+});
 
 // Liste neu laden, ohne dass sie springt: gleich viele Seiten, gleiche Scrollposition
 async function reloadListKeep() {

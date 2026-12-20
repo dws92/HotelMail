@@ -35,6 +35,15 @@ Millisekunden antwortet.
   werden als echte Inline-Anhänge verschickt – so erscheinen sie auch in Outlook und Gmail.
 - **HTML-Anzeige wie in Outlook**: externe Bilder blockiert, „Bilder laden“, „Absender immer
   vertrauen“ bzw. „@firma.de immer vertrauen“ (Liste **sicherer Absender**), Umschalten auf Nur-Text
+- **Browser-Benachrichtigungen** bei neuen Mails (Einstellungen → Mein Profil → Benachrichtigungen,
+  je Browser): Der Browser meldet neue, ungelesene Mails im Posteingang mit Absender und Betreff – auf
+  Wunsch nur „Neue E-Mail in …“ (für Bildschirme, die Gäste sehen), ohne Ton und nur für ausgewählte
+  Postfächer. Ein Klick öffnet die Mail. Gemeldet wird nur, solange HotelMail in einem Tab oder Fenster
+  offen ist (auch im Hintergrund oder minimiert) und gerade nicht im Vordergrund steht. Mails mit Spam-
+  oder Phishing-Verdacht und eigene Mails werden nicht gemeldet. Es wird nichts an Push-Dienste von
+  Google, Apple oder Mozilla geschickt. **Voraussetzung:** Aufruf über `https://` (z. B. über den Nginx
+  Proxy Manager) – bei `http://<IP>:Port` erlauben Browser keine Benachrichtigungen. Auf dem iPhone
+  (ab iOS 16.4) HotelMail zuerst über „Teilen → Zum Home-Bildschirm“ hinzufügen und von dort öffnen.
 - **Profilbilder**: Unter „Mein Profil“ lädt jeder Mitarbeiter ein Foto hoch (JPEG, PNG, GIF). HotelMail
   schneidet es quadratisch zu, verkleinert es auf 256×256 und speichert es neu als JPEG – ohne
   Metadaten wie Kamera- oder GPS-Angaben. Das Bild erscheint oben rechts; in einer Signatur setzt der

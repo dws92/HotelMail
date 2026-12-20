@@ -60,3 +60,13 @@ func rootIcon(sub fs.FS, file string) http.HandlerFunc {
 		http.ServeFileFS(w, r, sub, "icons/"+file)
 	}
 }
+
+// serviceWorker liefert den Service Worker für Benachrichtigungen unter /sw.js, damit
+// er für die ganze Seite gilt. Kein Zwischenspeichern, damit Updates sofort greifen.
+func serviceWorker(sub fs.FS) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		http.ServeFileFS(w, r, sub, "sw.js")
+	}
+}

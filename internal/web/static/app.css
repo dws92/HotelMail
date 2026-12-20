@@ -683,3 +683,6 @@ a.btn:hover { background: var(--hover); }
   justify-content: center; background: var(--accent); color: var(--accent-fg); font-weight: 600; font-size: 11px; }
 .me-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .me-pic.big { width: 88px; height: 88px; font-size: 32px; }
+
+/* Benachrichtigungen */
+.notify-accounts { display: grid; gap: 4px; margin: 6px 0; }
