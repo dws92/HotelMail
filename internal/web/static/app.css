@@ -686,3 +686,9 @@ a.btn:hover { background: var(--hover); }
 
 /* Benachrichtigungen */
 .notify-accounts { display: grid; gap: 4px; margin: 6px 0; }
+
+/* Antwort an „Reply-To“ */
+.reply-to-note { margin: -2px 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--accent-soft); font-size: .9em; }
+.reply-to-note.warn { background: var(--warn-bg); color: var(--warn-fg); }
+.rd-meta .warn-text { color: var(--warn-fg); }
+.reply-to-note .linkish { margin-left: 0; color: inherit; text-decoration: underline; font-size: 1em; }

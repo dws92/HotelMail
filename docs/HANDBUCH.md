@@ -13,6 +13,11 @@ Millisekunden antwortet.
 
 - Klassische IMAP-Ordnerstruktur, 1:1 wie auf dem Server (auch Plesk-typisches `INBOX.Ordner`)
 - Lesen, Antworten, Allen antworten, Weiterleiten, Verschieben, Löschen (Papierkorb), Markieren
+- **Antwortadresse (Reply-To)**: Gibt eine Mail eine eigene Antwortadresse an (z. B. Anfragen über
+  Buchungsportale oder Kontaktformulare der Webseite), geht „Antworten“ – wie in Outlook und Thunderbird –
+  an diese Adresse. Die Anzeige zeigt sie als „Antwort an“, das Antwortfenster weist darauf hin und bietet
+  „Stattdessen an den Absender“. Liegt die Antwortadresse bei einer anderen Domain als der Absender, ist der
+  Hinweis gelb: Betrüger lassen Antworten so gern an eine eigene Adresse (z. B. bei Gmail) umleiten.
 - **Mail-Archiv**: jede Mail wird vollständig (mit Anhängen) auf den HotelMail-Server geladen und dort
   unveränderbar aufbewahrt – auch wenn sie im Postfach gelöscht wird. Suche, Export als ZIP, Prüfung
   (siehe [Mail-Archiv und Papierkorb](#mail-archiv-und-papierkorb))

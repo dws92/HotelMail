@@ -360,7 +360,46 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		"references": p.References, "hasHtml": p.HTML != "",
 		"trusted": s.st.IsSafeSender(r.Context(), m.FromAddr),
 		"risk":    rk,
+		"replyTo": replyToList(p.RiskHeaders.ReplyTo, m.FromAddr),
 	})
+}
+
+// replyAddr ist eine Antwortadresse aus dem Kopf „Reply-To“.
+type replyAddr struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	Foreign bool   `json:"foreign"` // andere Domain als der Absender (Warnhinweis)
+}
+
+// replyToList liest „Reply-To“: dorthin geht eine Antwort statt an den Absender.
+// Höchstens 10 Adressen; ist nur der Absender selbst eingetragen, bleibt die Liste leer.
+func replyToList(header, from string) []replyAddr {
+	out := []replyAddr{}
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return out
+	}
+	list, err := mailparse.ParseAddressList(header)
+	if err != nil {
+		return out
+	}
+	from = strings.ToLower(from)
+	fromDom := from[strings.LastIndex(from, "@")+1:]
+	same := true
+	for _, a := range list {
+		addr := strings.ToLower(a.Address)
+		if addr == "" || !strings.Contains(addr, "@") || len(out) >= 10 {
+			continue
+		}
+		dom := addr[strings.LastIndex(addr, "@")+1:]
+		same = same && addr == from
+		out = append(out, replyAddr{Name: strings.TrimSpace(a.Name), Address: a.Address,
+			Foreign: dom != fromDom && !strings.HasSuffix(dom, "."+fromDom) && !strings.HasSuffix(fromDom, "."+dom)})
+	}
+	if same {
+		return []replyAddr{}
+	}
+	return out
 }
 
 // handleMessageBody liefert den Mailinhalt als eigenes Dokument für ein

@@ -1035,6 +1035,9 @@ function renderReader(data, images) {
   });
   const meta = h("dl", { class: "rd-meta" },
     h("dt", {}, "Von"), h("dd", {}, m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr),
+    (data.replyTo || []).length ? [h("dt", {}, "Antwort an"), h("dd", { class: data.replyTo.some((a) => a.foreign) ? "warn-text" : "" },
+      data.replyTo.map(fmtAddr).join(", "),
+      data.replyTo.some((a) => a.foreign) ? h("small", {}, " – andere Adresse als der Absender") : "")] : null,
     h("dt", {}, "An"), h("dd", {}, m.to || "–"),
     m.cc ? [h("dt", {}, "CC"), h("dd", {}, m.cc)] : null,
     h("dt", {}, "Datum"), h("dd", {}, fmtDate(m.date, true)),
@@ -1706,6 +1709,25 @@ function prefixSubject(prefix, subj) {
   return /^(aw|re|wg|fw|fwd):/i.test(s) && prefix !== "WG: " ? s : prefix + s;
 }
 
+const fmtAddr = (a) => (a.name ? `"${a.name.replace(/"/g, "")}" <${a.address}>` : a.address);
+
+// Hinweis im Antwortfenster, wenn die Antwort wegen „Reply-To“ nicht an den Absender geht
+function replyToNote(m, list) {
+  const el = $("#reply-to-note");
+  if (!list.length) { el.hidden = true; return; }
+  const foreign = list.some((a) => a.foreign);
+  el.className = "reply-to-note" + (foreign ? " warn" : "");
+  el.replaceChildren(
+    `Die Antwort geht an die gewünschte Antwortadresse (Reply-To) ${list.map((a) => a.address).join(", ")}` +
+      (foreign ? ` – nicht an den Absender ${m.fromAddr}. Bitte prüfen, ob das stimmt. ` : ". "),
+    h("button", { type: "button", class: "linkish", onclick: () => {
+      $("#compose-form").to.value = fmtAddr({ name: m.fromName, address: m.fromAddr });
+      el.hidden = true;
+      composeDirty = true;
+    } }, "Stattdessen an den Absender"));
+  el.hidden = false;
+}
+
 async function openCompose(mode, prefill) {
   const f = $("#compose-form");
   f.reset();
@@ -1717,6 +1739,7 @@ async function openCompose(mode, prefill) {
   composeDraftMsg = 0;
   draftSavedLabel("");
   showCc(false);
+  $("#reply-to-note").hidden = true;
   // Absender = das Postfach, in dem die Mail liegt (info@ antwortet als info@) – auch
   // in „Für mich“, „Wichtig“ oder der Suche, wo Mails aus mehreren Postfächern stehen
   const accId = (mode && state.current?.folder?.accountId) || state.accountId;
@@ -1755,10 +1778,14 @@ async function openCompose(mode, prefill) {
     } else {
       composeReplyTo = m.id;
       f.subject.value = prefixSubject("AW: ", m.subject);
-      f.to.value = m.fromName ? `"${m.fromName.replace(/"/g, "")}" <${m.fromAddr}>` : m.fromAddr;
+      // Wie in Outlook/Thunderbird: steht „Reply-To“ in der Mail, geht die Antwort dorthin
+      const rt = cur.replyTo || [];
+      f.to.value = rt.length ? rt.map(fmtAddr).join(", ") : fmtAddr({ name: m.fromName, address: m.fromAddr });
+      replyToNote(m, rt);
       if (mode === "replyAll") {
         const own = new Set(state.identities.map((i) => i.email.toLowerCase()));
         own.add(m.fromAddr.toLowerCase());
+        for (const a of rt) own.add(a.address.toLowerCase());
         const others = [m.to, m.cc].filter(Boolean).join(", ").split(/,(?![^<]*>)/).map((s) => s.trim())
           .filter((s) => s && !own.has((s.match(/<([^>]+)>/)?.[1] || s).toLowerCase()));
         f.cc.value = others.join(", ");

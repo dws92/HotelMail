@@ -9,6 +9,7 @@ import (
 	"html"
 	"io"
 	"mime"
+	netmail "net/mail"
 	"regexp"
 	"strings"
 
@@ -199,4 +200,9 @@ func DecodeHeader(s string) string {
 		return out
 	}
 	return s
+}
+
+// ParseAddressList liest eine Adressliste aus einer Kopfzeile (auch mit kodierten Namen).
+func ParseAddressList(s string) ([]*netmail.Address, error) {
+	return (&netmail.AddressParser{WordDecoder: &mime.WordDecoder{CharsetReader: charsetReader}}).ParseList(s)
 }
