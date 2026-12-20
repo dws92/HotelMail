@@ -692,3 +692,16 @@ a.btn:hover { background: var(--hover); }
 .reply-to-note.warn { background: var(--warn-bg); color: var(--warn-fg); }
 .rd-meta .warn-text { color: var(--warn-fg); }
 .reply-to-note .linkish { margin-left: 0; color: inherit; text-decoration: underline; font-size: 1em; }
+
+/* Ordner: Kontextmenü und Verwaltung */
+.ctx-menu { position: fixed; right: auto; top: 0; z-index: 50; }
+.ctx-menu button { border: 0; border-radius: 0; background: none; text-align: left; padding: 7px 14px; color: var(--text); }
+.ctx-menu button:hover, .ctx-menu button:focus { background: var(--hover); outline: none; }
+.ctx-menu button.danger { color: var(--danger); }
+.folder-admin-list { list-style: none; padding: 0; margin: 10px 0 0; border: 1px solid var(--line); border-radius: 6px; }
+.folder-admin-list li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.folder-admin-list li:last-child { border-bottom: 0; }
+.fa-name { flex: 1; min-width: 160px; }
+.fa-name small { color: var(--muted); }
+.fa-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.fa-actions button { padding: 3px 8px; font-size: .9em; }

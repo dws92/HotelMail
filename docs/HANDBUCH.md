@@ -13,6 +13,12 @@ Millisekunden antwortet.
 
 - Klassische IMAP-Ordnerstruktur, 1:1 wie auf dem Server (auch Plesk-typisches `INBOX.Ordner`)
 - Lesen, Antworten, Allen antworten, Weiterleiten, Verschieben, Löschen (Papierkorb), Markieren
+- **Ordner-Menü** (rechte Maustaste auf einen Ordner, auf dem Handy lange drücken): **Alle als gelesen
+  markieren** (auch auf dem Mailserver), **Neuer Ordner**, **Neuer Unterordner**, **Umbenennen**, **Löschen**.
+  Dasselbe unter Einstellungen → **Ordner**. Ordner werden direkt auf dem Mailserver angelegt und erscheinen
+  damit auch in Outlook und auf dem Handy. Gelöscht werden nur leere Ordner ohne Unterordner; Posteingang und
+  Systemordner (Gesendet, Entwürfe, Papierkorb, Spam) lassen sich weder umbenennen noch löschen. Ordner in
+  Firmenpostfächern verwalten Administratoren, eigene Postfächer ihr Besitzer; „Alle als gelesen“ darf jeder.
 - **Antwortadresse (Reply-To)**: Gibt eine Mail eine eigene Antwortadresse an (z. B. Anfragen über
   Buchungsportale oder Kontaktformulare der Webseite), geht „Antworten“ – wie in Outlook und Thunderbird –
   an diese Adresse. Die Anzeige zeigt sie als „Antwort an“, das Antwortfenster weist darauf hin und bietet

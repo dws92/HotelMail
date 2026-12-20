@@ -534,6 +534,7 @@ function renderFolders() {
       f.unread > 0 && f.specialUse !== "\\Trash" && f.specialUse !== "\\Junk" ? h("span", { class: "count" }, f.unread) : null);
     el.style.paddingLeft = 8 + depth * 14 + "px";
     if (!f.noSelect) dropTarget(el, f);
+    folderContext(el, f);
     return el;
   });
   const c = state.counts.unread + state.counts.open;
@@ -553,6 +554,119 @@ function renderFolders() {
     onkeydown: (e) => e.key === "Enter" && openArchive(),
   }, h("span", { class: "name" }, "Mail-Archiv"));
   nav.replaceChildren(forMe, important, arch, h("div", { class: "folder-sep" }), ...items);
+}
+
+// --- Ordner: Kontextmenü (rechte Maustaste, auf dem Handy lange drücken) ----------------
+const canManageFolders = (accId) => state.me.role === "admin" || !!state.accounts.find((a) => a.id === accId)?.personal;
+
+function folderContext(el, f) {
+  el.addEventListener("contextmenu", (e) => { e.preventDefault(); showFolderMenu(f, e.clientX, e.clientY); });
+  let t = 0;
+  el.addEventListener("touchstart", (e) => {
+    const p = e.touches[0];
+    t = setTimeout(() => { t = 0; showFolderMenu(f, p.clientX, p.clientY); }, 550);
+  }, { passive: true });
+  for (const ev of ["touchend", "touchmove", "touchcancel"]) el.addEventListener(ev, () => { if (t) clearTimeout(t); t = 0; }, { passive: true });
+}
+
+function showFolderMenu(f, x, y) {
+  hideFolderMenu();
+  const manage = canManageFolders(f.accountId);
+  const fixed = f.name.toUpperCase() === "INBOX" || !!f.specialUse;
+  const item = (label, fn, cls) => h("button", { type: "button", class: cls || "", onclick: () => { hideFolderMenu(); fn(); } }, label);
+  const items = [
+    !f.noSelect ? item("Alle als gelesen markieren", () => folderReadAll(f)) : null,
+    manage ? h("div", { class: "menu-sep" }) : null,
+    manage ? item("Neuer Unterordner …", () => folderCreate(f.accountId, f)) : null,
+    manage ? item("Neuer Ordner …", () => folderCreate(f.accountId, null)) : null,
+    manage && !fixed ? item("Umbenennen …", () => folderRename(f)) : null,
+    manage && !fixed ? item("Löschen", () => folderDelete(f), "danger") : null,
+  ].filter(Boolean);
+  if (!items.length) return;
+  const m = h("div", { id: "folder-menu", class: "menu-pop ctx-menu", role: "menu" }, items);
+  document.body.append(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
+  m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
+  m.querySelector("button")?.focus();
+}
+function hideFolderMenu() { document.getElementById("folder-menu")?.remove(); }
+document.addEventListener("click", (e) => { if (!e.target.closest("#folder-menu")) hideFolderMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideFolderMenu(); });
+window.addEventListener("blur", hideFolderMenu);
+
+async function foldersChanged(accId) {
+  if (accId === state.accountId) await loadFolders(false);
+  await refreshCounts();
+  if (!$("#settings-view").hidden && $("#folder-admin")) await openFolderAdmin();
+}
+
+async function folderReadAll(f) {
+  try {
+    await api("POST", `/api/folders/${f.id}/read-all`, {}, true);
+    await foldersChanged(f.accountId);
+    if (state.view === "folder" && state.folderId === f.id) await reloadListKeep();
+    status(`„${folderLabel(f)[0]}“: alle Mails als gelesen markiert`);
+  } catch (err) { status(err.message, true); }
+}
+
+async function folderCreate(accId, parent) {
+  const name = prompt(parent ? `Neuer Unterordner in „${folderLabel(parent)[0]}“:` : "Name des neuen Ordners:");
+  if (name === null) return;
+  try {
+    const r = await api("POST", `/api/accounts/${accId}/folders`, { name, parentId: parent?.id || 0 }, true);
+    await foldersChanged(accId);
+    status(`Ordner „${r.name}“ angelegt`);
+  } catch (err) { alert(err.message); }
+}
+
+async function folderRename(f) {
+  const old = folderLabel(f)[0];
+  const name = prompt(`Neuer Name für „${old}“:`, old);
+  if (name === null || name.trim() === old) return;
+  try {
+    await api("POST", `/api/folders/${f.id}/rename`, { name }, true);
+    await foldersChanged(f.accountId);
+    status(`Ordner umbenannt in „${name.trim()}“`);
+  } catch (err) { alert(err.message); }
+}
+
+async function folderDelete(f) {
+  if (!confirm(`Ordner „${folderLabel(f)[0]}“ auf dem Mailserver löschen? Das geht nur, wenn er leer ist.`)) return;
+  try {
+    await api("POST", `/api/folders/${f.id}/delete`, {}, true);
+    if (state.folderId === f.id) state.folderId = 0;
+    await foldersChanged(f.accountId);
+    status("Ordner gelöscht");
+  } catch (err) { alert(err.message); }
+}
+
+// --- Einstellungen → Ordner -------------------------------------------------------------
+let folderAdminAcc = 0;
+async function openFolderAdmin() {
+  const box = $("#folder-admin");
+  if (!state.accounts.length) { box.replaceChildren(h("p", { class: "hint" }, "Noch kein Postfach.")); return; }
+  if (!state.accounts.find((a) => a.id === folderAdminAcc)) folderAdminAcc = state.accountId || state.accounts[0].id;
+  const accId = folderAdminAcc;
+  const fs = sortFolders(await api("GET", `/api/accounts/${accId}/folders`));
+  const manage = canManageFolders(accId);
+  const sel = h("select", { onchange: (e) => { folderAdminAcc = +e.target.value; openFolderAdmin(); } },
+    state.accounts.map((a) => h("option", { value: a.id, selected: a.id === accId }, a.personal ? `${a.name} (eigenes)` : a.name)));
+  const rows = fs.map((f) => {
+    const fixed = f.name.toUpperCase() === "INBOX" || !!f.specialUse;
+    const label = h("span", { class: "fa-name" }, folderLabel(f)[0], h("small", {}, f.noSelect ? "" : ` ${f.total} ${f.total === 1 ? "Mail" : "Mails"}${f.unread ? `, ${f.unread} ungelesen` : ""}`));
+    label.style.paddingLeft = (f.depth || 0) * 16 + "px";
+    return h("li", {}, label, h("span", { class: "fa-actions" },
+      !f.noSelect && f.unread ? h("button", { type: "button", class: "ghost", onclick: () => folderReadAll(f) }, "Alle gelesen") : null,
+      manage ? h("button", { type: "button", class: "ghost", onclick: () => folderCreate(accId, f) }, "Unterordner") : null,
+      manage && !fixed ? h("button", { type: "button", class: "ghost", onclick: () => folderRename(f) }, "Umbenennen") : null,
+      manage && !fixed ? h("button", { type: "button", class: "ghost danger", onclick: () => folderDelete(f) }, "Löschen") : null));
+  });
+  box.replaceChildren(
+    state.accounts.length > 1 ? h("label", {}, "Postfach", sel) : "",
+    manage ? h("div", { class: "actions left" }, h("button", { type: "button", class: "primary", onclick: () => folderCreate(accId, null) }, "Neuer Ordner")) :
+      h("p", { class: "hint" }, "Ordner in Firmenpostfächern legt die Verwaltung an. „Alle gelesen“ geht für jeden."),
+    h("ul", { class: "folder-admin-list" }, rows));
 }
 
 async function openImportant() {
@@ -3582,6 +3696,7 @@ const tabLoaders = {
   archiv: openArchiveAdmin,
   ki: openAI,
   hotelinfos: openFacts,
+  ordner: openFolderAdmin,
   ueber: openAbout,
 };
 

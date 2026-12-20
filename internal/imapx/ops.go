@@ -142,3 +142,45 @@ func (p *Pool) DeleteByMessageID(ctx context.Context, accountID int64, folder, m
 		return expunge(c, imap.UIDSetNum(uids...))
 	})
 }
+
+// MarkAllRead setzt in einem Ordner alle Nachrichten auf gelesen (ein Befehl).
+func (p *Pool) MarkAllRead(ctx context.Context, accountID int64, folder string) error {
+	return p.Do(ctx, accountID, folder, func(c *imapclient.Client) error {
+		all := imap.SeqSet{imap.SeqRange{Start: 1, Stop: 0}} // 1:*
+		return c.Store(all, &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagSeen}}, nil).Close()
+	})
+}
+
+// Ordner anlegen, umbenennen und löschen. Dabei ist immer der Posteingang
+// ausgewählt, nie der betroffene Ordner (manche Server lehnen das sonst ab).
+
+func (p *Pool) CreateFolder(ctx context.Context, accountID int64, name string) error {
+	return p.Do(ctx, accountID, "INBOX", func(c *imapclient.Client) error {
+		if err := c.Create(name, nil).Wait(); err != nil {
+			return err
+		}
+		_ = c.Subscribe(name).Wait() // damit ihn auch Outlook und das Handy anzeigen
+		return nil
+	})
+}
+
+func (p *Pool) RenameFolder(ctx context.Context, accountID int64, from, to string) error {
+	return p.Do(ctx, accountID, "INBOX", func(c *imapclient.Client) error {
+		if err := c.Rename(from, to, nil).Wait(); err != nil {
+			return err
+		}
+		_ = c.Unsubscribe(from).Wait()
+		_ = c.Subscribe(to).Wait()
+		return nil
+	})
+}
+
+func (p *Pool) DeleteFolder(ctx context.Context, accountID int64, name string) error {
+	return p.Do(ctx, accountID, "INBOX", func(c *imapclient.Client) error {
+		if err := c.Delete(name).Wait(); err != nil {
+			return err
+		}
+		_ = c.Unsubscribe(name).Wait()
+		return nil
+	})
+}

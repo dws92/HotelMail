@@ -188,3 +188,32 @@ func (s *Store) RecountFolder(ctx context.Context, folderID int64) error {
 		unread=(SELECT count(*) FROM messages WHERE folder_id=? AND seen=0) WHERE id=?`, folderID, folderID, folderID)
 	return err
 }
+
+// MarkFolderRead setzt im Index alle Nachrichten eines Ordners auf gelesen.
+func (s *Store) MarkFolderRead(ctx context.Context, folderID int64) error {
+	if _, err := s.DB.ExecContext(ctx, `UPDATE messages SET seen=1 WHERE folder_id=? AND seen=0`, folderID); err != nil {
+		return err
+	}
+	return s.RecountFolder(ctx, folderID)
+}
+
+// RenameFolderTree benennt einen Ordner samt Unterordnern im Index um. Die
+// Nachrichten bleiben erhalten (der Server behält beim Umbenennen die UIDs).
+func (s *Store) RenameFolderTree(ctx context.Context, accountID int64, from, to, delim string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE folders SET name=? WHERE account_id=? AND name=?`, to, accountID, from); err != nil {
+		return err
+	}
+	if delim != "" {
+		prefix := from + delim
+		if _, err := tx.ExecContext(ctx, `UPDATE folders SET name=?||substr(name,?) WHERE account_id=? AND substr(name,1,?)=?`,
+			to+delim, len([]rune(prefix))+1, accountID, len([]rune(prefix)), prefix); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

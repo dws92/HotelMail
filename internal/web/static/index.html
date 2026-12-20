@@ -121,6 +121,7 @@
       <button data-tab="darstellung">Farben &amp; Darstellung</button>
       <button data-tab="meinepostfaecher">Meine Postfächer</button>
       <div class="set-nav-title">Arbeiten</div>
+      <button data-tab="ordner">Ordner</button>
       <button data-tab="vorlagen">Vorlagen</button>
       <button data-tab="regeln">Regeln (Auto-Sortierer)</button>
       <button data-tab="sicher">Sichere Absender</button>
@@ -141,6 +142,17 @@
     </nav>
     <div class="set-body">
     <button type="button" id="set-nav-open" class="set-nav-open ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg> Alle Einstellungen</button>
+
+    <div class="set-panel" data-panel="ordner" hidden>
+      <div class="set-form">
+        <h2>Ordner</h2>
+        <p class="hint">Ordner werden direkt auf dem Mailserver angelegt, umbenannt oder gelöscht – sie erscheinen
+          damit auch in Outlook und auf dem Handy. Gelöscht werden nur leere Ordner; Posteingang und Systemordner
+          (Gesendet, Entwürfe, Papierkorb …) bleiben. Tipp: In der Ordnerliste links geht das auch mit der rechten
+          Maustaste (auf dem Handy: lange drücken).</p>
+        <div id="folder-admin"></div>
+      </div>
+    </div>
 
     <div class="set-panel" data-panel="profil" hidden>
 
