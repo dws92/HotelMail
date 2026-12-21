@@ -484,6 +484,10 @@ mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
   (eine Mail an info@ wird als info@ beantwortet) – auch in „Für mich“, „Wichtig“ und der Suche. Gibt es
   dort keinen passenden Absender, gilt der Standard-Absender des Postfachs. Hat ein Postfach noch gar keinen
   Absender, legt HotelMail einen mit Name und Adresse des Postfachs an (änderbar unter „Absender & Signaturen“).
+  Bei einer **neuen Mail** ist das Postfach vorgewählt, das gerade geöffnet ist. Unter **Von** stehen alle
+  Absender, die man benutzen darf, nach Postfach gruppiert – so lässt sich z. B. aus dem Hotel-Postfach heraus
+  als Restaurant schreiben. Gesendet wird dann über das gewählte Postfach, die Kopie landet in dessen
+  „Gesendet“, und die Signatur wechselt mit.
 - **Signatur im Text wie in Outlook:** Sie steht zwischen eigenem Text und Zitat bzw. weitergeleiteter
   Mail. Man kann sie direkt im Text ändern (nur für diese Mail; die Platzhalter wie `{{name}}` sind schon
   ausgefüllt) oder löschen; ein Entwurf behält die Änderung. Beim Wechsel des Absenders wechselt sie mit.

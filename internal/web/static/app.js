@@ -2081,7 +2081,17 @@ async function openCompose(mode, prefill) {
   const acc = state.accounts.find((a) => a.id === accId);
   const accMail = (acc?.email || "").toLowerCase();
   const ids = state.identities.filter((i) => i.accountId === accId);
-  f.identityId.replaceChildren(...(ids.length ? ids : state.identities).map((i) => h("option", { value: i.id }, `${i.name} <${i.email}>`)));
+  // Alle erlaubten Absender zur Wahl, nach Postfach gruppiert – das aktuelle zuerst
+  const opt = (i) => h("option", { value: i.id }, `${i.name} <${i.email}>`);
+  const byAcc = new Map();
+  for (const i of state.identities) {
+    if (!byAcc.has(i.accountId)) byAcc.set(i.accountId, []);
+    byAcc.get(i.accountId).push(i);
+  }
+  const accOrder = [...byAcc.keys()].sort((a, b) => (b === accId) - (a === accId));
+  f.identityId.replaceChildren(...(byAcc.size > 1
+    ? accOrder.map((id) => h("optgroup", { label: "Postfach " + (state.accounts.find((a) => a.id === id)?.name || id) }, ...byAcc.get(id).map(opt)))
+    : state.identities.map(opt)));
   const own = ids.find((i) => accMail && i.email.toLowerCase() === accMail) || ids.find((i) => i.isDefault) || ids[0]
     || state.identities.find((i) => accMail && i.email.toLowerCase() === accMail);
   if (own) f.identityId.value = own.id;

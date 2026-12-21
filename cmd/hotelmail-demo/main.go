@@ -173,6 +173,12 @@ func main() {
 	for _, f := range []string{"INBOX", "Archiv", "Archiv/2023", "Archiv/2024", "Entwürfe", "Gesendet", "Papierkorb", "Spam", "Lieferanten", "Bewerbungen"} {
 		_ = user.Create(f, nil)
 	}
+	// zweites Postfach (Restaurant): Absenderwahl beim Schreiben
+	rest := imapmemserver.NewUser("restaurant", "demo")
+	mem.AddUser(rest)
+	for _, f := range []string{"INBOX", "Entwürfe", "Gesendet", "Papierkorb", "Spam"} {
+		_ = rest.Create(f, nil)
+	}
 	isrv := imapserver.New(&imapserver.Options{
 		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 			return mem.NewSession(), nil, nil
@@ -205,6 +211,17 @@ func main() {
 		cmd.Wait()
 	}
 	c.Close()
+	if rc, err := imapclient.DialInsecure(iln.Addr().String(), nil); err == nil {
+		_ = rc.Login("restaurant", "demo").Wait()
+		raw := strings.ReplaceAll("From: Familie Brandt <brandt@example.org>\nTo: restaurant@seeblick-demo.de\nSubject: Tisch für Samstag\n"+
+			"Date: "+now.Add(-3*time.Hour).Format(time.RFC1123Z)+"\nMessage-ID: <tisch-1@example.org>\nContent-Type: text/plain; charset=utf-8\n\n"+
+			"Guten Tag,\n\nhaben Sie am Samstag um 19 Uhr einen Tisch für 4 Personen frei?\n\nViele Grüße\nFamilie Brandt\n", "\n", "\r\n")
+		cmd := rc.Append("INBOX", int64(len(raw)), &imap.AppendOptions{Time: now.Add(-3 * time.Hour)})
+		io.WriteString(cmd, raw)
+		cmd.Close()
+		cmd.Wait()
+		rc.Close()
+	}
 
 	// SMTP-Server, der Mails nur protokolliert
 	ssrv := smtp.NewServer(smtp.BackendFunc(func(*smtp.Conn) (smtp.Session, error) { return &sinkSession{log: log}, nil }))
@@ -237,6 +254,12 @@ func main() {
 	lenaID, _ := st.CreateUser(ctx, "lena", "Lena Küche", hash, "user")
 	st.UpdateProfile(ctx, lenaID, "Lena Küche", "Küchenchefin", "", "")
 	st.GrantAccountToAll(ctx, acc.ID)
+	racc := &store.Account{Name: "Restaurant", Email: "restaurant@seeblick-demo.de", IMAPHost: ih, IMAPPort: ipn, IMAPSecurity: "none",
+		IMAPUser: "restaurant", IMAPPass: box.Seal("demo"), SMTPHost: sh, SMTPPort: spn, SMTPSecurity: "none"}
+	racc.ID, _ = st.CreateAccount(ctx, racc)
+	st.GrantAccountToAll(ctx, racc.ID)
+	st.SaveIdentity(ctx, &store.Identity{AccountID: racc.ID, Name: "Restaurant Seeblick", Email: "restaurant@seeblick-demo.de", IsDefault: true,
+		SignatureHTML: `<p>Viele Grüße aus der Küche<br>{{name}}</p><p><b>Restaurant Seeblick</b> · Tel. 01234 5678-30</p>`})
 	for _, t := range []store.Template{
 		{Name: "Zimmerangebot", Category: "Reservierung", Subject: "Ihr Angebot für {{anreise}} bis {{abreise}}",
 			Body: "Sehr geehrte/r {{gast}},\n\nvielen Dank für Ihre Anfrage. Gerne bieten wir Ihnen für den Zeitraum vom {{anreise}} bis {{abreise}} folgendes an:\n\n{{zimmerkategorie}} für {{personen}} Personen inkl. Frühstück\nGesamtpreis: {{preis}} EUR\n\nDas Angebot halten wir Ihnen bis zum {{option_bis}} unverbindlich frei.\n\n"},
@@ -261,6 +284,7 @@ func main() {
 	syncer.Interval = 30 * time.Second
 	syncer.Archive, _ = archive.Open(dir, box, st)
 	_ = syncer.SyncAccount(ctx, acc)
+	_ = syncer.SyncAccount(ctx, racc)
 	if hits, _, err := st.Search(ctx, store.ParseQuery("hochzeit"), store.Sort{}, "", 1); err == nil && len(hits) > 0 {
 		key := hits[0].Key()
 		max, _ := st.UserByID(ctx, maxID)
