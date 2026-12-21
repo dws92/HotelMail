@@ -597,10 +597,12 @@ type composeReq struct {
 	ReplyToID  int64  `json:"replyToId"`
 	// SigInline: die Signatur steht im Editor (Marke smtpx.SignatureMark). Fehlt die
 	// Marke dann, hat der Benutzer sie gelöscht – außer bei erzwungener Firmensignatur.
-	SigInline   bool         `json:"sigInline"`
-	Attachments []uploadFile `json:"attachments"`
-	ForwardID   int64        `json:"forwardId"`   // weitergeleitete Mail …
-	ForwardAtts []int        `json:"forwardAtts"` // … und welche ihrer Anhänge mitgehen
+	SigInline bool `json:"sigInline"`
+	// SigIdentityID: Signatur eines anderen erlaubten Absenders (0 = die des Absenders)
+	SigIdentityID int64        `json:"sigIdentityId"`
+	Attachments   []uploadFile `json:"attachments"`
+	ForwardID     int64        `json:"forwardId"`   // weitergeleitete Mail …
+	ForwardAtts   []int        `json:"forwardAtts"` // … und welche ihrer Anhänge mitgehen
 	// Entwurf, aus dem die Mail entsteht: gespeicherter Entwurf von HotelMail
 	// und/oder eine Mail im Ordner „Entwürfe“ (z. B. aus Outlook)
 	DraftID        int64 `json:"draftId"`
@@ -630,6 +632,13 @@ func (s *Server) buildCompose(r *http.Request, req *composeReq, draft bool) (*co
 		Body:          req.Body,
 		SignatureHTML: mailparse.SanitizeSignature(s.expandSig(r.Context(), s.signatureOf(r.Context(), ident), u)),
 		IsDraft:       draft,
+	}
+	if req.SigIdentityID > 0 && req.SigIdentityID != ident.ID {
+		other, err := s.st.Identity(r.Context(), req.SigIdentityID)
+		if err != nil || !s.identityAllowed(r, other) {
+			return nil, errors.New("Signatur nicht erlaubt")
+		}
+		d.SignatureHTML = mailparse.SanitizeSignature(s.expandSig(r.Context(), s.signatureOf(r.Context(), other), u))
 	}
 	if strings.TrimSpace(req.HTML) != "" {
 		d.HTML = mailparse.SanitizeCompose(req.HTML)

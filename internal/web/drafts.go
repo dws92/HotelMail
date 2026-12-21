@@ -32,6 +32,7 @@ type draftData struct {
 	Subject     string       `json:"subject"`
 	HTML        string       `json:"html"` // bereinigt, Signaturstelle als smtpx.SignatureMark
 	ReplyToID   int64        `json:"replyToId"`
+	SigIdentity int64        `json:"sigIdentityId,omitempty"`
 	Attachments []uploadFile `json:"attachments"`
 }
 
@@ -52,6 +53,7 @@ type draftOut struct {
 	Subject        string      `json:"subject"`
 	HTML           string      `json:"html"`
 	ReplyToID      int64       `json:"replyToId"`
+	SigIdentityID  int64       `json:"sigIdentityId"`
 	Attachments    []draftFile `json:"attachments"`
 	Mark           string      `json:"mark"`
 }
@@ -93,7 +95,7 @@ func (s *Server) handleSaveDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := draftData{IdentityID: c.ident.ID, To: req.To, Cc: req.Cc, Bcc: req.Bcc, Subject: req.Subject,
-		HTML: c.d.HTML, ReplyToID: req.ReplyToID}
+		HTML: c.d.HTML, ReplyToID: req.ReplyToID, SigIdentity: req.SigIdentityID}
 	if c.d.SignatureHTML == "" {
 		data.HTML = strings.ReplaceAll(data.HTML, smtpx.SignatureMark, "") // Signatur bewusst entfernt
 	}
@@ -145,7 +147,7 @@ func (s *Server) handleOpenDraft(w http.ResponseWriter, r *http.Request) {
 		var data draftData
 		if err := json.Unmarshal([]byte(d.Data), &data); err == nil && d.Data != "" {
 			out.DraftID, out.IdentityID, out.To, out.Cc, out.Bcc = d.ID, data.IdentityID, data.To, data.Cc, data.Bcc
-			out.Subject, out.HTML, out.ReplyToID = data.Subject, data.HTML, data.ReplyToID
+			out.Subject, out.HTML, out.ReplyToID, out.SigIdentityID = data.Subject, data.HTML, data.ReplyToID, data.SigIdentity
 			for _, a := range data.Attachments {
 				out.Attachments = append(out.Attachments, draftFile{Name: a.Name, Size: base64.StdEncoding.DecodedLen(len(a.Data)) - strings.Count(a.Data, "="), Data: a.Data})
 			}

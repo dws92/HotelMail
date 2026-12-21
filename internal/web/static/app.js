@@ -577,17 +577,20 @@ function onContext(el, fn) {
 const ctxItem = (label, fn, opt = {}) => ({ label, fn, ...opt });
 const ctxSep = { sep: true };
 
-function showCtxMenu(items, x, y, title) {
+function showCtxMenu(items, x, y, title, keepFocus) {
   hideFolderMenu();
   items = items.filter(Boolean);
   if (!items.some((i) => !i.sep)) return;
   const m = h("div", { id: "folder-menu", class: "menu-pop ctx-menu", role: "menu" });
+  // Klicks im Menü nehmen dem Editor nicht den Fokus (Markierung bleibt erhalten)
+  m.addEventListener("mousedown", (e) => e.preventDefault());
   const render = (list, head, back) => {
     const els = [];
     if (head) els.push(h("div", { class: "ctx-head" }, head));
     if (back) els.push(h("button", { type: "button", class: "ctx-back", onclick: (e) => { e.stopPropagation(); render(...back); } }, "‹ Zurück"));
     let lastSep = true;
     for (const it of list) {
+      if (it.head) { els.push(h("div", { class: "ctx-group" }, it.head)); lastSep = true; continue; }
       if (it.sep) { if (!lastSep) els.push(h("div", { class: "menu-sep" })); lastSep = true; continue; }
       lastSep = false;
       els.push(h("button", {
@@ -601,14 +604,16 @@ function showCtxMenu(items, x, y, title) {
     }
     m.replaceChildren(...els);
     place();
-    m.querySelector("button")?.focus();
+    if (!keepFocus) m.querySelector("button")?.focus();
   };
   const place = () => {
     const r = m.getBoundingClientRect();
     m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
     m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px";
   };
-  document.body.append(m);
+  // in einem offenen Dialog (z. B. Schreibfenster) muss das Menü in dessen oberer Ebene liegen
+  const modal = [...document.querySelectorAll("dialog[open]")].filter((d) => d.matches(":modal")).pop();
+  (modal || document.body).append(m);
   render(items, title || "", null);
 }
 
@@ -1893,7 +1898,54 @@ function makeRichEditor(wrap) {
   }
   ed.addEventListener("pathChange", updateState);
 
-  return {
+  // Kontextmenü im Text: Formatierung und Link (bei Markierung), Ausschneiden/Kopieren/Einfügen.
+  // Mit gedrückter Umschalttaste erscheint das Menü des Browsers (z. B. für die Rechtschreibung).
+  const self = {};
+  area.addEventListener("contextmenu", async (e) => {
+    if (e.shiftKey || area.contentEditable === "false") return;
+    e.preventDefault();
+    const x = e.clientX, y = e.clientY;
+    const range = ed.getSelection();
+    const sel = !range.collapsed;
+    const node = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const inLink = !!node?.closest("a");
+    const fmt = (label, name, tag) => ctxItem(label, () => { actions[name](); updateState(); ed.focus(); }, { checked: tag && ed.hasFormat(tag) });
+    const clip = navigator.clipboard;
+    const items = [
+      sel ? fmt("Fett", "bold", "B") : null,
+      sel ? fmt("Kursiv", "italic", "I") : null,
+      sel ? fmt("Unterstrichen", "underline", "U") : null,
+      sel ? fmt("Durchgestrichen", "strike", "S") : null,
+      sel ? ctxItem("Weitere Formatierung …", null, { sub: [
+        fmt("Hochgestellt", "sup", "SUP"), fmt("Tiefgestellt", "sub", "SUB"), ctxSep,
+        ctxItem("Schriftgröße: klein", () => { ed.setFontSize("10pt"); ed.focus(); }),
+        ctxItem("Schriftgröße: normal", () => { ed.setFontSize(null); ed.focus(); }),
+        ctxItem("Schriftgröße: groß", () => { ed.setFontSize("14pt"); ed.focus(); }),
+        ctxSep,
+        ctxItem("Textfarbe Rot", () => { ed.setTextColor("#c00000"); ed.focus(); }),
+        ctxItem("Textfarbe Blau", () => { ed.setTextColor("#1f4e79"); ed.focus(); }),
+        ctxItem("Gelb hervorheben", () => { ed.setHighlightColor("#ffff00"); ed.focus(); }),
+        ctxSep,
+        fmt("Aufzählung", "ul"), fmt("Nummerierung", "ol")] }) : null,
+      sel || inLink ? ctxItem(inLink ? "Link bearbeiten …" : "Link setzen …", () => insertLink()) : null,
+      inLink ? ctxItem("Link entfernen", () => { ed.removeLink(); ed.focus(); }) : null,
+      sel ? fmt("Formatierung entfernen", "clear") : null,
+      ctxSep,
+      sel ? ctxItem("Ausschneiden", () => { ed.focus(); document.execCommand("cut"); }) : null,
+      sel ? ctxItem("Kopieren", () => { ed.focus(); document.execCommand("copy"); }) : null,
+      clip?.readText ? ctxItem("Einfügen (als Text)", async () => {
+        try { const t = await clip.readText(); ed.focus(); ed.insertPlainText(t, false); }
+        catch (_) { alert("Einfügen bitte mit Strg+V – der Browser erlaubt den Zugriff auf die Zwischenablage hier nicht."); }
+      }) : null,
+      ctxItem("Alles markieren", () => { ed.focus(); const r = document.createRange(); r.selectNodeContents(area); ed.setSelection(r); }),
+      ...(self.ctxExtra ? await self.ctxExtra() : []),
+      ctxSep,
+      ctxItem("Rechtschreibung: Umschalt + rechte Maustaste", () => {}, { cls: "ctx-hint" }),
+    ];
+    showCtxMenu(items, x, y, sel ? "Markierung" : "", true);
+  });
+
+  return Object.assign(self, {
     editor: ed,
     setHTML(html) { ed.setHTML(html || "<div><br></div>"); closePops(); },
     getHTML: () => ed.getHTML(),
@@ -1904,7 +1956,7 @@ function makeRichEditor(wrap) {
     root: () => area,
     toolbar: bar,
     setReadOnly(ro) { area.contentEditable = ro ? "false" : "true"; bar.hidden = ro; },
-  };
+  });
 }
 
 // Klartext → Editor-HTML (eine Zeile = ein Absatz)
@@ -1982,6 +2034,7 @@ async function openCompose(mode, prefill) {
   const f = $("#compose-form");
   f.reset();
   composeReplyTo = 0;
+  composeSigIdent = 0;
   composeFiles = [];
   composeFwd = null;
   attachHintOff = false;
@@ -2078,6 +2131,7 @@ function restoreDraft(d) {
   if (d.cc || d.bcc) showCc(true);
   f.subject.value = d.subject || "";
   composeReplyTo = d.replyToId || 0;
+  composeSigIdent = d.sigIdentityId || 0;
   composeFiles = (d.attachments || []).map((a) => ({ name: a.name, size: a.size, data: a.data }));
   // Signaturstelle wiederherstellen (template: Bilder werden dabei nicht geladen)
   const t = document.createElement("template");
@@ -2096,6 +2150,7 @@ function composePayload() {
   return {
     identityId: +f.identityId.value, to: f.to.value, cc: f.cc.value, bcc: f.bcc.value,
     subject: f.subject.value, body: composeEd.text(), html: composeSendHTML(), replyToId: composeReplyTo, sigInline: true,
+    sigIdentityId: composeSigIdent,
     attachments: composeFiles.map((x) => ({ name: x.name, data: x.data })),
     forwardId: composeFwd?.id || 0, forwardAtts: (composeFwd?.atts || []).filter((a) => a.on).map((a) => a.index),
     draftId: composeDraftId, draftMessageId: composeDraftMsg,
@@ -2185,9 +2240,11 @@ async function signatureHTML(identId) {
   return sigCache.get(identId);
 }
 
+let composeSigIdent = 0; // 0 = Signatur des Absenders, sonst die eines anderen Absenders
+
 async function placeSignature() {
   const root = composeEd.root();
-  const id = +$("#compose-form").identityId.value;
+  const id = composeSigIdent || +$("#compose-form").identityId.value;
   const html = id ? await signatureHTML(id) : "";
   const slot = root.querySelector(".hm-sig, .hm-sig-slot");
   if (!slot) return;
@@ -2318,7 +2375,76 @@ $("#compose-cancel").addEventListener("click", async () => {
   } else if ((composeOwnText().trim().length > 20 || composeFiles.length) && !confirm("Entwurf verwerfen?")) return;
   $("#compose").close();
 });
-$("#compose-form").identityId.addEventListener("change", placeSignature);
+$("#compose-form").identityId.addEventListener("change", () => { composeSigIdent = 0; placeSignature(); });
+
+// Signatur wechseln (Rechtsklick im Text oder auf die Signatur)
+async function switchSignature(identId) {
+  const root = composeEd.root();
+  const html = identId === -1 ? "" : await signatureHTML(identId);
+  let el = root.querySelector(".hm-sig, .hm-sig-slot");
+  if (!el) { // Signatur war entfernt: an der Schreibmarke bzw. vor dem Zitat einsetzen
+    const quote = root.querySelector(".hm-quote-head, .hm-fwd-head");
+    el = document.createRange().createContextualFragment(SIG_SLOT).firstChild;
+    quote ? quote.before(el) : root.append(el);
+  }
+  if (identId === -1) { el.replaceWith(h("div", {}, h("br"))); composeDirty = true; return; }
+  composeSigIdent = identId === +$("#compose-form").identityId.value ? 0 : identId;
+  const sig = h("div", { class: "hm-sig", contenteditable: "false", title: "Signatur – wird beim Senden eingesetzt" });
+  sig.innerHTML = html;
+  el.replaceWith(sig);
+  composeDirty = true;
+}
+
+// Signaturen zur Auswahl: alle erlaubten Absender, gleiche Signaturen nur einmal
+async function signatureChoices() {
+  const cur = composeSigIdent || +$("#compose-form").identityId.value;
+  const list = await Promise.all(state.identities.map(async (i) => ({ i, html: await signatureHTML(i.id) })));
+  const seen = new Map();
+  for (const x of list) {
+    if (!x.html) continue;
+    if (!seen.has(x.html) || x.i.id === cur) seen.set(x.html, x);
+  }
+  return { cur, list: [...seen.values()] };
+}
+
+async function signatureMenuItems() {
+  const { cur, list } = await signatureChoices();
+  const hasSig = !!composeEd.root().querySelector(".hm-sig");
+  const label = (i) => `${i.name} <${i.email}>`;
+  const items = list.map((x) => ctxItem(label(x.i), () => switchSignature(x.i.id),
+    { checked: hasSig && list.find((y) => y.i.id === cur)?.html === x.html }));
+  if (hasSig) items.push(ctxSep, ctxItem("Signatur entfernen", () => switchSignature(-1)));
+  return items;
+}
+
+composeEd.root().addEventListener("contextmenu", async (e) => {
+  if (!e.target.closest?.(".hm-sig") || e.shiftKey) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const items = await signatureMenuItems();
+  showCtxMenu(items.length ? items : [ctxItem("Keine weiteren Signaturen", () => {})], e.clientX, e.clientY, "Andere Signatur wählen");
+}, true);
+
+// Zusätzliche Einträge im Kontextmenü des Antwortfensters: Vorlagen und Signatur
+composeEd.ctxExtra = async () => {
+  const groups = new Map();
+  for (const t of state.templates || []) {
+    const c = t.category || "Allgemein";
+    if (!groups.has(c)) groups.set(c, []);
+    groups.get(c).push(t);
+  }
+  const tpl = [];
+  for (const [c, ts] of groups) {
+    if (groups.size > 1) tpl.push({ head: c });
+    for (const t of ts) tpl.push(ctxItem(t.name + (t.shared ? "" : " (nur für mich)"), () => insertTemplate(t.id)));
+  }
+  const sig = await signatureMenuItems();
+  return [
+    ctxSep,
+    tpl.length ? ctxItem("Vorlage einfügen …", null, { sub: tpl }) : null,
+    sig.length ? ctxItem("Signatur …", null, { sub: sig }) : null,
+  ];
+};
 $("#compose").addEventListener("close", stopPresence);
 $("#compose-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -5025,3 +5151,13 @@ setInterval(async () => {
 }, 60000);
 
 start().catch((err) => { if (!(err instanceof ApiError)) status(err.message, true); });
+
+// Rechte Maustaste: nur dort, wo HotelMail ein eigenes Menü hat (Ordner, Mails, Text beim
+// Schreiben). Sonst kein Browser-Menü – außer in Eingabefeldern (Kopieren/Einfügen) und
+// mit gedrückter Umschalttaste. Der Mailtext liegt in einem eigenen Rahmen und ist ausgenommen.
+document.addEventListener("contextmenu", (e) => {
+  if (e.defaultPrevented || e.shiftKey) return;
+  if (e.target.closest?.("input, textarea, select")) return;
+  e.preventDefault();
+  hideFolderMenu();
+});

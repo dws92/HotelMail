@@ -24,6 +24,14 @@ Millisekunden antwortet.
   damit auch in Outlook und auf dem Handy. Gelöscht werden nur leere Ordner ohne Unterordner; Posteingang und
   Systemordner (Gesendet, Entwürfe, Papierkorb, Spam) lassen sich weder umbenennen noch löschen. Ordner in
   Firmenpostfächern verwalten Administratoren, eigene Postfächer ihr Besitzer; „Alle als gelesen“ darf jeder.
+- **Menü im Nachrichtenfeld** (rechte Maustaste beim Schreiben): mit markiertem Text **Fett**, **Kursiv**,
+  **Unterstrichen**, Durchgestrichen, weitere Formatierung (hoch-/tiefgestellt, Schriftgröße, Farben, Listen),
+  **Link setzen/bearbeiten/entfernen** und Formatierung entfernen; außerdem Ausschneiden, Kopieren, Einfügen als
+  reiner Text, **Vorlage einfügen** (nach Kategorien) und **Signatur** wählen. Rechtsklick **auf die Signatur**
+  schlägt die anderen Signaturen vor (z. B. Rezeption statt Bankett) oder entfernt sie; die gewählte Signatur
+  wird beim Senden eingesetzt und bleibt im Entwurf erhalten, der Absender ändert sich dadurch nicht.
+- Außerhalb dieser Menüs ist die rechte Maustaste abgeschaltet. Eingabefelder behalten das normale Menü des
+  Browsers; **Umschalt + rechte Maustaste** öffnet es überall (z. B. für die Rechtschreibkorrektur).
 - **Antwortadresse (Reply-To)**: Gibt eine Mail eine eigene Antwortadresse an (z. B. Anfragen über
   Buchungsportale oder Kontaktformulare der Webseite), geht „Antworten“ – wie in Outlook und Thunderbird –
   an diese Adresse. Die Anzeige zeigt sie als „Antwort an“, das Antwortfenster weist darauf hin und bietet

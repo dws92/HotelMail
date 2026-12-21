@@ -713,3 +713,5 @@ a.btn:hover { background: var(--hover); }
 .ctx-head { padding: 6px 14px 4px; font-size: .8em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .ctx-back { color: var(--muted) !important; }
 @media (pointer: coarse) { .ctx-menu button { padding: 11px 16px; } }
+.ctx-group { padding: 6px 14px 2px; font-size: .75em; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.ctx-menu button.ctx-hint { font-size: .8em; color: var(--muted); cursor: default; }

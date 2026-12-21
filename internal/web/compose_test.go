@@ -153,3 +153,28 @@ func mustUser(t *testing.T, e *testEnv, name string) int64 {
 	}
 	return u.ID
 }
+
+func TestSignatureOfOtherSender(t *testing.T) {
+	e := newEnv(t)
+	c := e.client(t)
+	c.loginAs("anna")
+	acc := strconv.FormatInt(e.accID, 10)
+	var a, b store.Identity
+	c.json("POST", "/api/identities", `{"accountId":`+acc+`,"name":"Hotel","email":"info@hotel.de","signatureHtml":"<p>Rezeption Seeblick</p>"}`, &a)
+	c.json("POST", "/api/identities", `{"accountId":`+acc+`,"name":"Bankett","email":"bankett@hotel.de","signatureHtml":"<p>Bankettabteilung Seeblick</p>"}`, &b)
+	html := `<div>Hallo</div><div>[[hm-signatur]]</div>`
+	if code := c.json("POST", "/api/send", fmt.Sprintf(`{"identityId":%d,"sigIdentityId":%d,"to":"gast@example.org","subject":"x","html":%q,"sigInline":true}`, a.ID, b.ID, html), nil); code != 200 {
+		t.Fatalf("senden: %d", code)
+	}
+	raw := string(e.sink.Last().Data)
+	if !strings.Contains(raw, "Bankettabteilung") || strings.Contains(raw, "Rezeption Seeblick") || !strings.Contains(raw, "info@hotel.de") {
+		t.Fatalf("falsche Signatur oder Absender:\n%s", raw)
+	}
+	e.addUser(t, "max", "Max", "user")
+	m := e.client(t)
+	m.loginAs("max")
+	// unbekannte Identität als Signatur: abgelehnt
+	if code := m.json("POST", "/api/send", fmt.Sprintf(`{"identityId":%d,"sigIdentityId":999999,"to":"gast@example.org","subject":"x","html":%q,"sigInline":true}`, a.ID, html), nil); code != 400 {
+		t.Errorf("unbekannte Signatur angenommen: %d", code)
+	}
+}
