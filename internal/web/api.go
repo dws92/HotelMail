@@ -599,10 +599,13 @@ type composeReq struct {
 	// Marke dann, hat der Benutzer sie gelöscht – außer bei erzwungener Firmensignatur.
 	SigInline bool `json:"sigInline"`
 	// SigIdentityID: Signatur eines anderen erlaubten Absenders (0 = die des Absenders)
-	SigIdentityID int64        `json:"sigIdentityId"`
-	Attachments   []uploadFile `json:"attachments"`
-	ForwardID     int64        `json:"forwardId"`   // weitergeleitete Mail …
-	ForwardAtts   []int        `json:"forwardAtts"` // … und welche ihrer Anhänge mitgehen
+	SigIdentityID int64 `json:"sigIdentityId"`
+	// SigHTML: die Signatur, wie sie im Text steht (vom Benutzer geändert);
+	// leer = unverändert. Bei erzwungener Firmensignatur ignoriert.
+	SigHTML     string       `json:"sigHtml"`
+	Attachments []uploadFile `json:"attachments"`
+	ForwardID   int64        `json:"forwardId"`   // weitergeleitete Mail …
+	ForwardAtts []int        `json:"forwardAtts"` // … und welche ihrer Anhänge mitgehen
 	// Entwurf, aus dem die Mail entsteht: gespeicherter Entwurf von HotelMail
 	// und/oder eine Mail im Ordner „Entwürfe“ (z. B. aus Outlook)
 	DraftID        int64 `json:"draftId"`
@@ -644,8 +647,12 @@ func (s *Server) buildCompose(r *http.Request, req *composeReq, draft bool) (*co
 		d.HTML = mailparse.SanitizeCompose(req.HTML)
 		d.Body = mailparse.ComposeText(d.HTML)
 	}
-	if req.SigInline && !strings.Contains(d.HTML, smtpx.SignatureMark) && s.st.Setting(r.Context(), SettingSignatureForce) != "1" {
-		d.SignatureHTML = "" // im Editor entfernt
+	if req.SigInline && s.st.Setting(r.Context(), SettingSignatureForce) != "1" {
+		if !strings.Contains(d.HTML, smtpx.SignatureMark) {
+			d.SignatureHTML = "" // im Editor entfernt
+		} else if strings.TrimSpace(req.SigHTML) != "" {
+			d.SignatureHTML = mailparse.SanitizeSignature(req.SigHTML) // im Text geändert
+		}
 	}
 	files, err := s.sendFiles(r, req.Attachments, req.ForwardID, req.ForwardAtts)
 	if err != nil {
@@ -843,7 +850,8 @@ func (s *Server) handleIdentitySignature(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	html := mailparse.SanitizeSignature(s.expandSig(r.Context(), s.signatureOf(r.Context(), ident), userFrom(r)))
-	writeJSON(w, map[string]any{"html": html, "mark": smtpx.SignatureMark})
+	// locked: Firmensignatur ist erzwungen und im Text nicht änderbar
+	writeJSON(w, map[string]any{"html": html, "mark": smtpx.SignatureMark, "locked": s.st.Setting(r.Context(), SettingSignatureForce) == "1"})
 }
 
 func (s *Server) handleSaveIdentity(w http.ResponseWriter, r *http.Request) {

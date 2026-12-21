@@ -178,3 +178,51 @@ func TestSignatureOfOtherSender(t *testing.T) {
 		t.Errorf("unbekannte Signatur angenommen: %d", code)
 	}
 }
+
+func TestSignatureEditedInText(t *testing.T) {
+	e := newEnv(t)
+	c := e.client(t)
+	c.loginAs("anna")
+	acc := strconv.FormatInt(e.accID, 10)
+	var a store.Identity
+	c.json("POST", "/api/identities", `{"accountId":`+acc+`,"name":"Hotel","email":"info@hotel.de","signatureHtml":"<p>Rezeption Seeblick</p>"}`, &a)
+	html := `<div>Hallo</div><div>[[hm-signatur]]</div>`
+	send := func(sig string) (int, string) {
+		code := c.json("POST", "/api/send", fmt.Sprintf(`{"identityId":%d,"to":"gast@example.org","subject":"x","html":%q,"sigInline":true,"sigHtml":%q}`, a.ID, html, sig), nil)
+		return code, string(e.sink.Last().Data)
+	}
+	code, raw := send(`<p>Rezeption Seeblick – heute Frau Lange</p><script>alert(1)</script>`)
+	if code != 200 || !strings.Contains(raw, "heute Frau Lange") || strings.Contains(raw, "<script") {
+		t.Fatalf("geänderte Signatur fehlt oder unbereinigt (%d):\n%s", code, raw)
+	}
+	// Entwurf behält die geänderte Signatur
+	if code := c.json("POST", "/api/drafts", fmt.Sprintf(`{"identityId":%d,"to":"","subject":"E","html":%q,"sigInline":true,"sigHtml":"<p>Nur im Entwurf</p>"}`, a.ID, html), nil); code != 200 {
+		t.Fatalf("Entwurf: %d", code)
+	}
+	e.resync(t)
+	list := messagesIn(t, e, "Entwürfe")
+	if len(list) != 1 {
+		t.Fatalf("Entwürfe: %d", len(list))
+	}
+	var out struct {
+		SigHTML string `json:"sigHtml"`
+	}
+	c.json("GET", fmt.Sprintf("/api/messages/%d/draft", list[0].ID), "", &out)
+	if !strings.Contains(out.SigHTML, "Nur im Entwurf") {
+		t.Errorf("Entwurf ohne geänderte Signatur: %q", out.SigHTML)
+	}
+	// erzwungene Firmensignatur: Änderungen im Text zählen nicht
+	if code := c.json("POST", "/api/admin/signature", `{"html":"<p>Firmensignatur Pflicht</p>","force":true}`, nil); code != 200 {
+		t.Fatalf("Firmensignatur: %d", code)
+	}
+	var info struct {
+		Locked bool `json:"locked"`
+	}
+	c.json("GET", fmt.Sprintf("/api/identities/%d/signature", a.ID), "", &info)
+	if !info.Locked {
+		t.Error("erzwungene Signatur nicht als gesperrt gemeldet")
+	}
+	if _, raw = send(`<p>Eigene Signatur</p>`); strings.Contains(raw, "Eigene Signatur") || !strings.Contains(raw, "Firmensignatur Pflicht") {
+		t.Errorf("erzwungene Signatur umgangen:\n%s", raw)
+	}
+}

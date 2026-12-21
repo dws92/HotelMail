@@ -33,6 +33,7 @@ type draftData struct {
 	HTML        string       `json:"html"` // bereinigt, Signaturstelle als smtpx.SignatureMark
 	ReplyToID   int64        `json:"replyToId"`
 	SigIdentity int64        `json:"sigIdentityId,omitempty"`
+	SigHTML     string       `json:"sigHtml,omitempty"` // im Text geänderte Signatur
 	Attachments []uploadFile `json:"attachments"`
 }
 
@@ -54,6 +55,7 @@ type draftOut struct {
 	HTML           string      `json:"html"`
 	ReplyToID      int64       `json:"replyToId"`
 	SigIdentityID  int64       `json:"sigIdentityId"`
+	SigHTML        string      `json:"sigHtml,omitempty"`
 	Attachments    []draftFile `json:"attachments"`
 	Mark           string      `json:"mark"`
 }
@@ -98,6 +100,8 @@ func (s *Server) handleSaveDraft(w http.ResponseWriter, r *http.Request) {
 		HTML: c.d.HTML, ReplyToID: req.ReplyToID, SigIdentity: req.SigIdentityID}
 	if c.d.SignatureHTML == "" {
 		data.HTML = strings.ReplaceAll(data.HTML, smtpx.SignatureMark, "") // Signatur bewusst entfernt
+	} else if strings.TrimSpace(req.SigHTML) != "" && s.st.Setting(r.Context(), SettingSignatureForce) != "1" {
+		data.SigHTML = c.d.SignatureHTML
 	}
 	// Weitergeleitete Anhänge gehen in den Entwurf über – er braucht die Originalmail dann nicht mehr
 	for _, f := range c.files {
@@ -148,6 +152,7 @@ func (s *Server) handleOpenDraft(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal([]byte(d.Data), &data); err == nil && d.Data != "" {
 			out.DraftID, out.IdentityID, out.To, out.Cc, out.Bcc = d.ID, data.IdentityID, data.To, data.Cc, data.Bcc
 			out.Subject, out.HTML, out.ReplyToID, out.SigIdentityID = data.Subject, data.HTML, data.ReplyToID, data.SigIdentity
+			out.SigHTML = data.SigHTML
 			for _, a := range data.Attachments {
 				out.Attachments = append(out.Attachments, draftFile{Name: a.Name, Size: base64.StdEncoding.DecodedLen(len(a.Data)) - strings.Count(a.Data, "="), Data: a.Data})
 			}

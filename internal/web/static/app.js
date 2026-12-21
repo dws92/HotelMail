@@ -726,7 +726,13 @@ function searchFor(q) {
 }
 function hideFolderMenu() { document.getElementById("folder-menu")?.remove(); }
 document.addEventListener("click", (e) => { if (!e.target.closest("#folder-menu")) hideFolderMenu(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideFolderMenu(); });
+// Escape schließt nur das Menü – nicht zusätzlich ein offenes Fenster (z. B. Neue E-Mail)
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !document.getElementById("folder-menu")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  hideFolderMenu();
+}, true);
 window.addEventListener("blur", hideFolderMenu);
 
 async function foldersChanged(accId) {
@@ -2035,6 +2041,7 @@ async function openCompose(mode, prefill) {
   f.reset();
   composeReplyTo = 0;
   composeSigIdent = 0;
+  composeSigDraft = "";
   composeFiles = [];
   composeFwd = null;
   attachHintOff = false;
@@ -2132,6 +2139,7 @@ function restoreDraft(d) {
   f.subject.value = d.subject || "";
   composeReplyTo = d.replyToId || 0;
   composeSigIdent = d.sigIdentityId || 0;
+  composeSigDraft = d.sigHtml || "";
   composeFiles = (d.attachments || []).map((a) => ({ name: a.name, size: a.size, data: a.data }));
   // Signaturstelle wiederherstellen (template: Bilder werden dabei nicht geladen)
   const t = document.createElement("template");
@@ -2150,7 +2158,7 @@ function composePayload() {
   return {
     identityId: +f.identityId.value, to: f.to.value, cc: f.cc.value, bcc: f.bcc.value,
     subject: f.subject.value, body: composeEd.text(), html: composeSendHTML(), replyToId: composeReplyTo, sigInline: true,
-    sigIdentityId: composeSigIdent,
+    sigIdentityId: composeSigIdent, sigHtml: composeSigHTML(),
     attachments: composeFiles.map((x) => ({ name: x.name, data: x.data })),
     forwardId: composeFwd?.id || 0, forwardAtts: (composeFwd?.atts || []).filter((a) => a.on).map((a) => a.index),
     draftId: composeDraftId, draftMessageId: composeDraftMsg,
@@ -2229,37 +2237,59 @@ $("#compose").addEventListener("cancel", async (e) => {
 });
 
 // --- Signatur im Text (wie Outlook) ----------------------------------------------------
-// Die Signatur steht zwischen eigenem Text und Zitat. Sie ist im Editor nicht änderbar,
-// kann aber gelöscht werden; beim Senden setzt der Server sie an dieser Stelle ein.
+// Die Signatur steht zwischen eigenem Text und Zitat und lässt sich dort ändern
+// (wie in Outlook). Beim Senden prüft der Server sie und setzt sie an dieser Stelle
+// ein. Eine erzwungene Firmensignatur ist im Text nicht änderbar.
 const SIG_SLOT = '<div class="hm-sig-slot"><br></div>';
 const sigCache = new Map();
-async function signatureHTML(identId) {
+function signatureInfo(identId) {
   if (!sigCache.has(identId)) {
-    sigCache.set(identId, api("GET", `/api/identities/${identId}/signature`).then((r) => r.html || "").catch(() => ""));
+    sigCache.set(identId, api("GET", `/api/identities/${identId}/signature`)
+      .then((r) => ({ html: r.html || "", locked: !!r.locked })).catch(() => ({ html: "", locked: false })));
   }
   return sigCache.get(identId);
 }
+async function signatureHTML(identId) {
+  return (await signatureInfo(identId)).html;
+}
 
 let composeSigIdent = 0; // 0 = Signatur des Absenders, sonst die eines anderen Absenders
+let composeSigDraft = ""; // im Entwurf gespeicherte, geänderte Signatur
+
+function sigBlock(html, locked) {
+  const sig = h("div", locked
+    ? { class: "hm-sig", contenteditable: "false", title: "Firmensignatur – wird beim Senden eingesetzt" }
+    : { class: "hm-sig", title: "Signatur – im Text änderbar, Rechtsklick: andere Signatur" });
+  // vom Server bereinigt (gleiche Regeln wie beim Versand)
+  sig.innerHTML = html;
+  return sig;
+}
 
 async function placeSignature() {
   const root = composeEd.root();
   const id = composeSigIdent || +$("#compose-form").identityId.value;
-  const html = id ? await signatureHTML(id) : "";
+  const info = id ? await signatureInfo(id) : { html: "", locked: false };
+  const html = (!info.locked && composeSigDraft) || info.html;
+  composeSigDraft = "";
   const slot = root.querySelector(".hm-sig, .hm-sig-slot");
   if (!slot) return;
   if (!html) { slot.replaceWith(h("div", {}, h("br"))); return; }
-  const sig = h("div", { class: "hm-sig", contenteditable: "false", title: "Signatur – wird beim Senden eingesetzt" });
-  // vom Server bereinigt (gleiche Regeln wie beim Versand)
-  sig.innerHTML = html;
-  slot.replaceWith(sig);
+  slot.replaceWith(sigBlock(html, info.locked));
 }
 
-// Klick auf die Signatur: Schreibmarke ans Ende der Zeile davor – sonst landen
-// Tastendrücke im nicht änderbaren Block und gehen verloren
+// Geänderte Signatur zum Senden (leer = nicht änderbar). Teilt man die Signatur
+// mit Enter, kann sie in mehreren Blöcken stehen.
+function composeSigHTML() {
+  const sigs = [...composeEd.root().querySelectorAll(".hm-sig")];
+  if (!sigs.length || !sigs[0].isContentEditable) return "";
+  return sigs.map((x) => x.innerHTML).join("");
+}
+
+// Klick auf eine nicht änderbare Signatur: Schreibmarke ans Ende der Zeile davor –
+// sonst landen Tastendrücke im gesperrten Block und gehen verloren
 composeEd.root().addEventListener("click", (e) => {
   const sig = e.target.closest?.(".hm-sig");
-  if (!sig) return;
+  if (!sig || sig.isContentEditable) return;
   let prev = sig.previousElementSibling;
   if (!prev) { prev = h("div", {}, h("br")); sig.before(prev); }
   const r = document.createRange();
@@ -2273,7 +2303,12 @@ composeEd.root().addEventListener("click", (e) => {
 function composeSendHTML() {
   const root = composeEd.root().cloneNode(true);
   root.querySelector(".squire-image-resize-container")?.remove();
-  root.querySelector(".hm-sig")?.replaceWith(Object.assign(document.createElement("div"), { textContent: "[[hm-signatur]]" }));
+  const sigs = [...root.querySelectorAll(".hm-sig")];
+  // ganz geleert = entfernt
+  const empty = sigs.length && !sigs.some((x) => x.textContent.trim() || x.querySelector("img"));
+  sigs.slice(1).forEach((x) => x.remove());
+  if (empty) sigs[0].replaceWith(h("div", {}, h("br")));
+  else sigs[0]?.replaceWith(Object.assign(document.createElement("div"), { textContent: "[[hm-signatur]]" }));
   root.querySelector(".hm-sig-slot")?.remove();
   return root.innerHTML;
 }
@@ -2380,7 +2415,8 @@ $("#compose-form").identityId.addEventListener("change", () => { composeSigIdent
 // Signatur wechseln (Rechtsklick im Text oder auf die Signatur)
 async function switchSignature(identId) {
   const root = composeEd.root();
-  const html = identId === -1 ? "" : await signatureHTML(identId);
+  const info = identId === -1 ? { html: "", locked: false } : await signatureInfo(identId);
+  const html = info.html;
   let el = root.querySelector(".hm-sig, .hm-sig-slot");
   if (!el) { // Signatur war entfernt: an der Schreibmarke bzw. vor dem Zitat einsetzen
     const quote = root.querySelector(".hm-quote-head, .hm-fwd-head");
@@ -2389,9 +2425,7 @@ async function switchSignature(identId) {
   }
   if (identId === -1) { el.replaceWith(h("div", {}, h("br"))); composeDirty = true; return; }
   composeSigIdent = identId === +$("#compose-form").identityId.value ? 0 : identId;
-  const sig = h("div", { class: "hm-sig", contenteditable: "false", title: "Signatur – wird beim Senden eingesetzt" });
-  sig.innerHTML = html;
-  el.replaceWith(sig);
+  el.replaceWith(sigBlock(html, info.locked));
   composeDirty = true;
 }
 
@@ -2418,7 +2452,11 @@ async function signatureMenuItems() {
 }
 
 composeEd.root().addEventListener("contextmenu", async (e) => {
-  if (!e.target.closest?.(".hm-sig") || e.shiftKey) return;
+  const sig = e.target.closest?.(".hm-sig");
+  if (!sig || e.shiftKey) return;
+  // markierter Text in der Signatur: normales Menü (Formatierung, Link …)
+  const sel = getSelection();
+  if (!sel.isCollapsed && sig.contains(sel.anchorNode)) return;
   e.preventDefault();
   e.stopImmediatePropagation();
   const items = await signatureMenuItems();

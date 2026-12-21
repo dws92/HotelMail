@@ -28,7 +28,8 @@ Millisekunden antwortet.
   **Unterstrichen**, Durchgestrichen, weitere Formatierung (hoch-/tiefgestellt, Schriftgröße, Farben, Listen),
   **Link setzen/bearbeiten/entfernen** und Formatierung entfernen; außerdem Ausschneiden, Kopieren, Einfügen als
   reiner Text, **Vorlage einfügen** (nach Kategorien) und **Signatur** wählen. Rechtsklick **auf die Signatur**
-  schlägt die anderen Signaturen vor (z. B. Rezeption statt Bankett) oder entfernt sie; die gewählte Signatur
+  (ohne Markierung) schlägt die anderen Signaturen vor (z. B. Rezeption statt Bankett) oder entfernt sie –
+  der Text der Signatur bleibt dabei normal bearbeitbar; die gewählte Signatur
   wird beim Senden eingesetzt und bleibt im Entwurf erhalten, der Absender ändert sich dadurch nicht.
 - Außerhalb dieser Menüs ist die rechte Maustaste abgeschaltet. Eingabefelder behalten das normale Menü des
   Browsers; **Umschalt + rechte Maustaste** öffnet es überall (z. B. für die Rechtschreibkorrektur).
@@ -484,9 +485,9 @@ mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
   dort keinen passenden Absender, gilt der Standard-Absender des Postfachs. Hat ein Postfach noch gar keinen
   Absender, legt HotelMail einen mit Name und Adresse des Postfachs an (änderbar unter „Absender & Signaturen“).
 - **Signatur im Text wie in Outlook:** Sie steht zwischen eigenem Text und Zitat bzw. weitergeleiteter
-  Mail. Im Editor ist sie nicht änderbar (die Platzhalter wie `{{name}}` sind schon ausgefüllt), kann
-  aber gelöscht werden. Beim Wechsel des Absenders wechselt sie mit. Ist die Firmensignatur erzwungen,
-  wird sie auch dann angefügt, wenn man sie löscht.
+  Mail. Man kann sie direkt im Text ändern (nur für diese Mail; die Platzhalter wie `{{name}}` sind schon
+  ausgefüllt) oder löschen; ein Entwurf behält die Änderung. Beim Wechsel des Absenders wechselt sie mit.
+  Ist die Firmensignatur erzwungen, ist sie im Text gesperrt und wird auch dann angefügt, wenn man sie löscht.
 - **CC und BCC** sind ausgeblendet – „CC/BCC“ neben dem Empfänger blendet sie ein („Allen antworten“
   zeigt sie automatisch). **Senden** bleibt unten immer sichtbar, auch bei langen Mails.
 - **Anhänge:** „Anhängen“ oder Dateien auf das Fenster ziehen (Bilder, die man direkt in den Text zieht,

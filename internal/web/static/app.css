@@ -263,7 +263,8 @@ dialog h2 { margin-top: 0; font-size: 1.2em; font-weight: 600; }
 .squire-image-resize-container { position: absolute; border: 1px dashed var(--accent); pointer-events: none; }
 .sig-label { font-size: .85em; color: var(--muted); }
 /* Signatur im Antworttext: wie Text, aber nicht änderbar */
-.rte-area .hm-sig { margin: 10px 0; padding: 4px 6px; border-radius: 4px; cursor: default; user-select: none; }
+.rte-area .hm-sig { margin: 10px 0; padding: 4px 6px; border-radius: 4px; }
+.rte-area .hm-sig[contenteditable="false"] { cursor: default; user-select: none; }
 .rte-area .hm-sig:hover { outline: 1px dashed var(--line); }
 .rte-area .hm-sig p { margin: 0 0 6px; }
 .to-row { display: flex; gap: 6px; min-width: 0; }
