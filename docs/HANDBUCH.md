@@ -129,8 +129,12 @@ Millisekunden antwortet.
   anderen Domain, wird gewarnt. Mit Probefeld zum Ausprobieren. Nur Administratoren können die Liste ändern.
 - **Schnellaktionen beim Überfahren** einer Mail in der Liste: roter Knopf = in den Papierkorb,
   oranger Knopf = in den Spam-Ordner. Im Spam-Ordner holt der orange Knopf die Mail zurück in den
-  Posteingang, im Papierkorb entfernt der rote die Mail aus dem Postfach (mit Rückfrage; im Mail-Archiv bleibt sie). Auf Touch-Geräten erscheinen
-  die Knöpfe bei der ausgewählten Mail.
+  Posteingang, im Papierkorb entfernt der rote die Mail aus dem Postfach (mit Rückfrage; im Mail-Archiv bleibt sie).
+- **Wischen auf Handy und Tablet** (statt der Knöpfe): Mail in der Liste **nach links wischen = Papierkorb**
+  (im Papierkorb: aus dem Postfach löschen), **nach rechts wischen = Spam** (im Spam-Ordner: zurück in den
+  Posteingang). Erst ab etwa einem Drittel der Breite wird ausgelöst – das Symbol wird dann größer;
+  kürzer gewischt springt die Mail zurück. Senkrechtes Scrollen löst nichts aus. Die nächste Mail
+  öffnet sich dabei nicht von selbst und bleibt ungelesen.
 - Gesendete Mails landen im Ordner „Gesendet“ – Outlook/Handy sehen alles weiterhin
 - **Schnelle Suche** über alle Ordner: Betreff, Absender, Empfänger, Text, Anhangsnamen
 - Mehrere Mitarbeiter-Logins, mehrere Postfächer

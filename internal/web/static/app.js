@@ -1077,7 +1077,79 @@ function quickActions(m) {
 function msgItem(m, forMe) {
   const el = msgItemEl(m, forMe);
   msgContext(el, m);
+  msgSwipe(el, m);
   return el;
+}
+
+// Handy: Wischen statt Knöpfe – nach links in den Papierkorb (bzw. im Papierkorb
+// löschen), nach rechts in den Spam-Ordner (im Spam-Ordner: zurück in den Posteingang).
+function swipeTargets(m) {
+  const here = state.folders.find((f) => f.id === m.folderId);
+  const inTrash = here?.specialUse === "\\Trash";
+  const spam = specialFolder("\\Junk", "spam", "junk", "junk-e-mail");
+  const inSpam = spam && spam.id === m.folderId;
+  const inbox = state.folders.find((f) => f.name.toUpperCase() === "INBOX");
+  return {
+    left: { cls: "swipe-trash", ic: "trash", label: inTrash ? "Löschen" : "Papierkorb", fn: () => deleteMessage(m.id) },
+    right: inSpam
+      ? (inbox ? { cls: "swipe-inbox", ic: "inbox", label: "Kein Spam", fn: () => moveMessage(m.id, inbox.id) } : null)
+      : (spam && !inTrash ? { cls: "swipe-spam", ic: "spam", label: "Spam", fn: () => moveMessage(m.id, spam.id) } : null),
+  };
+}
+
+function msgSwipe(el, m) {
+  let x0 = 0, y0 = 0, dx = 0, mode = "", under = null, act = null, swiped = false;
+  const reset = (animate) => {
+    el.style.transition = animate ? "transform .2s ease" : "";
+    el.style.transform = "";
+    const u = under;
+    under = null;
+    setTimeout(() => { u?.remove(); el.classList.remove("swiping"); el.style.transition = ""; }, animate ? 200 : 0);
+  };
+  el.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) return;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; mode = ""; swiped = false;
+  }, { passive: true });
+  el.addEventListener("touchmove", (e) => {
+    if (e.touches.length !== 1 || mode === "scroll") return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (!mode) {
+      if (Math.abs(mx) < 12 && Math.abs(my) < 12) return;
+      mode = Math.abs(mx) > Math.abs(my) * 1.5 ? "swipe" : "scroll";
+      if (mode === "scroll") return;
+      el.classList.add("swiping");
+    }
+    const t = swipeTargets(m);
+    act = mx < 0 ? t.left : t.right;
+    dx = act ? mx : mx / 6; // ohne Aktion in diese Richtung: nur leicht nachgeben
+    const w = el.offsetWidth, far = Math.abs(dx) > Math.min(140, w * 0.35);
+    if (!under) {
+      under = h("div", { class: "swipe-under", "aria-hidden": "true" });
+      under.style.top = el.offsetTop + "px";
+      under.style.height = el.offsetHeight + "px";
+      el.parentElement.append(under);
+    }
+    under.className = "swipe-under " + (act ? act.cls : "") + (dx < 0 ? " to-left" : " to-right") + (far && act ? " armed" : "");
+    under.replaceChildren(...(act ? [icon(act.ic), h("span", {}, act.label)] : []));
+    el.style.transform = `translateX(${dx}px)`;
+  }, { passive: true });
+  const end = async () => {
+    if (mode !== "swipe") { mode = ""; return; }
+    mode = "";
+    swiped = true; // der Klick danach öffnet die Mail nicht
+    const w = el.offsetWidth;
+    if (!act || Math.abs(dx) <= Math.min(140, w * 0.35)) { reset(true); return; }
+    el.style.transition = "transform .18s ease";
+    el.style.transform = `translateX(${dx < 0 ? -w : w}px)`;
+    const run = act.fn;
+    await new Promise((r) => setTimeout(r, 180));
+    await run();
+    if (el.isConnected) reset(true); // abgebrochen oder fehlgeschlagen: zurück
+    else under?.remove();
+  };
+  el.addEventListener("touchend", end);
+  el.addEventListener("touchcancel", () => { mode = ""; reset(true); });
+  el.addEventListener("click", (e) => { if (swiped) { swiped = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 }
 
 function msgItemEl(m, forMe) {
@@ -1482,7 +1554,9 @@ function removeFromList(id) {
   const idx = state.messages.findIndex((x) => x.id === id);
   state.messages = state.messages.filter((x) => x.id !== id);
   renderList();
-  if (state.selectedId && state.selectedId !== id) return; // andere Mail ist offen (Kontextmenü)
+  // nur wenn genau diese Mail offen war, die nächste öffnen – sonst (Kontextmenü,
+  // Wischen auf dem Handy) bleibt alles, wie es ist, und nichts wird als gelesen markiert
+  if (state.selectedId !== id) return;
   const next = state.messages[Math.min(idx, state.messages.length - 1)];
   if (next) openMessage(next.id, true);
   else {

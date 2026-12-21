@@ -534,9 +534,25 @@ legend { font-weight: 600; padding: 0 6px; }
 .qa-spam { background: #f08c2e; }
 .qa-spam:hover { background: #d9751a; }
 .qa:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+/* Handy/Tablet: statt Knöpfen wischen (links = Papierkorb, rechts = Spam) */
 @media (hover: none) {
-  .msg.selected .quick-actions { display: flex; }
+  .quick-actions, .msg:hover .quick-actions, .msg:focus-within .quick-actions { display: none; }
+  .msg { touch-action: pan-y; }
+  .msg:hover { background: transparent; }
+  .msg.selected:hover { background: var(--accent-soft); }
 }
+.msg-list { position: relative; }
+.msg.swiping { position: relative; z-index: 1; background: var(--panel); }
+.msg.swiping.selected { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel); }
+.swipe-under { position: absolute; left: 0; right: 0; z-index: 0; display: flex; align-items: center; gap: 8px;
+  padding: 0 22px; color: #fff; font-weight: 600; background: #8a8f98; transition: filter .15s; }
+.swipe-under.to-left { justify-content: flex-end; }
+.swipe-under .i { width: 20px; height: 20px; transition: transform .15s; }
+.swipe-under.armed .i { transform: scale(1.25); }
+.swipe-under:not(.armed) { filter: saturate(.55) brightness(1.08); }
+.swipe-trash { background: #d64545; }
+.swipe-spam { background: #f08c2e; }
+.swipe-inbox { background: #2e8b57; }
 
 /* --- Spam-/Phishing-Hinweis --- */
 .risk-tag { font-size: .75em; font-weight: 600; padding: 0 5px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; white-space: nowrap; }
