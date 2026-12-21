@@ -14,6 +14,7 @@ services:
     # build: .                              # statt Image selbst aus dem Quelltext bauen
     container_name: hotelmail
     restart: unless-stopped
+    stop_grace_period: 15s
     ports:
       - "8080:8080"
     volumes:

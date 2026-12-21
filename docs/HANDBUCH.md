@@ -347,6 +347,7 @@ DSM 7.2 mit Container Manager, Gerät mit Intel/AMD- oder 64-Bit-ARM-Prozessor.
        image: ghcr.io/dws92/hotelmail:latest
        container_name: hotelmail
        restart: unless-stopped
+       stop_grace_period: 15s
        ports:
          - "8080:8080"
        volumes:
@@ -703,6 +704,7 @@ services:
     image: ollama/ollama:latest
     container_name: ollama
     restart: unless-stopped
+    stop_grace_period: 15s
     volumes:
       - ./data:/root/.ollama
     environment:

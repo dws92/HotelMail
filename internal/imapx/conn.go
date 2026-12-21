@@ -181,9 +181,11 @@ func (p *Pool) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, pc := range p.conns {
-		pc.mu.Lock()
-		pc.reset()
-		pc.mu.Unlock()
+		// Verbindungen, die gerade benutzt werden, nicht abwarten (Beenden darf nicht hängen)
+		if pc.mu.TryLock() {
+			pc.reset()
+			pc.mu.Unlock()
+		}
 	}
 }
 

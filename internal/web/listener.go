@@ -207,7 +207,8 @@ func samePort(a, b string) bool {
 func (l *Listener) Wait(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		// kurz: laufende Anfragen beenden, Docker wartet insgesamt nur 10 s
+		sctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		return l.hs.Shutdown(sctx)
 	case err := <-l.errc:

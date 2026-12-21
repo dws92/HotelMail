@@ -46,6 +46,9 @@ import (
 // errRestart: Server wurde für einen Neustart beendet (nach einem Update).
 var errRestart = errors.New("Neustart")
 
+// shutdownLimit: so lange darf das Aufräumen nach dem Web-Server höchstens dauern.
+const shutdownLimit = 3 * time.Second
+
 type config struct {
 	dataDir       string
 	listen        string
@@ -482,9 +485,22 @@ func cmdServe(cfg config, log *slog.Logger) error {
 			"  │  Einrichtungscode:  %-29s│\n"+
 			"  └──────────────────────────────────────────────────┘\n\n", url, code)
 	}
-	if err := lst.Wait(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err = lst.Wait(ctx)
+	// Beenden darf nie hängen (Docker/Synology erzwingen sonst nach 10 s den Abbruch):
+	// hängt etwas (z. B. eine IMAP-Verbindung), wird nach shutdownLimit hart beendet.
+	// SQLite ist dabei durch das Journal geschützt.
+	go func() {
+		time.Sleep(shutdownLimit)
+		log.Warn("Beenden dauert zu lange – wird jetzt erzwungen")
+		if restart {
+			os.Exit(update.RestartCode)
+		}
+		os.Exit(0)
+	}()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
+	log.Info("HotelMail beendet")
 	if restart {
 		return errRestart
 	}
