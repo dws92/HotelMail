@@ -1160,7 +1160,15 @@ function msgItemEl(m, forMe) {
   const showFolder = state.query || forMe;
   return h("li", {
     class: "msg" + (m.seen ? "" : " unread") + (m.id === state.selectedId ? " selected" : ""),
-    "data-id": m.id, onclick: () => openMessage(m.id),
+    "data-id": m.id,
+    onclick: (e) => {
+      // Firefox meldet den Klick auf einen Schnellknopf in der ziehbaren Zeile teils
+      // an die Zeile selbst – dann den Knopf auslösen und die Mail nicht öffnen
+      // (sonst würde sie gelesen und Zählpixel geladen).
+      const q = e.target.closest?.(".quick-actions") || (e.detail ? document.elementFromPoint(e.clientX, e.clientY)?.closest(".qa") : null);
+      if (q) { if (q.matches(".qa") && e.currentTarget.contains(q)) q.click(); return; }
+      openMessage(m.id);
+    },
     // Ziehen auf einen Ordner links verschiebt die Mail (nur Ordner des angezeigten Postfachs)
     draggable: state.folders.some((f) => f.id === m.folderId) ? "true" : null,
     ondragstart: (e) => dragMail(e, m),
