@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -23,7 +24,24 @@ const (
 	MinPassword  = 10
 )
 
+// argonSlots begrenzt gleichzeitige Argon2-Berechnungen (je ~19 MiB Speicher):
+// Viele parallele Anmeldeversuche sollen den Server nicht lahmlegen, sondern
+// warten der Reihe nach.
+var argonSlots = make(chan struct{}, max(2, min(runtime.NumCPU(), 8)))
+
+func argonKey(pw, salt []byte, t, m uint32, p uint8, n uint32) []byte {
+	argonSlots <- struct{}{}
+	defer func() { <-argonSlots }()
+	return argon2.IDKey(pw, salt, t, m, p, n)
+}
+
+// maxSecret: längere Passwörter/PINs werden gar nicht erst berechnet.
+const maxSecret = 256
+
 func HashPassword(pw string) (string, error) {
+	if len(pw) > maxSecret {
+		return "", fmt.Errorf("Passwort darf höchstens %d Zeichen haben", maxSecret)
+	}
 	if len(pw) < MinPassword {
 		return "", fmt.Errorf("Passwort muss mindestens %d Zeichen haben", MinPassword)
 	}
@@ -35,12 +53,16 @@ func hash(pw string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	h := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	h := argonKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(h)), nil
 }
 
 func VerifyPassword(pw, encoded string) (bool, error) {
+	if len(pw) > maxSecret {
+		pw = pw[:maxSecret] // gleiche Rechenzeit, Ergebnis trotzdem falsch
+		encoded = dummyHash
+	}
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		return false, errors.New("unbekanntes Hash-Format")
@@ -63,7 +85,11 @@ func VerifyPassword(pw, encoded string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
+	// gespeicherte Parameter nur in sinnvollen Grenzen (Schutz vor manipulierten Hashes)
+	if m > 256*1024 || t > 10 || p == 0 || p > 8 || len(want) < 16 || len(want) > 64 {
+		return false, errors.New("ungültige Argon2-Parameter")
+	}
+	got := argonKey([]byte(pw), salt, t, m, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 

@@ -67,8 +67,10 @@ var (
 	personalSMTPPorts = map[int]bool{465: true, 587: true, 25: true}
 )
 
-// checkPersonalHost: keine Verbindungen zu diesem Rechner selbst oder zu
-// internen Adressen von Cloud-Anbietern (169.254.x.x).
+// checkPersonalHost: keine Verbindungen zu diesem Rechner selbst, ins interne
+// Netz (192.168.x.x, 10.x.x.x …) oder zu internen Adressen von Cloud-Anbietern
+// (169.254.x.x) – eigene Postfächer liegen bei Mail-Anbietern im Internet.
+// Postfächer im Hausnetz richtet ein Administrator als Firmenpostfach ein.
 func checkPersonalHost(ctx context.Context, host string) error {
 	if host == "" {
 		return nil
@@ -80,7 +82,7 @@ func checkPersonalHost(ctx context.Context, host string) error {
 		return fmt.Errorf("Server „%s“ nicht gefunden.", host)
 	}
 	for _, ip := range ips {
-		if ip.IP.IsLoopback() || ip.IP.IsLinkLocalUnicast() || ip.IP.IsLinkLocalMulticast() || ip.IP.IsUnspecified() || ip.IP.IsMulticast() {
+		if ip.IP.IsLoopback() || ip.IP.IsPrivate() || ip.IP.IsLinkLocalUnicast() || ip.IP.IsLinkLocalMulticast() || ip.IP.IsUnspecified() || ip.IP.IsMulticast() {
 			return fmt.Errorf("Server „%s“ ist für eigene Postfächer nicht erlaubt.", host)
 		}
 	}

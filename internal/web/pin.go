@@ -204,12 +204,11 @@ func (s *Server) handlePINLogin(w http.ResponseWriter, r *http.Request) {
 		auth.BurnTime(req.PIN) // gleiche Antwortzeit
 	}
 	if !ok {
-		s.ipLim.Fail(ip)
-		s.pinLim.Fail(key)
 		who := key
 		if u != nil {
 			who = u.Username
 		}
+		s.authFailed(r, "pin", ip, who, s.pinLim, key)
 		s.st.Audit(ctx, 0, "login.pin.failed", who, ip)
 		time.Sleep(300 * time.Millisecond)
 		httpError(w, http.StatusUnauthorized, "PIN falsch")

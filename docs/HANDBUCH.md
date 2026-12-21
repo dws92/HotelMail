@@ -209,8 +209,22 @@ nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `g
   AES-256-GCM verschlüsselt (eigener, aus `master.key` abgeleiteter Schlüssel). Die SHA-256-Prüfsumme
   der Mail ist in die Verschlüsselung eingebunden: vertauschte oder veränderte Dateien lassen sich
   nicht entschlüsseln.
-- **Login-Bremse**: nach 8 Fehlversuchen pro Benutzer bzw. 20 pro IP 15 Minuten Sperre;
-  gleiche Antwortzeit für existierende/nicht existierende Benutzer
+- **Login-Bremse**: nach 8 Fehlversuchen pro Benutzer bzw. 20 pro Adresse 15 Minuten Sperre;
+  gleiche Antwortzeit für existierende/nicht existierende Benutzer. Für Adressen **verdoppelt sich die
+  Sperre** bei jeder weiteren innerhalb eines Tages (30 Min., 1 Std. … bis 24 Std.); für Benutzernamen
+  bleibt es bei 15 Minuten, damit niemand einen Kollegen mit Absicht aussperren kann. Die Liste der
+  Sperren ist im Speicher begrenzt, auch wenn Tausende Adressen durchprobiert werden.
+- **Überlastschutz**: Passwortprüfungen (Argon2id, je ~19 MiB) laufen nur in begrenzter Zahl
+  gleichzeitig, überlange Passwörter werden gar nicht erst berechnet – viele parallele
+  Anmeldeversuche legen den Server nicht lahm.
+- **Hinter einem Reverse-Proxy** (`HM_TRUST_PROXY=1`) gilt dessen Adressangabe (`X-Real-IP`,
+  `X-Forwarded-For`, `X-Forwarded-Host`) nur, wenn die Verbindung selbst aus dem internen Netz kommt.
+  Wer HotelMail direkt erreicht, kann sich also keine fremde Adresse geben und so die Sperre umgehen.
+- **fail2ban/CrowdSec**: Jeder Fehlversuch steht im Server-Protokoll (Docker: `docker logs hotelmail`)
+  in festem Format, z. B.
+  `level=WARN msg="HotelMail: Anmeldung fehlgeschlagen" art=passwort ip=203.0.113.7 zugang=anna`
+  und bei einer Sperre `msg="HotelMail: Anmeldung gesperrt" … dauer=15m0s`. Damit kann eine Firewall
+  Angreifer schon vor HotelMail aussperren (Filter: `msg="HotelMail: Anmeldung fehlgeschlagen" .* ip=<HOST>`).
 - **PIN im Hotelnetz** (optional): nur aus eingetragenen internen Netzen, PIN als Argon2id-Hash,
   5 Fehlversuche → 15 Minuten Sperre; mit PIN begonnene Sitzungen enden sofort, sobald eine Anfrage
   von außen kommt (siehe „Schneller im Hotelnetz“)
@@ -233,12 +247,27 @@ nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `g
      blockiert**, bis man „Bilder laden“ klickt
 - **Anhänge**: nur geprüfte PDFs, Bilder (PNG, JPEG, GIF, WebP) und Textdateien öffnen im Browser –
   ohne Skripte (Bilder und Text in einer abgeschotteten Ansicht); alles andere, auch HTML und SVG, nur als Download
-- Strenge Sicherheits-Header (CSP, HSTS, X-Frame-Options, …), keine Inline-Skripte
+- Strenge Sicherheits-Header (CSP, HSTS, X-Frame-Options, …), keine Inline-Skripte, keine
+  Verzeichnislisten
+- **Eingaben**: Datenbankabfragen nur mit Platzhaltern (keine SQL-Injection), Zeilenumbrüche in Betreff
+  und Empfängern werden abgewiesen (keine Header-Injection), JSON-Anfragen mit Größenlimit und nur
+  bekannten Feldern, Zeitlimits gegen langsame Verbindungen (Slowloris)
+- **Eigene Postfächer** der Mitarbeiter dürfen keine Verbindungen ins interne Netz oder zum Server
+  selbst aufbauen (kein Abtasten des Hausnetzes über HotelMail)
 - **Protokoll** (`audit_log`): Anmeldungen, Fehlversuche, Senden, Löschen, Verschieben
 - Unverschlüsselte IMAP/SMTP-Verbindungen sind standardmäßig verboten
 - systemd-Härtung in `deploy/hotelmail.service` (kein Schreibzugriff außer Datenverzeichnis usw.)
 
 Vor jedem Update empfohlen: `make vuln` (prüft alle Abhängigkeiten auf bekannte Lücken).
+
+**Empfehlungen für den Betrieb im Internet**
+
+1. Von außen nur über den Reverse-Proxy mit HTTPS erreichbar machen (Nginx Proxy Manager), den
+   Port von HotelMail selbst (8080) **nicht** im Router freigeben.
+2. Anmeldung von außen über **Authelia mit zweitem Faktor** und die Passwort-Anmeldung abschalten
+   (Einstellungen → Anmeldung); für den Notfall gibt es `HM_PASSWORD_LOGIN=1`.
+3. fail2ban oder CrowdSec auf die Protokollzeilen oben ansetzen.
+4. Updates zeitnah einspielen.
 
 ## Ausprobieren (ohne echtes Postfach)
 

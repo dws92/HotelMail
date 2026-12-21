@@ -51,8 +51,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		auth.BurnTime(req.Password) // gleiche Antwortzeit wie bei existierendem Benutzer
 	}
 	if !ok || u.Disabled {
-		s.ipLim.Fail(ip)
-		s.userLim.Fail(userKey)
+		s.authFailed(r, "passwort", ip, userKey, s.userLim, userKey)
 		s.st.Audit(r.Context(), 0, "login.failed", userKey, ip)
 		time.Sleep(300 * time.Millisecond)
 		httpError(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch")

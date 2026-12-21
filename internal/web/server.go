@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -82,6 +83,7 @@ func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer 
 		pinLim:  auth.NewLimiter(5, 15*time.Minute),
 		cache:   newMsgCache(64 << 20),
 	}
+	s.ipLim.Escalate = true // Adressen: Sperre verdoppelt sich bei Wiederholung
 	s.oidc.pending = map[string]pendingLogin{}
 	s.ai.wake = make(chan struct{}, 1)
 	repo := cfg.Update.Repo
@@ -110,7 +112,13 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(staticFS, "static")
 	files := http.FileServer(http.FS(sub))
-	mux.Handle("GET /static/", http.StripPrefix("/static/", files))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "" || strings.HasSuffix(r.URL.Path, "/") { // keine Verzeichnislisten
+			http.NotFound(w, r)
+			return
+		}
+		files.ServeHTTP(w, r)
+	})))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.ServeFileFS(w, r, sub, "index.html")
@@ -275,6 +283,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", appCSP)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Permitted-Cross-Domain-Policies", "none")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
@@ -301,7 +310,7 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 				httpError(w, http.StatusForbidden, "CSRF-Prüfung fehlgeschlagen")
 				return
 			}
-			if o := r.Header.Get("Origin"); o != "" && !sameOrigin(o, r) {
+			if o := r.Header.Get("Origin"); o != "" && !s.sameOrigin(o, r) {
 				httpError(w, http.StatusForbidden, "fremder Origin")
 				return
 			}
@@ -310,13 +319,14 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 	})
 }
 
-func sameOrigin(origin string, r *http.Request) bool {
+func (s *Server) sameOrigin(origin string, r *http.Request) bool {
 	o := strings.TrimPrefix(strings.TrimPrefix(origin, "https://"), "http://")
-	host := r.Host
-	if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
-		host = fh
+	if strings.EqualFold(o, r.Host) {
+		return true
 	}
-	return strings.EqualFold(o, host)
+	// Host-Angabe des Reverse-Proxys nur, wenn ihm vertraut wird
+	fh := r.Header.Get("X-Forwarded-Host")
+	return fh != "" && s.cfg.TrustProxy && s.fromProxy(r) && strings.EqualFold(o, fh)
 }
 
 func (s *Server) recoverer(next http.Handler) http.Handler {
@@ -381,21 +391,60 @@ func (s *Server) hsts(r *http.Request) bool {
 	return s.cfg.TrustProxy // HTTPS macht der Reverse-Proxy
 }
 
+// clientIP: Adresse des Besuchers (für Login-Sperren und Protokoll). Angaben eines
+// Reverse-Proxys (HM_TRUST_PROXY) zählen nur, wenn die Verbindung selbst aus dem
+// internen Netz kommt – sonst könnte jemand, der HotelMail direkt erreicht, mit
+// einem selbst gesetzten X-Real-IP bei jedem Versuch eine neue Adresse vortäuschen
+// und so die Sperre nach Fehlversuchen umgehen.
 func (s *Server) clientIP(r *http.Request) string {
-	if s.cfg.TrustProxy {
-		if ip := r.Header.Get("X-Real-IP"); ip != "" {
-			return ip
-		}
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			return strings.TrimSpace(parts[len(parts)-1])
-		}
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if !s.cfg.TrustProxy || !s.fromProxy(r) {
+		return host
+	}
+	if ip, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("X-Real-IP"))); err == nil {
+		return ip.Unmap().String()
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		if ip, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
+			return ip.Unmap().String()
+		}
 	}
 	return host
+}
+
+// fromProxy: kommt die Verbindung selbst aus dem internen Netz (also vom Reverse-Proxy)?
+func (s *Server) fromProxy(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	return err == nil && internalAddr(peer)
+}
+
+// authFailed zählt einen Fehlversuch für Adresse und Zugang und schreibt eine
+// Zeile ins Server-Protokoll – im festen Format, damit z. B. fail2ban oder
+// CrowdSec die Adresse auch an der Firewall sperren können:
+//
+//	level=WARN msg="HotelMail: Anmeldung fehlgeschlagen" art=passwort ip=203.0.113.7 zugang=anna
+func (s *Server) authFailed(r *http.Request, kind, ip, who string, userLim *auth.Limiter, userKey string) {
+	blocked, d := s.ipLim.Fail(ip)
+	if userLim != nil {
+		if b, ud := userLim.Fail(userKey); b && ud > d {
+			blocked, d = true, ud
+		}
+	}
+	if len(who) > 64 {
+		who = who[:64]
+	}
+	s.log.Warn("HotelMail: Anmeldung fehlgeschlagen", "art", kind, "ip", ip, "zugang", who)
+	if blocked {
+		s.log.Warn("HotelMail: Anmeldung gesperrt", "art", kind, "ip", ip, "zugang", who, "dauer", d.Round(time.Minute).String())
+	}
 }
 
 // --- Hilfsfunktionen -----------------------------------------------------------

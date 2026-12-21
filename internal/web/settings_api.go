@@ -99,7 +99,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	got := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(in.Code), " ", ""))
 	if subtle.ConstantTimeCompare([]byte(got), []byte(s.setupCode)) != 1 {
-		s.ipLim.Fail(ip)
+		s.authFailed(r, "einrichtung", ip, "", nil, "")
 		s.st.Audit(r.Context(), 0, "setup.failed", "", ip)
 		httpError(w, http.StatusForbidden, "Einrichtungscode falsch – er steht im Konsolenfenster von HotelMail.")
 		return
