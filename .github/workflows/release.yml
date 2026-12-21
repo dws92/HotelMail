@@ -25,6 +25,7 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
           persist-credentials: false
+          fetch-depth: 0 # Verlauf und Tags für die Release-Beschreibung
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # immer den neuesten Patch-Stand (Sicherheitskorrekturen der Standardbibliothek)
@@ -49,3 +50,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Beschreibung eintragen
+        # Nur wenn das Release noch keine Beschreibung hat – sonst zeigt GitHub die
+        # vollständige letzte Commit-Nachricht. Eine selbst geschriebene bleibt.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+          if [ -z "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
+            # Titel der Änderungen seit dem vorigen Release – nur die erste Zeile,
+            # keine Zusatzzeilen wie Mitautoren oder Sitzungsverweise
+            prev=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+            {
+              echo "## Änderungen"
+              echo
+              git log --no-merges --format='%s' ${prev:+"$prev.."}"$TAG" | grep -viE 'claude|session|co-authored' | sed 's/^/- /' || true
+              if [ -n "$prev" ]; then
+                echo
+                echo "Alle Änderungen: https://github.com/$GITHUB_REPOSITORY/compare/$prev...$TAG"
+              fi
+            } > notes.md
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+          fi
