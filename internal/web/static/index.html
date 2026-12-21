@@ -909,6 +909,7 @@
       <button type="button" id="tpl-save-from-compose" class="ghost">Als Vorlage speichern</button>
       <button type="button" id="attach-btn" class="ghost" title="Dateien anhängen (oder hierher ziehen)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg> Anhängen</button>
       <input type="file" id="attach-input" multiple hidden>
+      <button type="button" id="orig-toggle" class="ghost orig-toggle" aria-expanded="false" aria-controls="compose-orig" hidden title="Die Mail, auf die Sie antworten, rechts daneben anzeigen">Original anzeigen ›</button>
       <span id="compose-warning" class="warn" hidden></span>
     </div>
     <div id="attach-hint" class="attach-hint" hidden><span></span> <button type="button" id="attach-hint-btn">Datei anhängen</button> <button type="button" id="attach-hint-no" class="ghost">Kein Anhang nötig</button></div>
@@ -1000,6 +1001,14 @@
       <button type="submit" class="primary">Senden</button>
     </div>
   </form>
+  <aside id="compose-orig" class="compose-orig" hidden aria-label="Ursprüngliche Nachricht">
+    <div class="orig-head">
+      <strong>Ursprüngliche Nachricht</strong>
+      <button type="button" id="orig-close" class="ghost" title="Ausblenden" aria-label="Ursprüngliche Nachricht ausblenden">×</button>
+    </div>
+    <dl class="orig-meta"></dl>
+    <div class="orig-frame"></div>
+  </aside>
 </dialog>
 
 

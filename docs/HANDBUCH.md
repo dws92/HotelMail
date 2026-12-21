@@ -528,6 +528,10 @@ mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
   Mail. Man kann sie direkt im Text ändern (nur für diese Mail; die Platzhalter wie `{{name}}` sind schon
   ausgefüllt) oder löschen; ein Entwurf behält die Änderung. Beim Wechsel des Absenders wechselt sie mit.
   Ist die Firmensignatur erzwungen, ist sie im Text gesperrt und wird auch dann angefügt, wenn man sie löscht.
+- **Original daneben anzeigen:** Beim Antworten und Weiterleiten klappt „Original anzeigen ›“ die
+  ursprüngliche Mail rechts neben dem Schreibfeld auf (mit Absender, Datum, Betreff und Anhängen) – so
+  lässt sich vergleichen, ob alle Fragen beantwortet sind. Die Wahl bleibt für die nächste Antwort
+  erhalten. Auf dem Handy erscheint das Original oberhalb des Schreibfelds.
 - **CC und BCC** sind ausgeblendet – „CC/BCC“ neben dem Empfänger blendet sie ein („Allen antworten“
   zeigt sie automatisch). **Senden** bleibt unten immer sichtbar, auch bei langen Mails.
 - **Anhänge:** „Anhängen“ oder Dateien auf das Fenster ziehen (Bilder, die man direkt in den Text zieht,

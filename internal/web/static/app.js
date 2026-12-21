@@ -2110,6 +2110,7 @@ function composeOwnHTML() {
   return root.innerHTML;
 }
 let composeReplyTo = 0;
+let composeOrigId = 0; // Mail, auf die geantwortet bzw. die weitergeleitet wird
 
 function prefixSubject(prefix, subj) {
   const s = subj || "";
@@ -2139,6 +2140,7 @@ async function openCompose(mode, prefill) {
   const f = $("#compose-form");
   f.reset();
   composeReplyTo = 0;
+  composeOrigId = 0;
   composeSigIdent = 0;
   composeSigDraft = "";
   composeFiles = [];
@@ -2194,8 +2196,10 @@ async function openCompose(mode, prefill) {
       html = `<div><br></div><div><br></div>${SIG_SLOT}<div class="hm-fwd-head">${head}</div><div><br></div>` + (orig || textToHTML(cur.text));
       const atts = (cur.attachments || []).filter((a) => !a.inline);
       if (atts.length) composeFwd = { id: m.id, atts: atts.map((a) => ({ ...a, on: true })) };
+      composeOrigId = m.id;
     } else {
       composeReplyTo = m.id;
+      composeOrigId = m.id;
       f.subject.value = prefixSubject("AW: ", m.subject);
       // Wie in Outlook/Thunderbird: steht „Reply-To“ in der Mail, geht die Antwort dorthin
       const rt = cur.replyTo || [];
@@ -2220,12 +2224,60 @@ async function openCompose(mode, prefill) {
   fillTemplateSelect();
   $("#compose-error").hidden = true;
   $("#compose-warning").hidden = true;
+  setupOrigPanel();
   $("#compose").showModal();
   if (composeReplyTo) startPresence(composeReplyTo);
   composeDirty = false;
   if (mode && mode !== "forward" && (mode !== "draft" || f.to.value)) composeEd.focus(true);
   else f.to.focus();
 }
+
+// --- Ursprüngliche Nachricht neben dem Schreibfeld (zum Abgleichen) ---------------------
+// Aufgeklappt bleibt es für die nächste Antwort (Einstellung im Browser).
+const ORIG_PREF = "hm-compose-orig";
+
+function setupOrigPanel() {
+  const btn = $("#orig-toggle");
+  btn.hidden = !composeOrigId;
+  showOrigPanel(!!composeOrigId && localStorage.getItem(ORIG_PREF) === "1", false);
+}
+
+async function showOrigPanel(on, remember = true) {
+  const dlg = $("#compose"), aside = $("#compose-orig"), btn = $("#orig-toggle");
+  if (remember) localStorage.setItem(ORIG_PREF, on ? "1" : "0");
+  dlg.classList.toggle("with-orig", on);
+  aside.hidden = !on;
+  btn.setAttribute("aria-expanded", on ? "true" : "false");
+  btn.textContent = on ? "Original ausblenden ‹" : "Original anzeigen ›";
+  if (!on) { aside.querySelector(".orig-frame").replaceChildren(); return; }
+  const id = composeOrigId;
+  if (aside.dataset.id === String(id) && aside.querySelector("iframe")) return;
+  aside.dataset.id = id;
+  const meta = aside.querySelector(".orig-meta");
+  meta.replaceChildren(h("dd", {}, "wird geladen …"));
+  // Bilder wie in der Leseansicht: nur, wenn sie dort für diese Mail geladen sind
+  const images = state.readerImages && state.current?.message?.id === id;
+  aside.querySelector(".orig-frame").replaceChildren(h("iframe", {
+    title: "Ursprüngliche Nachricht", sandbox: "allow-popups allow-popups-to-escape-sandbox",
+    src: `/api/messages/${id}/body${images ? "?images=1" : ""}`,
+  }));
+  try {
+    const d = state.current?.message?.id === id ? state.current : await api("GET", `/api/messages/${id}`);
+    const m = d.message;
+    if (aside.dataset.id !== String(id)) return;
+    meta.replaceChildren(
+      h("dt", {}, "Von"), h("dd", {}, m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr),
+      h("dt", {}, "Datum"), h("dd", {}, fmtDate(m.date, true)),
+      h("dt", {}, "Betreff"), h("dd", {}, m.subject || "(kein Betreff)"),
+      ...((d.attachments || []).some((a) => !a.inline)
+        ? [h("dt", {}, "Anhänge"), h("dd", {}, d.attachments.filter((a) => !a.inline).map((a) => a.filename).join(", "))] : []));
+  } catch (err) {
+    meta.replaceChildren(h("dd", { class: "error" }, err.message));
+  }
+}
+
+$("#orig-toggle").addEventListener("click", () => showOrigPanel($("#compose-orig").hidden));
+$("#orig-close").addEventListener("click", () => showOrigPanel(false));
 
 // --- Entwürfe ----------------------------------------------------------------------------
 // Gespeichert wird im Ordner „Entwürfe“ des Postfachs (für alle mit Zugriff sichtbar,
@@ -2247,6 +2299,7 @@ function restoreDraft(d) {
   if (d.cc || d.bcc) showCc(true);
   f.subject.value = d.subject || "";
   composeReplyTo = d.replyToId || 0;
+  composeOrigId = composeReplyTo;
   composeSigIdent = d.sigIdentityId || 0;
   composeSigDraft = d.sigHtml || "";
   composeFiles = (d.attachments || []).map((a) => ({ name: a.name, size: a.size, data: a.data }));
