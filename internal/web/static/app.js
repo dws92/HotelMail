@@ -560,15 +560,37 @@ function renderFolders() {
 const canManageFolders = (accId) => state.me.role === "admin" || !!state.accounts.find((a) => a.id === accId)?.personal;
 
 // onContext: rechte Maustaste, auf Touch-Geräten langes Drücken
+// Nach langem Drücken bis kurz nach dem Loslassen: Klicks im Menü ignorieren
+// (sonst löst das Loslassen über dem Menü gleich den ersten Eintrag aus).
+let ctxTouchGuard = 0;
+
 function onContext(el, fn) {
-  el.addEventListener("contextmenu", (e) => { e.preventDefault(); fn(e.clientX, e.clientY); });
-  let t = 0, fired = false;
+  let t = 0, fired = false, touching = false;
+  el.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    // Handy: der Browser meldet langes Drücken auch selbst – Menü nur einmal öffnen
+    if (touching && (fired || t)) {
+      if (t) { clearTimeout(t); t = 0; fired = true; fn(e.clientX, e.clientY); }
+      return;
+    }
+    fn(e.clientX, e.clientY);
+  });
   el.addEventListener("touchstart", (e) => {
     const p = e.touches[0];
     fired = false;
+    touching = true;
     t = setTimeout(() => { t = 0; fired = true; fn(p.clientX, p.clientY); }, 550);
   }, { passive: true });
-  for (const ev of ["touchend", "touchmove", "touchcancel"]) el.addEventListener(ev, () => { if (t) clearTimeout(t); t = 0; }, { passive: true });
+  for (const ev of ["touchmove", "touchcancel"]) el.addEventListener(ev, () => { if (t) clearTimeout(t); t = 0; touching = false; }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (t) clearTimeout(t);
+    t = 0;
+    touching = false;
+    if (fired) {
+      e.preventDefault(); // kein Klick nach dem Loslassen
+      ctxTouchGuard = performance.now() + 450;
+    }
+  });
   // der Klick nach langem Drücken soll die Mail nicht zusätzlich öffnen
   el.addEventListener("click", (e) => { if (fired) { fired = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 }
@@ -597,6 +619,7 @@ function showCtxMenu(items, x, y, title, keepFocus) {
         type: "button", role: "menuitem", class: (it.cls || "") + (it.checked ? " checked" : ""), title: it.title || null,
         onclick: (e) => {
           e.stopPropagation();
+          if (performance.now() < ctxTouchGuard) return;
           if (it.sub) render(it.sub.filter(Boolean), it.label.replace(/ …$|\s*›$/, ""), [list, head, back]);
           else { hideFolderMenu(); it.fn(); }
         },
@@ -725,7 +748,9 @@ function searchFor(q) {
   $("#search").dispatchEvent(new Event("input"));
 }
 function hideFolderMenu() { document.getElementById("folder-menu")?.remove(); }
-document.addEventListener("click", (e) => { if (!e.target.closest("#folder-menu")) hideFolderMenu(); });
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#folder-menu") && performance.now() >= ctxTouchGuard) hideFolderMenu();
+});
 // Escape schließt nur das Menü – nicht zusätzlich ein offenes Fenster (z. B. Neue E-Mail)
 window.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !document.getElementById("folder-menu")) return;
@@ -5197,5 +5222,6 @@ document.addEventListener("contextmenu", (e) => {
   if (e.defaultPrevented || e.shiftKey) return;
   if (e.target.closest?.("input, textarea, select")) return;
   e.preventDefault();
-  hideFolderMenu();
+  // Handy: langes Drücken meldet sich erst, wenn das Menü schon unter dem Finger liegt
+  if (!e.target.closest?.("#folder-menu")) hideFolderMenu();
 });
