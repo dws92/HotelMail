@@ -24,7 +24,11 @@ COPY --from=build /hotelmail /hotelmail
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY LICENSE COPYRIGHT internal/web/static/lizenzen.txt /usr/share/doc/hotelmail/
 # Im Container wird das Image aktualisiert, nicht das Programm: Updates nur anzeigen.
-ENV HM_DATA_DIR=/data HM_LISTEN=0.0.0.0:8080 HM_SELF_UPDATE=0 HM_NO_LAUNCHER=1
+# Updates wie beim Windows-Programm: der Starter (PID 1) startet die neueste
+# heruntergeladene, signaturgeprüfte Version aus /data/updates – das Image selbst
+# bleibt unverändert. Ein neueres Image hat immer Vorrang. Abschalten mit
+# HM_SELF_UPDATE=0 (dann nur anzeigen).
+ENV HM_DATA_DIR=/data HM_LISTEN=0.0.0.0:8080
 VOLUME /data
 EXPOSE 8080
 USER nonroot

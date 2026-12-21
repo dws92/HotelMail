@@ -115,15 +115,20 @@ Umgebungsvariablen:
 
 | Variable | Bedeutung |
 |---|---|
-| `HM_SELF_UPDATE=0` | Updates nur anzeigen, nie installieren (im Docker-Image gesetzt) |
+| `HM_SELF_UPDATE=0` | Updates nur anzeigen, nie installieren |
 | `HM_NO_LAUNCHER=1` | ohne Starter-Prozess laufen (dann kein Neustart nach Updates) |
 | `HM_UPDATE_REPO` | anderes GitHub-Repository (Standard `dws92/HotelMail`) |
 
 Der Server braucht für Updates ausgehenden HTTPS-Zugriff auf `api.github.com`, `github.com`
 und `release-assets.githubusercontent.com` bzw. `objects.githubusercontent.com`.
 
-**Docker**: Im Container aktualisiert man das Image, nicht das Programm. HotelMail zeigt
-neue Versionen dort nur an.
+**Docker** (ab v0.1.24): aktualisiert sich wie das Windows-Programm, ohne den Container neu
+anzulegen. Die neue Version wird signaturgeprüft nach `/data/updates` geladen (also ins Daten-Volume,
+sie übersteht damit auch einen Neustart des Containers); der Starter im Container beendet den
+Server kurz und startet die neue Version – der Container selbst läuft durch. Ein später gezogenes
+**neueres Image hat immer Vorrang**, ältere heruntergeladene Versionen werden aufgeräumt. Startet eine
+neue Version nicht, läuft automatisch wieder die vorherige. Wer Updates nur über das Image will,
+setzt `HM_SELF_UPDATE=0`.
 
 ## Bibliotheken (Abhängigkeiten)
 

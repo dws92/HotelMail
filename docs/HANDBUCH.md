@@ -352,8 +352,11 @@ Einrichtungscode eingeben und das Administratorkonto anlegen.
 
 - **Daten**: alles liegt im Volume `hotelmail-data` (Datenbank, `master.key`, Zertifikate). Sichern,
   z. B. `docker run --rm -v hotelmail-data:/data -v "$PWD":/b alpine tar czf /b/hotelmail-backup.tgz -C /data .`
-- **Aktualisieren**: `docker compose pull && docker compose up -d`. Die Update-Funktion in der
-  Oberfläche zeigt neue Versionen nur an – im Container wird das Image erneuert, nicht das Programm.
+- **Aktualisieren**: wie beim Windows-Programm über *Einstellungen → System & Port → Updates*
+  (per Knopfdruck oder automatisch nachts) – der Container muss dafür nicht neu angelegt werden. Die
+  neue Version liegt signaturgeprüft im Daten-Volume unter `updates/`. Ein neueres Image
+  (`docker compose pull && docker compose up -d`) hat immer Vorrang. Nur über das Image aktualisieren:
+  `HM_SELF_UPDATE=0` setzen.
 - **Image-Tags**: `latest` (neuestes Release), `0.1` (neuester Patch dieser Reihe), `v0.1.8`
   (genau diese Version), `main` (Entwicklungsstand, von Hand gebaut).
 - **Selbst bauen** statt herunterladen: Repository klonen, in `compose.yaml` die Zeile `build: .`
