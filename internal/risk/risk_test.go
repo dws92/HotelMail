@@ -37,6 +37,13 @@ func TestPhishingCases(t *testing.T) {
 				"Ich beabsichtige, sie bei der Polizei anzuzeigen.",
 			HTML: `<p>Den Clip können Sie hier ansehen: <a href="https://clip-share.pages.dev/v/8812">Video herunterladen.</a></p>`,
 		}, Likely, 100, 0, "angeblichen Beweisen"},
+		{"Beschwerde-Masche, Video auf Absender-Domain", Input{
+			FromName: "Karlos S", FromAddr: "info@huamum.com", Subject: "Vorfall in Ihrem Hotel",
+			Text: "Als ich zurückkam, war es nicht mehr da. Meine Actionkamera zeichnet bei Bewegungserkennung auf. " +
+				"Eine Mitarbeiterin nahm das Telefon und steckte es in die Tasche ihrer Schürze. Den Clip können Sie hier ansehen: Video herunterladen. " +
+				"Bitte nennen Sie mir den Namen der Person. Ich möchte den Vorfall der Polizei melden und bitte Sie, den Wert zu erstatten.",
+			HTML: `<p>Den Clip können Sie hier ansehen: <a href="https://huamum.com/clip/77">Video herunterladen.</a></p>`,
+		}, Likely, 100, 0, "huamum.com"},
 		{"Kakerlaken-Masche, Link im Text", Input{
 			FromName: "Anna", FromAddr: "anna.m@gmail.com", Subject: "Beschwerde",
 			Text: "In unserem Zimmer waren Kakerlaken! Die Fotos sind im Anhang: https://drive.google.com/file/d/abc/view",

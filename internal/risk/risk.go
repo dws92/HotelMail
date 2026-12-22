@@ -206,7 +206,9 @@ func Analyze(in Input) Result {
 	}
 	var proof *link
 	for _, l := range links(in.HTML, in.Text) {
-		if trackers[registrable(l.host)] || (fromDomain != "" && registrable(l.host) == registrable(fromDomain)) {
+		// auch Links auf die eigene Domain des Absenders zählen: die Betrüger
+		// legen das „Video“ meist gleich auf ihre Wegwerf-Domain
+		if trackers[registrable(l.host)] {
 			continue
 		}
 		if fileHosts[registrable(l.host)] || fileHosts[l.host] || evidenceRe.MatchString(l.text) {
@@ -512,10 +514,13 @@ var shorteners = map[string]bool{"bit.ly": true, "tinyurl.com": true, "t.co": tr
 
 // Beschwerde-Masche: jede Gruppe zählt einmal (Diebstahl, Ungeziefer, Drohung, Aufnahme).
 var complaintGroups = compileAll(
-	`diebstahl|gestohlen|entwendet|bestohlen|(war|ist|sind)\s+(es\s+|sie\s+)?verschwunden|stolen|theft|missing\s+from\s+my\s+room`,
+	`diebstahl|gestohlen|entwendet|bestohlen|(war|ist|sind)\s+(es\s+|sie\s+)?(verschwunden|nicht\s+mehr\s+(da|auffindbar))|weggenommen|in\s+die\s+tasche|`+
+		`(nahm|genommen|mitgenommen|eingesteckt)\b.{0,40}(telefon|handy|smartphone|geldbörse|portemonnaie|uhr|schmuck|laptop|tablet|kamera)|stolen|theft|missing\s+from\s+my\s+room`,
 	`kakerlake|schabe[n]?\b|bettwanze|ungeziefer|ratte[n]?\b|mäuse|schimmel|lebensmittelvergiftung|cockroach|bed\s?bugs?|\brats?\b|food\s+poisoning`,
 	`polizei|strafanzeige|anzeige\s+(zu\s+)?erstatten|anzuzeigen|anwalt|rechtliche\s+schritte|schadensersatz|police|lawyer|attorney|legal\s+action`,
-	`aufgezeichnet|aufnahme|überwachungs|kamera|bewegungserkennung|recorded|footage|camera`,
+	`aufgezeichnet|aufzeichnet|aufnahme|überwachungs|kamera|bewegungserkennung|recorded|footage|camera`,
+	`namen\s+(der|des|dieser|dieses)\s+(person|mitarbeiter\w*|reinigungskraft|angestellten|zimmermädchen)|wert\s+(zu\s+)?erstatten|`+
+		`(entschädigung|schadenersatz|erstattung)\s+(fordern|verlangen|erwarten)|name\s+of\s+the\s+(employee|staff|cleaner)|compensation`,
 )
 
 // Linktext, der angebliche Beweise verspricht
