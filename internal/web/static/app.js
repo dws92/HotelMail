@@ -952,7 +952,9 @@ async function loadList(append) {
     status(err.message, true);
     return;
   }
-  state.messages = append ? state.messages.concat(data.messages) : data.messages;
+  // Mails, die gerade gelöscht/verschoben werden, nicht wieder auftauchen lassen
+  const fresh = data.messages.filter((m) => !pendingMail.has(m.id));
+  state.messages = append ? state.messages.concat(fresh) : fresh;
   state.more = data.more;
   state.next = data.next || "";
   renderList();
@@ -1614,25 +1616,39 @@ function dropTarget(el, f) {
   });
 }
 
-async function moveMessage(id, folderId) {
+// Löschen und Verschieben wirken sofort in der Liste; der Server (IMAP) arbeitet im
+// Hintergrund. Doppelte Klicks auf dieselbe Mail werden ignoriert. Schlägt es fehl,
+// kommt die Mail mit der Fehlermeldung zurück in die Liste.
+const pendingMail = new Set();
+
+async function mailAction(id, run, done) {
+  if (pendingMail.has(id)) return;
+  pendingMail.add(id);
+  removeFromList(id);
   try {
-    await api("POST", `/api/messages/${id}/move`, { folderId });
-    status("Verschoben nach " + folderName(folderId));
-    removeFromList(id);
+    status(done(await run()));
+  } catch (err) {
+    pendingMail.delete(id);
+    await loadList(); // Mail zurück in die Liste
+    status(err.message, true);
+  } finally {
+    pendingMail.delete(id);
     refreshCounts();
-  } catch (err) { status(err.message, true); }
+  }
+}
+
+async function moveMessage(id, folderId) {
+  await mailAction(id, () => api("POST", `/api/messages/${id}/move`, { folderId }), () => "Verschoben nach " + folderName(folderId));
 }
 
 async function deleteMessage(id) {
+  if (pendingMail.has(id)) return;
   const m = state.messages.find((x) => x.id === id) || state.current?.message;
   const f = state.folders.find((x) => x.id === m?.folderId);
-  if (f && f.specialUse === "\\Trash" && !confirm("Aus dem Postfach löschen?\n\nDie Mail bleibt vollständig im Mail-Archiv erhalten.")) return;
-  try {
-    await api("POST", `/api/messages/${id}/delete`);
-    status(f && f.specialUse === "\\Trash" ? "Aus dem Postfach gelöscht – im Mail-Archiv aufbewahrt" : "In den Papierkorb verschoben");
-    removeFromList(id);
-    refreshCounts();
-  } catch (err) { status(err.message, true); }
+  const final = f && f.specialUse === "\\Trash";
+  if (final && !confirm("Aus dem Postfach löschen?\n\nDie Mail bleibt vollständig im Mail-Archiv erhalten.")) return;
+  await mailAction(id, () => api("POST", `/api/messages/${id}/delete`),
+    () => (final ? "Aus dem Postfach gelöscht – im Mail-Archiv aufbewahrt" : "In den Papierkorb verschoben"));
 }
 
 async function refreshCounts() {
@@ -5110,6 +5126,11 @@ $("#sync-btn").addEventListener("click", async () => {
   setTimeout(async () => { await refreshCounts(); if (!state.query) loadList(); }, 3000);
 });
 
+function hoverMailId() {
+  const li = [...document.querySelectorAll("#msg-list .msg[data-id]:hover")].pop();
+  return li ? +li.dataset.id : 0;
+}
+
 // Tastenkürzel: j/k = nächste/vorige, r = antworten, / = suchen, Entf = löschen
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, textarea, select, dialog, [contenteditable]") || !$("#settings-view").hidden) return;
@@ -5118,7 +5139,11 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "k" || e.key === "ArrowUp") { const p = state.messages[idx - 1]; if (p) { openMessage(p.id); e.preventDefault(); } }
   else if (e.key === "r" && state.current) openCompose("reply");
   else if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
-  else if (e.key === "Delete" && state.selectedId) deleteMessage(state.selectedId);
+  else if (e.key === "Delete") {
+    // Maus über einer Mail in der Liste: diese (ohne sie zu öffnen), sonst die geöffnete
+    const id = hoverMailId() || state.selectedId;
+    if (id) { e.preventDefault(); deleteMessage(id); }
+  }
   else if (e.key === "Escape" && narrowMQ.matches) { setReading(false); setSide(false); }
 });
 

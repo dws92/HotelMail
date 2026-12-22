@@ -526,7 +526,16 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
+// slowIMAP schreibt ins Protokoll, wenn eine Aktion am Mailserver auffällig lange dauert
+// (zur Fehlersuche, z. B. abgerissene Verbindung oder langsamer Server).
+func (s *Server) slowIMAP(what string, start time.Time) {
+	if d := time.Since(start); d > 2*time.Second {
+		s.log.Warn("HotelMail: Mailserver antwortet langsam", "aktion", what, "dauer", d.Round(100*time.Millisecond).String())
+	}
+}
+
 func (s *Server) moveMessage(ctx context.Context, m *store.Message, src, dst *store.Folder) error {
+	defer s.slowIMAP("verschieben", time.Now())
 	if err := s.pool.Move(ctx, src.AccountID, src.Name, m.UID, dst.Name); err != nil {
 		return err
 	}
@@ -557,7 +566,9 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusConflict, "Die Mail konnte nicht archiviert werden und wurde deshalb nicht gelöscht: "+aerr.Error())
 			return
 		}
+		start := time.Now()
 		err = s.pool.Delete(r.Context(), src.AccountID, src.Name, m.UID)
+		s.slowIMAP("löschen", start)
 		if err == nil {
 			_ = s.st.DeleteMessages(r.Context(), []int64{m.ID})
 			_ = s.st.RecountFolder(r.Context(), src.ID)

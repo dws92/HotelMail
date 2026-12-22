@@ -178,7 +178,11 @@ Millisekunden antwortet.
   gibt es dort nicht. Erlaubt sind nur verschlüsselte Verbindungen auf den üblichen Ports und keine
   Server im eigenen Netz (Schutz davor, dass HotelMail als Sprungbrett ins Hausnetz dient).
   Administratoren können das Anlegen eigener Postfächer abschalten.
-- Tastenkürzel: `j`/`k` bzw. Pfeile = nächste/vorige, `r` = antworten, `/` = suchen, `Entf` = löschen
+- Tastenkürzel: `j`/`k` bzw. Pfeile = nächste/vorige, `r` = antworten, `/` = suchen, `Entf` = löschen (die Mail
+  unter dem Mauszeiger in der Liste – ohne sie zu öffnen –, sonst die geöffnete). Löschen und
+  Verschieben wirken sofort in der Liste, der Mailserver arbeitet im Hintergrund; schlägt es fehl,
+  kommt die Mail mit einer Meldung zurück. Antwortet der Mailserver auffällig langsam (über 2 s),
+  steht das im Protokoll („Mailserver antwortet langsam“).
 
 ## Warum es schnell und schlank ist
 

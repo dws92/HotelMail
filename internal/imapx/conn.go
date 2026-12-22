@@ -103,6 +103,27 @@ type pooled struct {
 	mu       sync.Mutex
 	c        *imapclient.Client
 	selected string
+	used     time.Time // letzte erfolgreiche Benutzung
+}
+
+// idleCheck: nach so langer Pause wird die Verbindung vor dem nächsten Befehl kurz
+// geprüft. Router und Firewalls trennen ruhende Verbindungen oft still – ein Befehl
+// darauf hinge sonst, bis TCP den Abbruch bemerkt (mitunter Minuten).
+const (
+	idleCheck   = 2 * time.Minute
+	noopTimeout = 5 * time.Second
+)
+
+// alive: NOOP mit Zeitlimit; hängt der Server, gilt die Verbindung als tot.
+func alive(c *imapclient.Client) bool {
+	done := make(chan error, 1)
+	go func() { done <- c.Noop().Wait() }()
+	select {
+	case err := <-done:
+		return err == nil
+	case <-time.After(noopTimeout):
+		return false // reset() schließt die Verbindung, dann endet auch die Goroutine
+	}
 }
 
 func NewPool(st *store.Store, box *secret.Box, allowInsecure bool) *Pool {
@@ -122,6 +143,9 @@ func (p *Pool) Do(ctx context.Context, accountID int64, folder string, fn func(c
 
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
+	if pc.c != nil && time.Since(pc.used) > idleCheck && !alive(pc.c) {
+		pc.reset()
+	}
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		if pc.c == nil {
@@ -152,6 +176,7 @@ func (p *Pool) Do(ctx context.Context, accountID int64, folder string, fn func(c
 			pc.reset()
 			continue
 		}
+		pc.used = time.Now()
 		return err
 	}
 	return lastErr
