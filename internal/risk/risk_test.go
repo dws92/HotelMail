@@ -30,6 +30,25 @@ func TestPhishingCases(t *testing.T) {
 			FromName: "Sarah Klein", FromAddr: "sarah.klein@gmail.com", Subject: "Tischreservierung Samstag",
 			Text: "Hallo, ich würde gerne für Samstag um 19 Uhr einen Tisch für 6 Personen reservieren.",
 		}, 0, 0, 0, ""},
+		{"Beschwerde-Masche mit Video-Link", Input{
+			FromName: "Daniel R", FromAddr: "info@dalianwuzhou.com", Subject: "Diebstahl im Hotelzimmer",
+			Text: "Ich war vom 5. bis 8. Dezember Gast in Ihrem Hotel. Als ich zurückkam, war es verschwunden. " +
+				"Meine Actionkamera hat aufgezeichnet, wie eine Mitarbeiterin das Telefon nahm. Den Clip können Sie hier ansehen: Video herunterladen. " +
+				"Ich beabsichtige, sie bei der Polizei anzuzeigen.",
+			HTML: `<p>Den Clip können Sie hier ansehen: <a href="https://clip-share.pages.dev/v/8812">Video herunterladen.</a></p>`,
+		}, Likely, 100, 0, "angeblichen Beweisen"},
+		{"Kakerlaken-Masche, Link im Text", Input{
+			FromName: "Anna", FromAddr: "anna.m@gmail.com", Subject: "Beschwerde",
+			Text: "In unserem Zimmer waren Kakerlaken! Die Fotos sind im Anhang: https://drive.google.com/file/d/abc/view",
+		}, Suspicious, 100, 0, "spricht von einem Anhang"},
+		{"echte Beschwerde ohne Link", Input{
+			FromName: "Peter Lang", FromAddr: "p.lang@web.de", Subject: "Beschwerde",
+			Text: "Leider war in unserem Zimmer Schimmel im Bad. Wir bitten um eine Rückmeldung.",
+		}, 0, 0, 0, ""},
+		{"Gast schickt Fotos ohne Beschwerde", Input{
+			FromName: "Julia", FromAddr: "julia@gmail.com", Subject: "Fotos von der Hochzeit",
+			Text: "Hier die Fotos ansehen: https://www.dropbox.com/sh/xyz",
+		}, 0, 0, 0, ""},
 		{"Tippfehler-Domain", Input{FromName: "Service", FromAddr: "info@b00king.com"}, 45, 100, 0, "vertauschten Zeichen"},
 		{"Domain mit Zusatz", Input{FromName: "Partner", FromAddr: "a@booking.com-extranet.ru"}, 45, 100, 0, "gibt sich als"},
 		{"Adresse im Namen", Input{FromName: "service@paypal.de", FromAddr: "x@mailer-abc.ru"}, 40, 100, 0, "Im Absendernamen steht"},

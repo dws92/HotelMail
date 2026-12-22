@@ -635,6 +635,7 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		}
 	}
 	texts := make([]string, len(out))
+	htmls := make([]string, len(out)) // für die Link-Prüfung schon in der Liste (ohne Öffnen)
 	for _, idxs := range groups {
 		tp := parts[idxs[0]]
 		sec := &imap.FetchItemBodySection{Part: tp.path, Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: maxIndexText}}
@@ -660,6 +661,7 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 			p := parts[i]
 			txt := mailparse.DecodePart(raw, p.encoding, p.charset)
 			if p.html {
+				htmls[i] = txt
 				txt = mailparse.HTMLToText(txt)
 			} else {
 				txt = mailparse.CollapseSpace(txt)
@@ -671,9 +673,11 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 	for i, m := range out {
 		m.Snippet = mailparse.Snippet(texts[i], 180)
 		docs[i] = store.IndexDoc{Body: texts[i]}
-		// Erste Einschätzung ohne Links; beim Öffnen wird sie mit der ganzen Mail verfeinert.
+		// Erste Einschätzung schon beim Abruf – mit den Links des Textteils, damit
+		// verdächtige Mails in der Liste auffallen, ohne sie öffnen zu müssen.
+		// Beim Öffnen wird sie mit der ganzen Mail verfeinert.
 		r := risk.Analyze(risk.Input{FromName: m.FromName, FromAddr: m.FromAddr, Subject: m.Subject, Text: texts[i],
-			Attachments: attNames[i], H: riskH[i]})
+			HTML: htmls[i], Attachments: attNames[i], H: riskH[i]})
 		m.Phish, m.Spam = r.Phish, r.Spam
 	}
 	return out, s.st.InsertMessages(ctx, out, docs)

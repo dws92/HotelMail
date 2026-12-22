@@ -193,8 +193,36 @@ func Analyze(in Input) Result {
 		}
 	}
 
-	// 9. Typische Formulierungen
 	body := strings.ToLower(in.Subject + "\n" + in.Text)
+
+	// 9. Beschwerde-Masche: angeblicher Gast meldet Diebstahl, Ungeziefer o. Ä.,
+	// droht mit Polizei oder Anwalt und schickt einen Link zum „Video“/„Foto“.
+	// Hinter dem Link steckt Schadsoftware oder eine gefälschte Anmeldeseite.
+	complaint := 0
+	for _, re := range complaintGroups {
+		if re.MatchString(body) {
+			complaint++
+		}
+	}
+	var proof *link
+	for _, l := range links(in.HTML, in.Text) {
+		if trackers[registrable(l.host)] || (fromDomain != "" && registrable(l.host) == registrable(fromDomain)) {
+			continue
+		}
+		if fileHosts[registrable(l.host)] || fileHosts[l.host] || evidenceRe.MatchString(l.text) {
+			proof = &l
+			break
+		}
+	}
+	if proof != nil && complaint > 0 {
+		s.add(36+min(complaint, 3)*8, 0, "Beschwerde (z. B. Diebstahl, Ungeziefer, Polizei) mit Link zu angeblichen Beweisen auf „"+proof.host+
+			"“ – eine verbreitete Masche gegen Hotels, um Schadsoftware unterzuschieben. Den Link nicht öffnen; bei echten Gästen über die Buchung nachfragen.")
+	}
+	if proof != nil && len(in.Attachments) == 0 && attachClaimRe.MatchString(body) {
+		s.add(15, 0, "Der Text spricht von einem Anhang, die Mail hat aber keinen – stattdessen ein Link auf „"+proof.host+"“.")
+	}
+
+	// 10. Typische Formulierungen
 	n := 0
 	for _, re := range phishPhrases {
 		if re.MatchString(body) {
@@ -482,6 +510,28 @@ var trackers = map[string]bool{"list-manage.com": true, "mailchimp.com": true, "
 var shorteners = map[string]bool{"bit.ly": true, "tinyurl.com": true, "t.co": true, "goo.gl": true, "ow.ly": true, "is.gd": true,
 	"buff.ly": true, "cutt.ly": true, "rebrand.ly": true, "shorturl.at": true, "rb.gy": true, "t.ly": true, "tiny.cc": true}
 
+// Beschwerde-Masche: jede Gruppe zählt einmal (Diebstahl, Ungeziefer, Drohung, Aufnahme).
+var complaintGroups = compileAll(
+	`diebstahl|gestohlen|entwendet|bestohlen|(war|ist|sind)\s+(es\s+|sie\s+)?verschwunden|stolen|theft|missing\s+from\s+my\s+room`,
+	`kakerlake|schabe[n]?\b|bettwanze|ungeziefer|ratte[n]?\b|mäuse|schimmel|lebensmittelvergiftung|cockroach|bed\s?bugs?|\brats?\b|food\s+poisoning`,
+	`polizei|strafanzeige|anzeige\s+(zu\s+)?erstatten|anzuzeigen|anwalt|rechtliche\s+schritte|schadensersatz|police|lawyer|attorney|legal\s+action`,
+	`aufgezeichnet|aufnahme|überwachungs|kamera|bewegungserkennung|recorded|footage|camera`,
+)
+
+// Linktext, der angebliche Beweise verspricht
+var evidenceRe = regexp.MustCompile(`(?i)video|clip|foto|bild(er)?\b|aufnahme|beweis|screenshot|herunterladen|download|ansehen|photo|picture|evidence|footage|view\s+file`)
+
+// Text behauptet einen Anhang
+var attachClaimRe = regexp.MustCompile(`(?i)im\s+anhang|angehängt|beigefügt|anbei|attached|attachment`)
+
+// Dateiablagen und Baukasten-Seiten, über die solche „Beweise“ verlinkt werden
+var fileHosts = map[string]bool{"drive.google.com": true, "docs.google.com": true, "sites.google.com": true, "dropbox.com": true,
+	"wetransfer.com": true, "we.tl": true, "1drv.ms": true, "onedrive.live.com": true, "sharepoint.com": true, "mega.nz": true,
+	"mediafire.com": true, "box.com": true, "icloud.com": true, "pages.dev": true, "workers.dev": true, "r2.dev": true,
+	"netlify.app": true, "vercel.app": true, "github.io": true, "glitch.me": true, "web.app": true, "firebaseapp.com": true,
+	"firebasestorage.googleapis.com": true, "storage.googleapis.com": true, "blogspot.com": true, "weebly.com": true,
+	"wixsite.com": true, "canva.site": true, "notion.site": true, "filemail.com": true, "sendspace.com": true, "gofile.io": true}
+
 var phishPhrases = compileAll(
 	`konto\s+(wurde\s+|ist\s+)?(gesperrt|eingeschränkt|deaktiviert)`,
 	`(bestätigen|verifizieren|aktualisieren)\s+sie\s+(ihre?|das|die)\s+(daten|identität|konto|zahlungs|kreditkart|anmelde|login|bankverbindung)`,
@@ -516,6 +566,7 @@ func compileAll(p ...string) []*regexp.Regexp {
 type link struct {
 	host  string
 	shown string // Domain, die im Linktext steht (falls er wie eine Adresse aussieht)
+	text  string // Linktext bzw. bei nackten Adressen im Text die Worte davor (klein geschrieben)
 }
 
 var shownDomainRe = regexp.MustCompile(`(?i)^(?:https?://)?(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:[/:?#].*)?$`)
@@ -532,12 +583,18 @@ func links(rawHTML, text string) []link {
 			return
 		}
 		u, _ = unwrapURL(u) // Schutz-Links (Sophos, Safe Links …): das echte Ziel prüfen
-		l := link{host: strings.ToLower(u.Hostname())}
+		l := link{host: strings.ToLower(u.Hostname()), text: strings.ToLower(shownText)}
 		if m := shownDomainRe.FindStringSubmatch(strings.TrimSpace(shownText)); m != nil {
 			l.shown = strings.ToLower(m[1])
 		}
 		key := l.host + "|" + l.shown
 		if seen[key] || len(out) >= maxLinks {
+			// gleiches Ziel: Linktext ergänzen (z. B. „Video herunterladen“ beim zweiten Link)
+			for i := range out {
+				if out[i].host+"|"+out[i].shown == key && len(out[i].text) < 300 {
+					out[i].text += " " + l.text
+				}
+			}
 			return
 		}
 		seen[key] = true
@@ -579,8 +636,9 @@ func links(rawHTML, text string) []link {
 			}
 		}
 	}
-	for _, m := range textURLRe.FindAllString(text, maxLinks) {
-		addHost(m, "")
+	for _, ix := range textURLRe.FindAllStringIndex(text, maxLinks) {
+		before := text[max(0, ix[0]-80):ix[0]] // „Video ansehen: https://…“
+		addHost(text[ix[0]:ix[1]], before)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].shown != "" && out[j].shown == "" })
 	return out

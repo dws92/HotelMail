@@ -118,8 +118,12 @@ Millisekunden antwortet.
   die Mail kommt aber von booking-guest-verify.com“. Geprüft werden u. a. Absendername gegen Adresse,
   nachgemachte Domains (b00king.com, booking.com-verify.ru), Antwortadresse, SPF/DKIM/DMARC-Ergebnis
   des Mailservers, Urteil des Spamfilters (SpamAssassin/Plesk), Links, deren Text eine andere Adresse
-  zeigt als ihr Ziel, gefährliche Anhänge und typische Formulierungen. In der Liste erscheint
-  „Phishing?“, „Verdächtig“ oder „Spam?“. Bei starkem Verdacht wird die Mail als Text ohne anklickbare
+  zeigt als ihr Ziel, gefährliche Anhänge und typische Formulierungen. Erkannt wird auch die
+  **Beschwerde-Masche** gegen Hotels: ein angeblicher Gast meldet Diebstahl, Kakerlaken o. Ä., droht
+  mit Polizei oder Anwalt und verlinkt ein „Video“ oder „Foto“ (oft auf Dateiablagen wie Google Drive,
+  Dropbox, pages.dev) – oder behauptet einen Anhang, den es nicht gibt. Die Links werden schon beim
+  Abruf geprüft, die Warnung steht also in der Liste, ohne dass man die Mail öffnen muss. In der Liste
+  erscheint „Phishing?“, „Verdächtig“ oder „Spam?“. Bei starkem Verdacht wird die Mail als Text ohne anklickbare
   Links angezeigt, Bilder bleiben blockiert – auch bei „sicheren Absendern“.
 - **Anmeldung über Authelia** (OpenID Connect) mit zweitem Faktor – für den sicheren Zugriff über das
   Internet. Einrichtung in den Einstellungen, Passwort-Anmeldung danach abschaltbar (siehe unten).
