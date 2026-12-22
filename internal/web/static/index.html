@@ -664,6 +664,9 @@
         <p class="hint" style="margin-bottom:4px">Automatisch einen Vorschlag schreiben für:</p>
         <div id="ai-cats" class="ai-cats"></div>
         <label>Nur Mails der letzten … Tage<input type="number" name="maxAgeDays" min="1" max="30" style="max-width:8em"></label>
+        <label>Keine KI-Vorschläge für diese Absender (eine Adresse oder Domain je Zeile)<textarea name="blocked" rows="4" maxlength="60000" spellcheck="false" placeholder="newsletter@lieferant.de&#10;@booking.com"></textarea></label>
+        <p class="hint">„@firma.de“ gilt für alle Adressen dieser Domain. Mails dieser Absender werden nicht automatisch bearbeitet (auch nicht an
+          einen Cloud-Anbieter geschickt); von Hand geht es weiterhin. Im KI-Feld einer Mail lässt sich der Absender auch direkt ergänzen.</p>
         <p class="hint">Bearbeitet wird der Posteingang der Firmenpostfächer, nicht die eigenen Postfächer der Mitarbeiter (dort nur auf
           Knopfdruck). Mails mit Verdacht auf Spam oder Phishing werden übersprungen. Ein Vorschlag kann zu jeder Mail auch von Hand erstellt werden.</p>
         <p class="hint" id="ai-stats"></p>

@@ -753,3 +753,4 @@ dialog.compose.with-orig > form { flex: 1 1 0; min-width: 0; }
   dialog.compose.with-orig > form { flex: none; width: 100%; }
   .compose-orig { order: -1; position: static; width: 100%; height: 42dvh; flex: none; }
 }
+.ai-actions .ai-never { margin-left: auto; }

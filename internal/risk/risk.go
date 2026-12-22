@@ -808,3 +808,7 @@ func cleanDomain(raw string) (string, error) {
 	}
 	return d, nil
 }
+
+// Freemail: Domain eines allgemeinen Mail-Anbieters (gmail.com, web.de …) – dort
+// steht die Domain nicht für eine Firma, also nie die ganze Domain sperren.
+func Freemail(domain string) bool { return freemail[registrable(strings.ToLower(domain))] }

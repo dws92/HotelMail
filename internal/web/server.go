@@ -193,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/messages/{id}/thread", s.handleThread)
 	api("GET /api/messages/{id}/ai", s.handleMessageAI)
 	api("POST /api/messages/{id}/ai", s.handleRequestAI)
+	api("POST /api/messages/{id}/ai/block", s.handleAIBlock)
 	api("GET /api/facts", s.handleFacts)
 	api("GET /api/messages/{id}/forward", s.handleForward)
 	api("GET /api/about", s.handleAbout)

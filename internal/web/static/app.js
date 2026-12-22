@@ -3937,12 +3937,36 @@ function renderAI(m, v) {
   box.hidden = false;
   box.classList.toggle("collapsed", !aiOpen.v);
   const ask = (label) => h("button", { onclick: () => loadAI(m, true) }, label);
+  // „Für diesen Absender nie“: Adresse oder ganze Domain auf die Liste setzen
+  const setBlock = async (scope, off) => {
+    try {
+      const r = await api("POST", `/api/messages/${m.id}/ai/block`, { scope, off });
+      status(off ? "KI-Vorschläge für diesen Absender wieder erlaubt" : "Für diesen Absender werden keine KI-Vorschläge mehr erstellt");
+      if (state.current?.message.id === m.id) renderAI(m, r);
+    } catch (err) { status(err.message, true); }
+  };
+  const addr = (m.fromAddr || "").toLowerCase();
+  const never = addr && !v.blocked ? h("button", { class: "ghost ai-never", title: "Keine KI-Vorschläge mehr für diesen Absender",
+    onclick: (e) => {
+      e.stopPropagation(); // sonst schließt der Klick das Menü gleich wieder
+      const r = e.currentTarget.getBoundingClientRect();
+      showCtxMenu([
+        ctxItem("Nur diese Adresse: " + addr, () => setBlock("address")),
+        v.domain ? ctxItem("Ganze Domain: @" + v.domain, () => setBlock("domain")) : null,
+      ], r.left, r.bottom + 4, "Keine KI-Vorschläge für");
+    } }, "Für diesen Absender nie …") : null;
   let sum = "", body = [];
-  switch (v.status) {
+  if (v.blocked && (v.status === "" || v.status === "uebersprungen")) {
+    sum = "Absender ausgenommen";
+    body = [h("p", { class: "hint" }, `Für „${v.blocked}“ werden keine KI-Vorschläge erstellt (Liste unter Einstellungen → KI-Assistent).`),
+      h("div", { class: "ai-actions" },
+        h("button", { onclick: () => setBlock("", true) }, "Wieder erlauben"),
+        ask("Einmalig Vorschlag erstellen"))];
+  } else switch (v.status) {
     case "":
       sum = "Noch kein Vorschlag";
       body = [h("p", { class: "hint" }, "Das Sprachmodell schreibt einen Antwortentwurf aus den Hotel-Infos und der Webseite. Sie prüfen und senden selbst."),
-        h("div", { class: "ai-actions" }, ask("Vorschlag erstellen"))];
+        h("div", { class: "ai-actions" }, ask("Vorschlag erstellen"), never)];
       break;
     case "wartet":
       sum = v.position > 1 ? `wartet (Platz ${v.position})` : "wartet …";
@@ -3954,7 +3978,7 @@ function renderAI(m, v) {
       break;
     case "uebersprungen":
       sum = v.categoryLabel || "kein Vorschlag";
-      body = [h("p", { class: "hint" }, v.note || "Kein Vorschlag nötig."), h("div", { class: "ai-actions" }, ask("Trotzdem Vorschlag erstellen"))];
+      body = [h("p", { class: "hint" }, v.note || "Kein Vorschlag nötig."), h("div", { class: "ai-actions" }, ask("Trotzdem Vorschlag erstellen"), never)];
       break;
     case "fehler":
       sum = "Fehler";
@@ -3970,7 +3994,8 @@ function renderAI(m, v) {
         h("div", { class: "ai-actions" },
           h("button", { class: "primary", onclick: () => openCompose("reply", v.draft) }, "Als Antwort übernehmen"),
           ask("Neu erstellen"),
-          v.seconds ? h("span", { class: "hint" }, `${v.seconds} s`) : null),
+          v.seconds ? h("span", { class: "hint" }, `${v.seconds} s`) : null,
+          never),
       ];
     }
   }
@@ -4008,6 +4033,7 @@ function fillAI(v) {
   f.length.value = c.length || "mittel";
   f.creativity.value = c.creativity || "niedrig";
   f.maxAgeDays.value = c.maxAgeDays || 3;
+  f.blocked.value = (v.blocked || []).join("\n");
   f.apiKey.value = "";
   aiClearKey = false;
   const on = new Set(c.categories || []);
@@ -4066,6 +4092,7 @@ function aiBody(f) {
     length: f.length.value, creativity: f.creativity.value, instructions: f.instructions.value, avoid: f.avoid.value, example: f.example.value,
     categories: [...f.querySelectorAll("input[name=cat]:checked")].map((x) => x.value), maxAgeDays: +f.maxAgeDays.value,
     siteUrl: f.siteUrl.value.trim(), siteDaily: f.siteDaily.checked, siteOff: !f.siteUse.checked,
+    blocked: f.blocked.value.split("\n"),
   };
 }
 

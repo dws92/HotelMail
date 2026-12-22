@@ -103,6 +103,12 @@ Millisekunden antwortet.
   Rechnung, Werbung …) und schreibt zu Anfragen einen **Antwortvorschlag** aus den **Hotel-Infos** und der
   eigenen **Webseite**. Der Vorschlag steht über der Mail; „Als Antwort übernehmen“ öffnet das
   Antwortfenster – gesendet wird nie automatisch. Siehe „KI-Assistent: Antwortvorschläge“.
+- **Keine KI-Vorschläge für bestimmte Absender**: unter Einstellungen → KI-Assistent → „Keine
+  KI-Vorschläge für diese Absender“ (eine Adresse oder Domain je Zeile; „@firma.de“ gilt für die ganze
+  Domain samt Unterdomains). Jeder Mitarbeiter kann im KI-Feld einer Mail über „Für diesen Absender nie …“
+  die Adresse oder die ganze Domain ergänzen und dort auch „Wieder erlauben“. Bei allgemeinen
+  Mail-Anbietern (gmail.com, web.de …) lässt sich nur die einzelne Adresse sperren. Von Hand
+  („Einmalig Vorschlag erstellen“) geht es weiterhin.
 - **Sortieren** jeder Liste (oben über der Liste) nach **Eingangsdatum**, **Priorität** (mit Zwischen-
   überschriften Dringend/Hoch/Normal/Niedrig), **Absender** oder **Empfänger** – jeweils umkehrbar
   (neueste/älteste zuerst, A–Z/Z–A). Die Wahl wird pro Ordner gemerkt (z. B. „Gesendet“ nach Empfänger),
@@ -246,7 +252,8 @@ nur wenige, gut gepflegte Abhängigkeiten (alle in `go.mod` mit Prüfsumme in `g
   vorher geschwärzt (abschaltbar), die Absenderadresse wird nie übermittelt. API-Schlüssel werden
   verschlüsselt gespeichert und nie wieder angezeigt. Das Modell bekommt keine Werkzeuge und kann nichts senden, löschen oder abrufen – es
   liefert nur Text. Der Mailtext gilt als nicht vertrauenswürdig (Anweisungen darin werden ignoriert),
-  Mails mit Spam-/Phishing-Verdacht werden nicht bearbeitet. Vorschläge werden mit AES-256-GCM
+  Mails mit Spam-/Phishing-Verdacht werden nicht bearbeitet, ebenso Mails von Absendern auf der Liste
+  „Keine KI-Vorschläge“ (siehe unten) – diese gehen auch nie an einen Cloud-Anbieter. Vorschläge werden mit AES-256-GCM
   verschlüsselt gespeichert. Die Webseite wird nur von der eingetragenen Adresse gelesen (keine
   Weiterleitung auf fremde Seiten)
 - **Sitzungen**: zufälliges Token, in der DB nur als Hash; Cookie `__Host-`, `Secure`,

@@ -304,6 +304,9 @@ func (s *Server) aiProcess(ctx context.Context, c aiConfig, job *store.AIJob) (*
 	if err != nil {
 		return nil, err
 	}
+	if e := blockedBy(s.aiBlocked(ctx), m.FromAddr); e != "" && !job.Manual {
+		return &aiResult{note: "Für diesen Absender sind KI-Vorschläge abgeschaltet („" + e + "“)."}, nil
+	}
 	raw, err := s.rawMessage(ctx, m, f, "geoeffnet")
 	if err != nil {
 		return nil, fmt.Errorf("Mail nicht lesbar: %w", err)
@@ -524,6 +527,10 @@ func (s *Server) aiView(ctx context.Context, m *store.Message, f *store.Folder) 
 	if !c.Enabled || m.MessageID == "" {
 		return out
 	}
+	out["blocked"] = blockedBy(s.aiBlocked(ctx), m.FromAddr)
+	if _, dom, ok := strings.Cut(strings.ToLower(m.FromAddr), "@"); ok && !risk.Freemail(dom) {
+		out["domain"] = dom // ganze Domain sperrbar (nicht bei gmail.com & Co.)
+	}
 	d, err := s.st.AIDraft(ctx, f.AccountID, m.MessageID)
 	if err != nil {
 		return out
@@ -687,7 +694,7 @@ func (s *Server) handleAISettings(w http.ResponseWriter, r *http.Request) {
 	for _, id := range ai.CategoryOrder {
 		cats = append(cats, map[string]string{"id": id, "label": ai.Categories[id]})
 	}
-	writeJSON(w, map[string]any{"config": s.aiConfig(ctx), "stats": stats, "kinds": ai.Kinds, "keySaved": keys, "categories": cats,
+	writeJSON(w, map[string]any{"config": s.aiConfig(ctx), "blocked": s.aiBlocked(ctx), "stats": stats, "kinds": ai.Kinds, "keySaved": keys, "categories": cats,
 		"site": map[string]any{"result": s.siteResult(ctx), "running": running, "pages": pages, "chunks": chunks, "list": list}})
 }
 
@@ -714,8 +721,9 @@ func checkAIURL(provider, raw string) (string, error) {
 
 type aiIn struct {
 	aiConfig
-	APIKey   string `json:"apiKey"`   // neu eingegeben (leer = gespeicherten behalten)
-	ClearKey bool   `json:"clearKey"` // gespeicherten Schlüssel löschen
+	APIKey   string   `json:"apiKey"`   // neu eingegeben (leer = gespeicherten behalten)
+	ClearKey bool     `json:"clearKey"` // gespeicherten Schlüssel löschen
+	Blocked  []string `json:"blocked"`  // Absender ohne KI-Vorschläge (nil = unverändert)
 }
 
 const (
@@ -807,6 +815,14 @@ func (s *Server) handleSaveAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	var blocked []string
+	if in.Blocked != nil {
+		var err error
+		if blocked, err = cleanBlockList(in.Blocked); err != nil {
+			httpError(w, http.StatusBadRequest, "Keine KI-Vorschläge für: "+err.Error())
+			return
+		}
+	}
 	key := strings.TrimSpace(in.APIKey)
 	if len(key) > maxAIKeySize || hasCtl(key) || strings.ContainsAny(key, " \t") {
 		httpError(w, http.StatusBadRequest, "Der API-Schlüssel sieht nicht gültig aus.")
@@ -827,6 +843,12 @@ func (s *Server) handleSaveAI(w http.ResponseWriter, r *http.Request) {
 			what = "gespeichert"
 		}
 		s.st.Audit(ctx, userFrom(r).ID, "settings.ai.key", in.Provider+": Schlüssel "+what, s.clientIP(r))
+	}
+	if blocked != nil {
+		if err := s.setAIBlocked(ctx, blocked); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
 	}
 	old := s.aiConfig(ctx)
 	b, _ := json.Marshal(in.aiConfig)
