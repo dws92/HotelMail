@@ -2,6 +2,7 @@
 
 Diese Anleitung richtet sich an Gastronomen und Hoteliers, die sich mit Computern auskennen, aber keine
 IT-Profis sind. Sie brauchen keine Programmierkenntnisse. Rechnen Sie mit **30 bis 60 Minuten**.
+Die Bilder zeigen, wie die jeweilige Seite in HotelMail aussieht (mit Beispielangaben).
 
 **Inhalt**
 
@@ -94,7 +95,10 @@ Damit Kollegen von ihren Rechnern zugreifen können:
 
 1. In HotelMail oben rechts **Einstellungen** → **System & Port**.
 2. Bei „Erreichbar von“ **allen Rechnern im Netzwerk** wählen → **Übernehmen**.
-3. Unter dem Feld steht nun die Adresse für die Kollegen, z. B. `https://rezeption-pc:8080`.
+3. Der gelbe Hinweis zeigt, was die Kollegen eintippen, z. B. `rezeption-pc:8080`.
+
+   <img src="bilder/einrichtung/04-netzwerk.png" alt="Einstellungen → System & Port: Erreichbar von allen Rechnern im Netzwerk" width="640">
+
 
 ### Schritt 5: Dauerhaft im Hintergrund laufen lassen (empfohlen)
 
@@ -196,7 +200,11 @@ Dann im Browser `http://<IP-des-Servers>:8080` öffnen und wie oben weitermachen
 2. Benutzername (z. B. `anna`), Ihren Namen und ein **sicheres Passwort** (mindestens 10 Zeichen,
    besser länger) festlegen → **Einrichten und anmelden**.
 
-Sie sind jetzt angemeldet. Das Konto ist Administrator und darf alles einstellen.
+   <img src="bilder/einrichtung/01-einrichten.png" alt="Formular „HotelMail einrichten“ mit Einrichtungscode" width="360">
+
+
+Sie sind jetzt angemeldet. Das Konto ist Administrator und darf alles einstellen. HotelMail öffnet
+direkt die Einstellungen für das erste Postfach.
 
 ### Schritt 2: Postfach verbinden
 
@@ -212,6 +220,9 @@ Sie sind jetzt angemeldet. Das Konto ist Administrator und darf alles einstellen
 
 → **Verbindung testen** → wenn grün: **Speichern**.
 
+<img src="bilder/einrichtung/02-postfach.png" alt="Einstellungen → Postfächer: Formular „Neues Postfach“ ausgefüllt" width="800">
+
+
 HotelMail lädt jetzt die Mails. Bei großen Postfächern (mehrere GB) dauert der erste Abgleich
 einige Stunden – Sie können währenddessen schon arbeiten.
 
@@ -222,12 +233,19 @@ einige Stunden – Sie können währenddessen schon arbeiten.
 
 **Einstellungen → Absender & Signaturen**: Für jede Adresse, von der gesendet wird, einen Absender
 anlegen (Name, Adresse, Signatur). Die Signatur können Sie aus Outlook kopieren und einfügen.
+Platzhalter wie `{{name}}` werden beim Senden durch den Namen des Mitarbeiters ersetzt.
+
+<img src="bilder/einrichtung/09-signatur.png" alt="Einstellungen → Absender & Signaturen: Absender mit Signatur" width="800">
+
 
 ### Schritt 4: Kollegen anlegen
 
 **Einstellungen → Benutzer** (Formular „Neuer Benutzer“, sonst auf **Neu**): Benutzername, Name,
 vorläufiges Passwort, Rolle **Mitarbeiter**. Unter **„Zugriff auf Postfächer“** ankreuzen, welche
 Postfächer die Person sieht – ohne Haken sieht sie keines.
+
+<img src="bilder/einrichtung/03-benutzer.png" alt="Einstellungen → Benutzer: Formular „Neuer Benutzer“" width="800">
+
 
 > Im Hotelnetz kann man statt Passwort auch eine **PIN** erlauben (Einstellungen →
 > Anmeldung (PIN, Authelia)). Die PIN funktioniert nur im eigenen Netz.
@@ -250,12 +268,23 @@ eine Minute und gilt danach dauerhaft.
 1. Im Browser die Adresse von HotelMail eintippen, z. B. `192.168.1.18:8080` oder
    `rezeption-pc:8080`. Es öffnet sich die Seite **„Mit HotelMail verbinden“**.
    (Direkt: `http://<adresse>:<port>/verbinden`)
+
+   <img src="bilder/einrichtung/06-verbinden.png" alt="Seite „Mit HotelMail verbinden“ am PC" width="700">
+
 2. **Prüfcode vergleichen:** Der Code auf der Seite muss mit dem in HotelMail unter
-   *Einstellungen → System & Port* übereinstimmen. Stimmt er nicht, nicht weitermachen und den
-   Administrator fragen.
+   *Einstellungen → System & Port* übereinstimmen (Kasten „Weitere Geräte verbinden“). Stimmt er
+   nicht, nicht weitermachen und den Administrator fragen.
+
+   <img src="bilder/einrichtung/05-https.png" alt="Einstellungen → System & Port: Kasten „Weitere Geräte verbinden“ mit Prüfcode" width="640">
+
 3. **„Zertifikat herunterladen“** und der Anleitung für Ihr Gerät folgen – die passende ist schon
    aufgeklappt (Windows, Firefox, iPhone/iPad, Android, Mac). Meist drei bis vier Klicks.
 4. **„Weiter zu HotelMail“** → anmelden → als Lesezeichen speichern.
+
+Auf dem Handy sieht die Seite so aus – die Anleitung für das Gerät ist schon aufgeklappt:
+
+<img src="bilder/einrichtung/07-verbinden-handy.png" alt="Seite „Mit HotelMail verbinden“ auf dem iPhone" width="300">
+
 
 > **Auf dem Handy als App:** Nach der Anmeldung im Browser-Menü „Zum Startbildschirm hinzufügen“
 > (iPhone: Teilen-Symbol → „Zum Home-Bildschirm“). HotelMail erscheint dann mit eigenem Symbol.
@@ -289,6 +318,9 @@ HotelMail aktualisiert sich selbst – auch im Docker-Container. Unter
 - **nur anzeigen** – ein Administrator installiert per Knopfdruck, oder
 - **automatisch installieren (nachts)** – empfohlen. Standardmäßig frühestens einige Tage nach
   Erscheinen einer Version, damit etwaige Fehler vorher auffallen.
+
+<img src="bilder/einrichtung/08-updates.png" alt="Einstellungen → System & Port → Updates" width="640">
+
 
 Installiert wird nur, was vom Projekt digital unterschrieben ist. Startet eine neue Version nicht,
 läuft automatisch wieder die vorherige.
