@@ -4,8 +4,8 @@
 #   docker compose logs hotelmail        Einrichtungscode beim ersten Start anzeigen
 #   docker compose pull && docker compose up -d     auf neue Version aktualisieren
 #
-# Danach im Browser: https://<IP-des-Servers>:8080 (selbst signiertes Zertifikat –
-# die Warnung des Browsers einmal bestätigen). Hinter einem Reverse-Proxy
+# Danach im Browser: http://<IP-des-Servers>:8080 – die Seite „Verbinden“ richtet
+# das Gerät einmal für HTTPS ein. Hinter einem Reverse-Proxy
 # (nginx, Traefik, Caddy …) stattdessen HM_TRUST_PROXY=1 setzen und den Port
 # nur lokal freigeben: "127.0.0.1:8080:8080".
 services:

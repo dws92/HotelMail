@@ -67,6 +67,9 @@ kein Node.js. Starten, im Browser einrichten, fertig.
 
 ## Schnellstart
 
+➡ **Neu hier? Die [Schritt-für-Schritt-Anleitung](docs/EINRICHTUNG.md) führt durch die Einrichtung
+unter Windows oder mit Docker (z. B. Synology) – ohne Programmierkenntnisse.**
+
 ### Ausprobieren ohne echtes Postfach
 
 Voraussetzung: [Go](https://go.dev/dl/) ab Version 1.26.

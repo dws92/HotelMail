@@ -20,6 +20,9 @@ HotelMail – Demo und Programm
 
 2) MIT ECHTEM POSTFACH
 
+   Ausführliche Schritt-für-Schritt-Anleitung (Windows und Docker/NAS):
+   https://github.com/dws92/HotelMail/blob/main/docs/EINRICHTUNG.md
+
    Windows:  Doppelklick auf hotelmail.exe
    Mac:      ./hotelmail        Linux: ./hotelmail
 
@@ -42,12 +45,11 @@ HotelMail – Demo und Programm
 
    KOLLEGEN AN ANDEREN RECHNERN:
    Einstellungen -> System & Port -> "allen Rechnern im Netzwerk" und
-   "Übernehmen". Die Kollegen öffnen dann https://<Rechnername>:<Port>
-   (die Adressen stehen unter dem Feld). HTTPS ist eingebaut: Beim ersten
-   Aufruf warnt der Browser einmal ("Erweitert" -> "Weiter zu ..."). Ohne
-   Warnung: dort "Zertifikat herunterladen" und auf jedem Arbeitsplatz
-   per Doppelklick unter "Vertrauenswürdige Stammzertifizierungsstellen"
-   (Lokaler Computer) installieren.
+   "Übernehmen". HTTPS ist eingebaut. Jedes Gerät wird EINMAL verbunden:
+   im Browser  http://<Rechnername>:<Port>/verbinden  öffnen (wer nur
+   die Adresse eintippt, landet automatisch dort), Prüfcode vergleichen,
+   "Zertifikat herunterladen" und der kurzen Anleitung für das Gerät
+   folgen, dann "Weiter zu HotelMail". Danach keine Warnung mehr.
 
    Windows-Firewall: Den Port freigeben (Windows Server fragt NICHT von
    selbst nach). Eingabeaufforderung "Als Administrator ausführen":

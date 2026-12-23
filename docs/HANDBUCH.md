@@ -302,6 +302,9 @@ gehen nirgendwohin.
 
 ## Installation auf dem Server
 
+Einfacher Einstieg für Windows und Docker/Synology: **[Schritt-für-Schritt-Anleitung](EINRICHTUNG.md)**.
+Dieses Kapitel beschreibt zusätzlich Linux-Server, die Kommandozeile und Reverse-Proxys.
+
 Voraussetzung zum Bauen: Go ≥ 1.26 (oder Docker).
 
 ```bash
@@ -361,9 +364,9 @@ docker compose up -d
 docker compose logs hotelmail      # zeigt beim ersten Start den Einrichtungscode
 ```
 
-Dann im Browser `https://<IP-des-Servers>:8080` öffnen (selbst signiertes Zertifikat: Warnung einmal
-bestätigen oder unter Einstellungen → System ein eigenes Zertifikat hinterlegen), den
-Einrichtungscode eingeben und das Administratorkonto anlegen.
+Dann im Browser `http://<IP-des-Servers>:8080` öffnen: Die Seite „Verbinden“ richtet das Gerät einmal
+für HTTPS ein (siehe „Zugriff von anderen Rechnern“), danach den Einrichtungscode eingeben und das
+Administratorkonto anlegen.
 
 - **Daten**: alles liegt im Volume `hotelmail-data` (Datenbank, `master.key`, Zertifikate). Sichern,
   z. B. `docker run --rm -v hotelmail-data:/data -v "$PWD":/b alpine tar czf /b/hotelmail-backup.tgz -C /data .`
@@ -410,7 +413,7 @@ DSM 7.2 mit Container Manager, Gerät mit Intel/AMD- oder 64-Bit-ARM-Prozessor.
    ```
    Eine Registrierung für `ghcr.io` ist nicht nötig. Ist Port 8080 belegt: `"8443:8080"`.
 4. Container → hotelmail → Protokoll: dort steht der **Einrichtungscode**.
-   Browser: `https://<IP-der-Synology>:8080`.
+   Browser: `http://<IP-der-Synology>:8080` – führt zur Seite „Verbinden“ (Gerät einmal einrichten).
 5. Sicherung: Hyper Backup für `docker/hotelmail` (enthält Datenbank, Mail-Archiv und `master.key` –
    den Schlüssel zusätzlich getrennt aufbewahren).
 
