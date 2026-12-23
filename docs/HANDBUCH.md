@@ -131,6 +131,16 @@ Millisekunden antwortet.
   Abruf geprüft, die Warnung steht also in der Liste, ohne dass man die Mail öffnen muss. In der Liste
   erscheint „Phishing?“, „Verdächtig“ oder „Spam?“. Bei starkem Verdacht wird die Mail als Text ohne anklickbare
   Links angezeigt, Bilder bleiben blockiert – auch bei „sicheren Absendern“.
+- **Sichere Absender: nie mehr Spam.** Wird ein Lieferant oder Stammgast fälschlich als Spam markiert:
+  im Spam-Hinweis der Mail **„Kein Spam – Absender ist sicher …“** (oder Rechtsklick auf die Mail →
+  „Absender als sicher markieren“) und „Nur diese Adresse“ oder „Ganze Domain“ wählen. Danach zeigen
+  vorhandene und neue Mails dieses Absenders kein „Spam?“ mehr, Bilder werden geladen, und eine Mail im
+  Spam-Ordner kommt zurück in den Posteingang. Die Liste steht unter Einstellungen → Sichere Absender.
+  Ganze Freemail-Domains (Gmail, GMX, Web.de …) lassen sich nicht eintragen, nur einzelne Adressen.
+  Die **Phishing-Warnung bleibt** auch bei sicheren Absendern aktiv, weil sich ein Absender fälschen
+  lässt. Hinweis: Verschiebt der Spamfilter des Mailservers (z. B. Plesk) Mails selbst in den
+  Spam-Ordner, muss der Absender zusätzlich dort auf die Positivliste (Plesk: E-Mail → Spamfilter →
+  Positivliste).
 - **Anmeldung über Authelia** (OpenID Connect) mit zweitem Faktor – für den sicheren Zugriff über das
   Internet. Einrichtung in den Einstellungen, Passwort-Anmeldung danach abschaltbar (siehe unten).
 - **Bekannte Absender (Phishing-Schutz)** unter Einstellungen → Verwaltung: Zu den 24 eingebauten Marken

@@ -670,6 +670,7 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		}
 	}
 	docs := make([]store.IndexDoc, len(out))
+	safe := s.st.SafeSenderSet(ctx)
 	for i, m := range out {
 		m.Snippet = mailparse.Snippet(texts[i], 180)
 		docs[i] = store.IndexDoc{Body: texts[i]}
@@ -679,6 +680,9 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		r := risk.Analyze(risk.Input{FromName: m.FromName, FromAddr: m.FromAddr, Subject: m.Subject, Text: texts[i],
 			HTML: htmls[i], Attachments: attNames[i], H: riskH[i]})
 		m.Phish, m.Spam = r.Phish, r.Spam
+		if m.Phish < risk.Suspicious && store.SafeIn(safe, m.FromAddr) {
+			m.Spam = 0 // sicherer Absender: nie als Spam markieren (Phishing-Prüfung bleibt)
+		}
 	}
 	return out, s.st.InsertMessages(ctx, out, docs)
 }

@@ -510,6 +510,45 @@ func (s *Store) DeleteSafeSender(ctx context.Context, id int64) error {
 	return err
 }
 
+// SafeSenderSet: alle Einträge der Liste (für viele Prüfungen am Stück, z. B. beim Abruf).
+func (s *Store) SafeSenderSet(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	rows, err := s.DB.QueryContext(ctx, `SELECT pattern FROM safe_senders`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		if rows.Scan(&p) == nil {
+			out[p] = true
+		}
+	}
+	return out
+}
+
+// SafeIn prüft eine Adresse gegen eine mit SafeSenderSet geladene Liste.
+func SafeIn(set map[string]bool, addr string) bool {
+	addr = strings.ToLower(strings.TrimSpace(addr))
+	at := strings.LastIndexByte(addr, '@')
+	return at >= 0 && (set[addr] || set[addr[at:]])
+}
+
+// ClearSpam setzt die Spam-Einschätzung aller Mails eines sicheren Absenders
+// (Adresse oder @domain) zurück – nicht bei Phishing-Verdacht (phish >= maxPhish).
+func (s *Store) ClearSpam(ctx context.Context, pattern string, maxPhish int) (int64, error) {
+	pattern = strings.ToLower(pattern)
+	match := `lower(from_addr) = ?2`
+	if strings.HasPrefix(pattern, "@") {
+		match = `substr(lower(from_addr), -length(?2)) = ?2` // endet auf @domain (ohne LIKE-Platzhalter)
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE messages SET spam=0 WHERE spam>0 AND phish<?1 AND `+match, maxPhish, pattern)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // IsSafeSender prüft Adresse und Domain gegen die Liste.
 func (s *Store) IsSafeSender(ctx context.Context, addr string) bool {
 	addr = strings.ToLower(strings.TrimSpace(addr))

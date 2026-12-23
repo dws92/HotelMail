@@ -347,6 +347,8 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	rk := risk.Analyze(risk.Input{FromName: m.FromName, FromAddr: m.FromAddr, Subject: m.Subject, Text: text,
 		HTML: p.HTML, Attachments: names, H: p.RiskHeaders})
+	trusted := s.st.IsSafeSender(r.Context(), m.FromAddr)
+	trustRisk(&rk, trusted)
 	if rk.Phish != m.Phish || rk.Spam != m.Spam {
 		_ = s.st.SetRisk(r.Context(), m.ID, rk.Phish, rk.Spam)
 		m.Phish, m.Spam = rk.Phish, rk.Spam
@@ -357,7 +359,7 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		"personal": acc != nil && acc.PersonalFolder(f.ID),
 		"message":  m, "folder": f, "attachments": atts, "text": text,
 		"references": p.References, "hasHtml": p.HTML != "",
-		"trusted": s.st.IsSafeSender(r.Context(), m.FromAddr),
+		"trusted": trusted,
 		"risk":    rk,
 		"replyTo": replyToList(p.RiskHeaders.ReplyTo, m.FromAddr),
 	})

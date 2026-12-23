@@ -326,6 +326,7 @@ func (s *Server) aiProcess(ctx context.Context, c aiConfig, job *store.AIJob) (*
 	}
 	rk := risk.Analyze(risk.Input{FromName: m.FromName, FromAddr: m.FromAddr, Subject: m.Subject, Text: text,
 		HTML: p.HTML, Attachments: names, H: p.RiskHeaders})
+	trustRisk(&rk, s.st.IsSafeSender(ctx, m.FromAddr))
 	if rk.Phish != m.Phish || rk.Spam != m.Spam {
 		_ = s.st.SetRisk(ctx, m.ID, rk.Phish, rk.Spam)
 	}

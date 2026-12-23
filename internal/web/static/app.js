@@ -699,6 +699,8 @@ function showMsgMenu(m, x, y) {
       .map((f) => ctxItem("\u00a0\u00a0".repeat(f.depth || 0) + folderLabel(f)[0], () => moveMessage(m.id, f.id))) }) : null,
     here && spam && !inTrash && spam.id !== m.folderId ? ctxItem("Spam", () => moveMessage(m.id, spam.id)) : null,
     here && spam && spam.id === m.folderId && inbox ? ctxItem("Kein Spam", () => moveMessage(m.id, inbox.id)) : null,
+    (m.phish || 0) < RISK_SUSPICIOUS ? ctxItem("Absender als sicher markieren …", null, {
+      sub: trustItems(m, () => { if (state.current?.message?.id === m.id) openMessage(m.id); }) }) : null,
     ctxItem("Regel erstellen …", () => openRuleDialog(ruleFromMail(m))),
     ctxItem("Weitere Mails dieses Absenders", () => searchFor(`von:${m.fromAddr}`)),
     ctxSep,
@@ -1539,12 +1541,39 @@ async function loadThread(m) {
 }
 
 async function trustSender(data, pattern) {
+  if (!(await addSafeSender(pattern))) return;
+  data.trusted = true;
+  if ((data.risk?.phish || 0) < RISK_SUSPICIOUS && data.risk) data.risk.spam = 0;
+  if ((data.message.phish || 0) < RISK_SUSPICIOUS) data.message.spam = 0;
+  renderReader(data, true);
+}
+
+// addSafeSender trägt eine Adresse oder @domain als sicher ein: Bilder werden
+// angezeigt und die Mails nicht mehr als Spam markiert (Phishing-Warnung bleibt).
+async function addSafeSender(pattern) {
   try {
     await api("POST", "/api/safesenders", { pattern });
-    data.trusted = true;
-    status(`${pattern} ist jetzt ein sicherer Absender`);
-    renderReader(data, true);
-  } catch (err) { status(err.message, true); }
+  } catch (err) { status(err.message, true); return false; }
+  const p = pattern.toLowerCase();
+  const hit = (a) => { a = (a || "").toLowerCase(); return p.startsWith("@") ? a.endsWith(p) : a === p; };
+  let changed = false;
+  for (const x of state.messages) {
+    if (hit(x.fromAddr) && (x.phish || 0) < RISK_SUSPICIOUS && x.spam) { x.spam = 0; changed = true; }
+  }
+  if (changed) renderList();
+  status(`${pattern} ist jetzt ein sicherer Absender – wird nicht mehr als Spam markiert`);
+  return true;
+}
+
+// Einträge „Absender als sicher markieren“: einzelne Adresse oder ganze Domain.
+function trustItems(m, done) {
+  const addr = (m.fromAddr || "").toLowerCase();
+  const dom = addr.includes("@") ? "@" + addr.split("@")[1] : "";
+  const run = async (pattern) => { if (await addSafeSender(pattern) && done) done(); };
+  return [
+    ctxItem(`Nur diese Adresse (${addr})`, () => run(addr)),
+    dom.length > 3 ? ctxItem(`Ganze Domain (${dom})`, () => run(dom), { title: "Alle Absender dieser Firma" }) : null,
+  ];
 }
 
 function fmtSize(n) {
@@ -5300,12 +5329,21 @@ function riskBanner(data) {
     phish ? h("p", {}, "Keine Links anklicken, keine Anhänge öffnen und keine Zugangs- oder Kartendaten eingeben. "
       + "Im Zweifel direkt beim Absender nachsehen – z. B. im Booking.com-Extranet über die gewohnte Adresse, nicht über diese Mail."
       + (data.textMode && r.phish >= RISK_LIKELY ? " Die Mail wird deshalb als reiner Text ohne anklickbare Links angezeigt." : "")) : null,
-    spamFolder && spamFolder.id !== m.folderId
+    (spamFolder && spamFolder.id !== m.folderId) || spam
       ? h("div", { class: "risk-actions" },
-        h("button", { onclick: async () => {
+        spam ? h("button", { title: "Bilder anzeigen und Mails dieses Absenders nie mehr als Spam markieren", onclick: (e) => {
+          e.stopPropagation();
+          const b = e.currentTarget.getBoundingClientRect();
+          // Liegt die Mail im Spam-Ordner, kommt sie gleich zurück in den Posteingang
+          const inbox = state.folders.find((f) => f.name.toUpperCase() === "INBOX");
+          const back = spamFolder && spamFolder.id === m.folderId && inbox;
+          showCtxMenu(trustItems(m, () => back ? moveMessage(m.id, inbox.id) : openMessage(m.id)), b.left, b.bottom + 4,
+            back ? "Kein Spam – Absender ist sicher, zurück in den Posteingang" : "Kein Spam – Absender ist sicher");
+        } }, "Kein Spam – Absender ist sicher …") : null,
+        spamFolder && spamFolder.id !== m.folderId ? h("button", { onclick: async () => {
           await moveMessage(m.id, spamFolder.id);
           $("#reader").replaceChildren(h("div", { class: "empty" }, "In den Spam-Ordner verschoben"));
-        } }, "In den Spam-Ordner"))
+        } }, "In den Spam-Ordner") : null)
       : null);
 }
 

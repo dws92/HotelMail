@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"hotelmail/internal/mailparse"
+	"hotelmail/internal/risk"
 	"hotelmail/internal/store"
 )
 
@@ -514,9 +515,17 @@ func (s *Server) handleAddSafeSender(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "Bitte eine Adresse (max@firma.de) oder Domain (@firma.de) angeben")
 		return
 	}
+	if strings.HasPrefix(p, "@") && risk.Freemail(p[1:]) {
+		httpError(w, http.StatusBadRequest, "Bei "+p+" hat jeder eine Adresse – bitte nur die einzelne Adresse als sicher eintragen")
+		return
+	}
 	if err := s.st.AddSafeSender(r.Context(), p, userFrom(r).ID); err != nil {
 		s.internalError(w, r, err)
 		return
+	}
+	// Vorhandene Mails dieses Absenders sofort nicht mehr als Spam zeigen
+	if _, err := s.st.ClearSpam(r.Context(), p, risk.Suspicious); err != nil {
+		s.log.Warn("Spam-Einschätzung nicht zurückgesetzt", "err", err)
 	}
 	s.st.Audit(r.Context(), userFrom(r).ID, "safesender.add", p, s.clientIP(r))
 	writeJSON(w, map[string]any{"ok": true})
@@ -534,4 +543,13 @@ func (s *Server) handleDeleteSafeSender(w http.ResponseWriter, r *http.Request) 
 	}
 	s.st.Audit(r.Context(), userFrom(r).ID, "safesender.delete", "", s.clientIP(r))
 	writeJSON(w, map[string]any{"ok": true})
+}
+
+// trustRisk: Bei sicheren Absendern gibt es keine Spam-Einschätzung mehr. Die
+// Phishing-Prüfung bleibt – ein Absendername lässt sich fälschen, und eine
+// gefälschte Mail soll nicht durch die Liste „sicher“ werden.
+func trustRisk(rk *risk.Result, trusted bool) {
+	if trusted && rk.Phish < risk.Suspicious {
+		rk.Spam = 0
+	}
 }
