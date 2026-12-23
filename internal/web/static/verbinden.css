@@ -1,0 +1,18 @@
+/* Seite /verbinden: bewusst schlicht, ohne Skripte */
+:root { color-scheme: light dark; --accent: #2e7d4f; }
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: Canvas; color: CanvasText; }
+main { max-width: 680px; margin: 0 auto; padding: 24px 18px 48px; }
+h1 { font-size: 1.6em; margin: 0 0 8px; }
+.lead { font-size: 1.05em; }
+.step { border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-radius: 10px; padding: 4px 16px 10px; margin: 16px 0; }
+.step h2 { font-size: 1.15em; display: flex; align-items: center; gap: 10px; }
+.step h2 span { display: inline-flex; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; align-items: center; justify-content: center; font-size: .9em; }
+.btn { display: inline-block; padding: 10px 18px; border-radius: 8px; text-decoration: none; font-weight: 600; border: 1px solid var(--accent); color: var(--accent); }
+.btn.primary { background: var(--accent); color: #fff; }
+.fp b { font-family: ui-monospace, Consolas, monospace; letter-spacing: .03em; }
+details { border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent); padding: 8px 0; }
+summary { cursor: pointer; font-weight: 600; }
+ol { margin: 8px 0 4px; padding-left: 22px; }
+li { margin: 4px 0; }
+.note { color: color-mix(in srgb, CanvasText 65%, transparent); }
+.note code { word-break: break-all; }

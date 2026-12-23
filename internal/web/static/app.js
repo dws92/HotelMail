@@ -4750,13 +4750,23 @@ function fillTLS(t) {
     const until = new Date(c.notAfter).toLocaleDateString("de-DE");
     info.append(h("dl", {},
       h("dt", {}, "Gültig für"), h("dd", {}, c.names.join(", ")),
-      h("dt", {}, "Ausgestellt von"), h("dd", {}, c.selfSigned ? "HotelMail selbst" : (c.issuer || "–")),
+      h("dt", {}, "Ausgestellt von"), h("dd", {}, c.selfSigned ? "HotelMail-Stammzertifikat (nur eigenes Netz)" : (c.issuer || "–")),
       h("dt", {}, "Gültig bis"), h("dd", {}, until + (c.selfSigned ? " (wird automatisch erneuert)" : "")),
       h("dt", {}, "Fingerabdruck"), h("dd", { class: "fp" }, c.fingerprint)));
-    if (c.selfSigned) info.append(h("p", { class: "hint" },
-      "Beim ersten Aufruf zeigt der Browser eine Warnung („Verbindung ist nicht privat“). Wer den Fingerabdruck oben mit dem im Browser vergleicht, " +
-      "kann sie gefahrlos bestätigen („Erweitert“ → „Weiter zu …“). Ganz ohne Warnung: „Zertifikat herunterladen“, auf jedem Arbeitsplatz doppelklicken → " +
-      "„Zertifikat installieren“ → „Lokaler Computer“ → Speicher „Vertrauenswürdige Stammzertifizierungsstellen“."));
+    if (c.selfSigned && c.caFingerprint) {
+      const port = location.port ? ":" + location.port : "";
+      const host = c.names.find((n) => /^\d+\.\d+\.\d+\.\d+$/.test(n) && !n.startsWith("127.")) || c.names.find((n) => n !== "localhost" && !n.includes(":")) || location.hostname;
+      const link = `http://${host}${port}/verbinden`;
+      info.append(
+        h("div", { class: "tls-connect" },
+          h("p", {}, h("b", {}, "Weitere Geräte verbinden: "), "auf dem Gerät im Browser öffnen:"),
+          h("p", { class: "tls-link" }, link),
+          h("p", {}, "Die Seite führt durch die Installation (Windows, Mac, iPhone, Android). Prüfcode: ",
+            h("b", { class: "fp" }, c.caFingerprint.slice(0, 23)))),
+        h("p", { class: "hint" }, "Das Zertifikat muss pro Gerät nur einmal installiert werden – auch wenn HotelMail das Serverzertifikat " +
+          "später erneuert. Es gilt nur für Namen und Adressen im eigenen Netz. Für viele PCs: „Zertifikat herunterladen“ und per " +
+          "Gruppenrichtlinie unter „Vertrauenswürdige Stammzertifizierungsstellen“ verteilen."));
+    }
   }
   info.hidden = !t.cert;
   showErr("#tls-error", t.error ? new Error(t.error) : null);

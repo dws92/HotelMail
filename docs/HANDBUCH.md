@@ -624,12 +624,34 @@ Rechner im LAN. Die Anmeldung funktioniert von dort nur über **HTTPS** – das 
 aus Sicherheitsgründen nie über unverschlüsseltes `http://` verschickt. HotelMail bringt HTTPS
 selbst mit (Einstellungen → System & Port → *Verschlüsselung (HTTPS)*):
 
-- **Selbst erzeugtes Zertifikat** (Standard): HotelMail stellt beim ersten Start ein Zertifikat für
-  den Rechnernamen und seine IP-Adressen aus (`data/tls/`) und erneuert es selbst, wenn es abläuft
-  oder eine neue IP-Adresse dazukommt. Der Browser warnt beim ersten Aufruf; die Warnung lässt sich
-  nach Vergleich des Fingerabdrucks bestätigen. Ganz ohne Warnung: „Zertifikat herunterladen“ und
-  auf jedem Arbeitsplatz unter *Vertrauenswürdige Stammzertifizierungsstellen* (Lokaler Computer)
-  installieren. Das Zertifikat ist kein CA-Zertifikat – es kann keine anderen Zertifikate ausstellen.
+- **Selbst erzeugtes Zertifikat** (Standard): HotelMail erzeugt beim ersten Start ein eigenes
+  **Stammzertifikat** und stellt damit das Zertifikat für den Rechnernamen und seine IP-Adressen aus
+  (`data/tls/`). Das Serverzertifikat erneuert sich selbst (Ablauf, neue IP-Adresse) – das
+  Stammzertifikat bleibt, daher muss jedes Gerät nur **einmal** verbunden werden:
+  1. Auf dem Gerät im Browser `http://<rechner-oder-ip>:<port>/verbinden` öffnen (wer nur die Adresse
+     mit `http://` eintippt, landet automatisch dort). Den Link zeigt auch Einstellungen → System & Port.
+  2. „Zertifikat herunterladen“ und der Anleitung für das Gerät folgen (Windows, Firefox, iPhone/iPad,
+     Android, Mac – die passende ist schon aufgeklappt).
+  3. „Weiter zu HotelMail“ – ab jetzt ohne Warnung.
+
+  Zur Sicherheit zeigt die Seite einen **Prüfcode**; er muss mit dem in Einstellungen → System & Port
+  übereinstimmen (sonst hat jemand im Netz die Seite verfälscht). Das Stammzertifikat ist
+  **eingeschränkt**: Es gilt nur für den Rechnernamen, die Endungen `.local`, `.lan`, `.intern`,
+  `.internal`, `.home.arpa`, `fritz.box` und private IP-Adressen (10.x, 172.16–31.x, 192.168.x,
+  100.64.x, fc00::/7) – Zertifikate für fremde Webseiten lassen sich damit nicht ausstellen, selbst
+  wenn der Schlüssel gestohlen würde. Öffentliche IP-Adressen kommen nicht ins Zertifikat (dafür ein
+  eigenes Zertifikat oder einen Reverse-Proxy nutzen). Ruft ein Gerät HotelMail unter einer weiteren
+  Adresse im eigenen Netz auf (z. B. die IP der NAS, wenn HotelMail in Docker läuft), wird sie
+  automatisch ins Zertifikat aufgenommen.
+
+  **Viele PCs auf einmal**: In Einstellungen → System & Port „Zertifikat herunterladen“ (das
+  Stammzertifikat) und per Gruppenrichtlinie unter *Computerkonfiguration → Richtlinien →
+  Windows-Einstellungen → Sicherheitseinstellungen → Richtlinien für öffentliche Schlüssel →
+  Vertrauenswürdige Stammzertifizierungsstellen* verteilen. Firefox übernimmt es mit der
+  Firefox-Richtlinie „Certificates → ImportEnterpriseRoots“.
+
+  Nach dem Update von einer älteren Version erzeugt HotelMail einmalig das Stammzertifikat; Geräte,
+  die das alte Zertifikat installiert hatten, müssen einmal über `/verbinden` neu verbunden werden.
 - **Eigenes Zertifikat**, z. B. für `mail.ihr-hotel.de`: Zertifikat (mit Zwischenzertifikaten) und
   Schlüssel als PEM-Dateien hochladen. Gilt sofort, ohne Neustart.
 - **Aus**: nur `http://` – für den Betrieb hinter nginx/Plesk/IIS, die HTTPS übernehmen. Mit

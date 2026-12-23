@@ -1,8 +1,10 @@
 package web
 
 import (
+	"crypto"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"io"
 	"log/slog"
 	"net"
@@ -53,7 +55,43 @@ func TestTLSSelfSigned(t *testing.T) {
 	}
 	leaf := m.cert.Leaf
 	if leaf.IsCA {
-		t.Error("das selbst erzeugte Zertifikat darf keine CA sein")
+		t.Error("das Serverzertifikat darf keine CA sein")
+	}
+	// Stammzertifikat: CA ohne Zwischenstellen, nur für das eigene Netz
+	ca := m.ca
+	if ca == nil || !ca.IsCA || !ca.MaxPathLenZero || info.CAFingerprint != fingerprint(ca) {
+		t.Fatalf("Stammzertifikat: %+v", info)
+	}
+	if string(m.CertPEM()) != string(m.caPEM) {
+		t.Error("zum Installieren muss das Stammzertifikat angeboten werden")
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	for _, n := range []string{"rezeption", "127.0.0.1"} {
+		if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, DNSName: n}); err != nil {
+			t.Errorf("Serverzertifikat für %s nicht gültig: %v", n, err)
+		}
+	}
+	// Einschränkung greift: ein mit dem Stammschlüssel ausgestelltes Zertifikat für
+	// eine fremde Webseite oder öffentliche IP-Adresse wird abgelehnt
+	caPair, _, err := loadPair(filepath.Join(m.dir, caCertFile), filepath.Join(m.dir, caKeyFile), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"www.sparkasse.de", "8.8.8.8"} {
+		bad, _, err := createLeaf([]string{n}, ca, caPair.PrivateKey.(crypto.Signer), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		blk, _ := pem.Decode(bad)
+		bc, _ := x509.ParseCertificate(blk.Bytes)
+		if _, err := bc.Verify(x509.VerifyOptions{Roots: pool, DNSName: n}); err == nil {
+			t.Errorf("Stammzertifikat bestätigt fremden Namen %s", n)
+		}
+	}
+	// nicht erlaubte Namen kommen gar nicht erst ins Zertifikat
+	if permittedBy(ca, "www.sparkasse.de") || permittedBy(ca, "8.8.8.8") || !permittedBy(ca, "192.168.1.18") || !permittedBy(ca, "nas.local") {
+		t.Error("permittedBy")
 	}
 	if d := time.Until(leaf.NotAfter); d > 826*24*time.Hour || d < 800*24*time.Hour {
 		t.Errorf("Laufzeit %v", d)
@@ -90,6 +128,35 @@ func TestTLSSelfSigned(t *testing.T) {
 			t.Errorf("nach Erneuerung fehlt %s: %v", n, i3.Names)
 		}
 	}
+
+	// Erneuerung behält das Stammzertifikat (Geräte müssen nichts neu installieren)
+	if i3.CAFingerprint != info.CAFingerprint {
+		t.Error("Stammzertifikat bei Erneuerung gewechselt")
+	}
+	// öffentliche IP-Adresse (z. B. Server im Internet): nicht ins Zertifikat, keine Dauer-Erneuerung
+	m2.hostNames = func() []string { return []string{"localhost", "192.168.1.20", "203.0.113.5"} }
+	m2.lastRenewCheck = time.Time{}
+	m2.renewIfNeeded()
+	if _, i5, _ := m2.Status(); i5.Fingerprint != i3.Fingerprint || slices.Contains(i5.Names, "203.0.113.5") {
+		t.Errorf("öffentliche IP: %+v", i5)
+	}
+
+	// Aufruf über eine Adresse, die der Rechner selbst nicht kennt (Docker auf der NAS):
+	// gelernt, ins Zertifikat übernommen und gemerkt; fremde Namen nicht
+	m2.Learn("192.168.1.18:8080")
+	m2.Learn("www.sparkasse.de")
+	m2.Learn("[fd00::18]:8080")
+	_, i6, _ := m2.Status()
+	if !slices.Contains(i6.Names, "192.168.1.18") || !slices.Contains(i6.Names, "fd00::18") || slices.Contains(i6.Names, "www.sparkasse.de") || i6.CAFingerprint != info.CAFingerprint {
+		t.Fatalf("gelernte Namen: %v", i6.Names)
+	}
+	m3, _ := NewTLSManager(filepath.Dir(m.dir), "", "", "", quietLog())
+	m3.hostNames = m2.hostNames
+	m3.SetMode(TLSSelf)
+	if _, i7, _ := m3.Status(); i7.Fingerprint != i6.Fingerprint {
+		t.Error("gelernte Namen nach Neustart vergessen")
+	}
+	i3 = i6
 
 	// kurz vor Ablauf: erneuern
 	m2.now = func() time.Time { return time.Now().Add(810 * 24 * time.Hour) }
@@ -202,7 +269,7 @@ func TestListenerHTTPSAndPlain(t *testing.T) {
 	}
 	addr := l.Addr()
 	pool := x509.NewCertPool()
-	pool.AddCert(m.cert.Leaf)
+	pool.AddCert(m.ca) // wie ein Gerät, auf dem das Stammzertifikat installiert ist
 	client := &http.Client{
 		Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -229,8 +296,17 @@ func TestListenerHTTPSAndPlain(t *testing.T) {
 	}
 	// http:// von einem anderen Rechner: Umleitung auf https://
 	remote = true
-	if code, _, loc := get("http://" + addr + "/x?y=1"); code != http.StatusPermanentRedirect || loc != "https://"+addr+"/x?y=1" {
+	if code, _, loc := get("http://" + addr + "/x?y=1"); code != http.StatusTemporaryRedirect || loc != "https://"+addr+"/x?y=1" {
 		t.Fatalf("http entfernt: %d %q", code, loc)
+	}
+	// Startseite über http:// → erst „Verbinden“; die Seite selbst ohne Umleitung
+	if code, _, loc := get("http://" + addr + "/"); code != http.StatusFound || loc != connectPath {
+		t.Fatalf("http Startseite: %d %q", code, loc)
+	}
+	for _, p := range []string{connectPath, connectCertPath, "/static/verbinden.css"} {
+		if code, body, _ := get("http://" + addr + p); code != 200 || body != "http" {
+			t.Fatalf("%s über http: %d %q", p, code, body)
+		}
 	}
 	// hinter Reverse-Proxy nie umleiten
 	l.TrustProxy = true

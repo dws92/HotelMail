@@ -62,8 +62,19 @@ func NewListener(h http.Handler, lg *slog.Logger) *Listener {
 func (l *Listener) redirectPlain(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil && !l.TrustProxy && l.TLS.Enabled() && !l.isLocal(r.RemoteAddr) {
+			switch p := r.URL.Path; {
+			case p == connectPath || p == connectCertPath || p == "/static/verbinden.css" || p == "/favicon.ico":
+				// Seite „Verbinden“: muss ohne vertrautes Zertifikat erreichbar sein
+				next.ServeHTTP(w, r)
+				return
+			case p == "/" && l.TLS.SelfSigned():
+				// eigenes Zertifikat: wer http:// eintippt, landet erst bei „Verbinden“
+				w.Header().Set("Cache-Control", "no-store")
+				http.Redirect(w, r, connectPath, http.StatusFound)
+				return
+			}
 			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusPermanentRedirect)
+			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusTemporaryRedirect)
 			return
 		}
 		next.ServeHTTP(w, r)

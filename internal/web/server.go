@@ -124,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 		http.ServeFileFS(w, r, sub, "index.html")
 	})
 
+	mux.HandleFunc("GET "+connectPath, s.handleConnect)
+	mux.HandleFunc("GET "+connectCertPath, s.handleConnectCert)
 	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 	mux.HandleFunc("GET /sw.js", serviceWorker(sub))
 	mux.HandleFunc("GET /favicon.ico", rootIcon(sub, "favicon.ico"))
