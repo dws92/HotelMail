@@ -163,6 +163,7 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/messages/{id}", s.handleMessage)
 	api("GET /api/messages/{id}/body", s.handleMessageBody)
 	api("GET /api/messages/{id}/attachments/{idx}", s.handleAttachment)
+	api("GET /api/messages/{id}/drucken", s.handlePrint)
 	api("POST /api/messages/{id}/flag", s.handleFlag)
 	api("POST /api/messages/{id}/move", s.handleMove)
 	api("POST /api/messages/{id}/delete", s.handleDelete)

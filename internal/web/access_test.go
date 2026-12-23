@@ -43,7 +43,7 @@ func TestMailboxAccess(t *testing.T) {
 	if len(me.Accounts) != 0 {
 		t.Fatalf("ohne Freischaltung Postfächer sichtbar: %+v", me.Accounts)
 	}
-	for _, p := range []string{"/api/messages/" + id, "/api/messages/" + id + "/body", "/api/messages/" + id + "/thread",
+	for _, p := range []string{"/api/messages/" + id, "/api/messages/" + id + "/body", "/api/messages/" + id + "/thread", "/api/messages/" + id + "/drucken",
 		"/api/messages/" + id + "/team", "/api/messages/" + id + "/attachments/0", "/api/accounts/" + acc + "/folders",
 		"/api/accounts/" + acc + "/changes",
 		fmt.Sprintf("/api/folders/%d/messages", inbox.ID), "/api/rules?account=" + acc} {

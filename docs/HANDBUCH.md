@@ -563,6 +563,23 @@ mit `node scripts/icons/generate.js` aus `scripts/icons/*.svg` erzeugt.
   SVG- und Skriptdateien werden nie im Browser geöffnet.
 - Der **Gesprächsverlauf** unter einer Mail ist eingeklappt; einmal aufgeklappt, bleibt er es.
 
+### Drucken
+
+In der geöffneten Mail **„Drucken …“** (oder Rechtsklick auf eine Mail in der Liste → Drucken, oder
+**Strg+P**) und wählen:
+
+- **Nur diese Nachricht** – die Mail ohne den zitierten Verlauf darunter („Am … schrieb …“,
+  „Von: … Gesendet: …“). Strg+P druckt immer diese Variante. Bei Weiterleitungen bleibt der
+  weitergeleitete Inhalt stehen.
+- **Ganzer Verlauf** – alle Mails des Gesprächs aus allen Ordnern (z. B. Anfrage im Posteingang,
+  Angebot in „Gesendet“), neueste zuerst, jede mit Von, An, Datum und Anhängen. Zitate werden dabei
+  weggelassen, damit nichts doppelt auf dem Papier steht; die älteste Mail kommt vollständig.
+
+Die Druckansicht öffnet sich in einem neuen Tab, der Druckdialog erscheint von selbst (dort geht auch
+„Als PDF speichern“). Oben stehen Name des Hauses, Datum und wer gedruckt hat. Interne Notizen werden
+nicht mitgedruckt. Externe Bilder erscheinen nur, wenn sie in der Mail gerade geladen sind (bzw. beim
+Verlauf von sicheren Absendern); bei Phishing-Verdacht wird nur der Text gedruckt.
+
 ### Entwürfe (Mails vorbereiten)
 
 - **„Entwurf speichern“** im Verfassen-Fenster legt die Mail im Ordner **„Entwürfe“** des Postfachs ab –

@@ -680,6 +680,7 @@ function showMsgMenu(m, x, y) {
       ctxItem("Allen antworten", () => composeFor(m, "replyAll")),
       ctxItem("Weiterleiten", () => composeFor(m, "forward")),
     ]),
+    ctxItem("Drucken …", null, { sub: printItems(m) }),
     ctxSep,
     ctxItem(m.seen ? "Als ungelesen markieren" : "Als gelesen markieren", () => setMsgFlag(m, "seen", !m.seen)),
     ctxItem(m.flagged ? "Fähnchen entfernen" : "Mit Fähnchen markieren", () => setMsgFlag(m, "flagged", !m.flagged)),
@@ -1422,6 +1423,11 @@ function renderReader(data, images) {
       h("button", { class: "primary", onclick: () => openCompose("reply") }, "Antworten"),
       h("button", { onclick: () => openCompose("replyAll") }, "Allen antworten"),
       h("button", { onclick: () => openCompose("forward") }, "Weiterleiten")]),
+    h("button", { title: "Drucken (Strg+P)", onclick: (e) => {
+      e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect();
+      showCtxMenu(printItems(m), r.left, r.bottom + 4, "Drucken");
+    } }, "Drucken …"),
     h("button", { onclick: () => toggleFlag(m, "seen") }, m.seen ? "Als ungelesen" : "Als gelesen"),
     h("button", { onclick: () => toggleFlag(m, "flagged") }, m.flagged ? "Markierung entfernen" : "Markieren"),
     moveSel,
@@ -5165,6 +5171,26 @@ $("#sync-btn").addEventListener("click", async () => {
   setTimeout(async () => { await refreshCounts(); if (!state.query) loadList(); }, 3000);
 });
 
+// --- Drucken -------------------------------------------------------------------------
+// Eigene Druckseite in einem neuen Tab: nur diese Nachricht (ohne zitierten Verlauf)
+// oder der ganze Verlauf. Externe Bilder nur, wenn sie gerade angezeigt werden.
+function printMail(m, scope) {
+  const q = new URLSearchParams({ umfang: scope });
+  try { q.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone || ""); } catch { /* ältere Browser */ }
+  if (state.readerImages && state.current?.message?.id === m.id) q.set("images", "1");
+  const w = window.open(`/api/messages/${m.id}/drucken?${q}`, "_blank");
+  if (!w) status("Der Browser hat das Druckfenster blockiert – Pop-ups für HotelMail erlauben.");
+}
+
+function printItems(m) {
+  const n = m.threadSize || state.messages.find((x) => x.id === m.id)?.threadSize || 0;
+  return [
+    ctxItem("Nur diese Nachricht", () => printMail(m, "mail"), { title: "Ohne den zitierten Verlauf darunter" }),
+    ctxItem(n > 1 ? `Ganzer Verlauf (${n} Mails)` : "Ganzer Verlauf", () => printMail(m, "verlauf"),
+      { title: "Alle Mails des Gesprächs, neueste zuerst" }),
+  ];
+}
+
 function hoverMailId() {
   const li = [...document.querySelectorAll("#msg-list .msg[data-id]:hover")].pop();
   return li ? +li.dataset.id : 0;
@@ -5172,6 +5198,13 @@ function hoverMailId() {
 
 // Tastenkürzel: j/k = nächste/vorige, r = antworten, / = suchen, Entf = löschen
 document.addEventListener("keydown", (e) => {
+  // Strg+P bei geöffneter Mail: die Mail drucken statt der ganzen Seite
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "p" && state.current?.message &&
+      $("#settings-view").hidden && !document.querySelector("dialog[open]")) {
+    e.preventDefault();
+    printMail(state.current.message, "mail");
+    return;
+  }
   if (e.target.closest("input, textarea, select, dialog, [contenteditable]") || !$("#settings-view").hidden) return;
   const idx = state.messages.findIndex((m) => m.id === state.selectedId);
   if (e.key === "j" || e.key === "ArrowDown") { const n = state.messages[idx + 1]; if (n) { openMessage(n.id); e.preventDefault(); } }
