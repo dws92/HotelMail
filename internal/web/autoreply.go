@@ -24,6 +24,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 
 	"hotelmail/internal/archive"
+	"hotelmail/internal/mailparse"
 	"hotelmail/internal/risk"
 	"hotelmail/internal/smtpx"
 	"hotelmail/internal/store"
@@ -33,7 +34,8 @@ const (
 	autoMaxPerHour   = 60             // je Postfach
 	autoMaxAge       = 24 * time.Hour // ältere Mails (z. B. nach längerem Ausfall) nicht mehr beantworten
 	autoDefaultDays  = 4
-	autoMaxBody      = 8000
+	autoMaxBody      = 20000
+	autoMaxHTML      = 3 << 20 // mit eingebetteten Bildern (Logo)
 	autoDateLayout   = "2006-01-02T15:04"
 	autoDefaultTitle = "Automatische Antwort: {{betreff}}"
 )
@@ -230,6 +232,11 @@ func autoLoc(tz string) *time.Location {
 
 // autoFill setzt die Platzhalter ein: {{gast}}, {{betreff}}, {{von}}, {{bis}}.
 func autoFill(s string, r *store.AutoReply, m *store.Message) string {
+	return autoFillWith(s, r, m, func(v string) string { return v })
+}
+
+// autoFillWith setzt die Platzhalter ein und maskiert die Werte mit esc (HTML).
+func autoFillWith(s string, r *store.AutoReply, m *store.Message, esc func(string) string) string {
 	guest := strings.TrimSpace(m.FromName)
 	if guest == "" {
 		guest = m.FromAddr
@@ -248,8 +255,8 @@ func autoFill(s string, r *store.AutoReply, m *store.Message) string {
 	if t, err := time.Parse(autoDateLayout, end); err == nil && t.Hour() == 0 && t.Minute() == 0 {
 		end = t.AddDate(0, 0, -1).Format(autoDateLayout) // „bis 15.07. 00:00“ heißt: einschließlich 14.07.
 	}
-	return strings.NewReplacer("{{gast}}", guest, "{{betreff}}", strings.TrimSpace(m.Subject),
-		"{{von}}", date(r.Start), "{{bis}}", date(end)).Replace(s)
+	return strings.NewReplacer("{{gast}}", esc(guest), "{{betreff}}", esc(strings.TrimSpace(m.Subject)),
+		"{{von}}", esc(date(r.Start)), "{{bis}}", esc(date(end))).Replace(s)
 }
 
 func (s *Server) sendAutoReply(ctx context.Context, acc *store.Account, from *mail.Address, r *store.AutoReply, m *store.Message) error {
@@ -258,12 +265,20 @@ func (s *Server) sendAutoReply(ctx context.Context, acc *store.Account, from *ma
 		subject = autoDefaultTitle
 	}
 	body := autoFill(r.Body, r, m)
+	htm := "<div>" + strings.ReplaceAll(html.EscapeString(body), "\n", "<br>") + "</div>"
+	if strings.TrimSpace(r.BodyHTML) != "" {
+		// Werte (Name, Betreff des Absenders) maskiert einsetzen, danach wie jede Mail streng bereinigen
+		htm = mailparse.SanitizeCompose(autoFillWith(r.BodyHTML, r, m, html.EscapeString))
+		if t := mailparse.ComposeText(htm); strings.TrimSpace(t) != "" {
+			body = t
+		}
+	}
 	to := &mail.Address{Name: m.FromName, Address: m.FromAddr}
 	d := &smtpx.Draft{
 		From: from, To: []*mail.Address{to},
 		Subject:   strings.TrimSpace(autoFill(subject, r, m)),
 		Body:      body,
-		HTML:      "<div>" + strings.ReplaceAll(html.EscapeString(body), "\n", "<br>") + "</div>",
+		HTML:      htm,
 		AutoReply: true,
 	}
 	if m.MessageID != "" {
@@ -392,12 +407,25 @@ type autoIn struct {
 	TZ           string `json:"tz"`
 	Subject      string `json:"subject"`
 	Body         string `json:"body"`
+	BodyHTML     string `json:"bodyHtml"`
 	IntervalDays int    `json:"intervalDays"`
 }
 
 func (in *autoIn) validate() error {
 	in.Name = strings.TrimSpace(in.Name)
 	in.Subject = strings.TrimSpace(in.Subject)
+	if len(in.BodyHTML) > autoMaxHTML {
+		return errors.New("Text zu groß (Bilder zusammen höchstens etwa 2 MB)")
+	}
+	if strings.TrimSpace(in.BodyHTML) != "" {
+		in.BodyHTML = mailparse.SanitizeEditable(in.BodyHTML)
+		in.Body = mailparse.ComposeText(in.BodyHTML)
+		if strings.TrimSpace(in.Body) == "" && strings.Contains(in.BodyHTML, "<img") {
+			in.Body = "[Bild]"
+		}
+	} else {
+		in.BodyHTML = ""
+	}
 	in.Body = strings.TrimSpace(strings.ReplaceAll(in.Body, "\r\n", "\n"))
 	switch {
 	case in.Name == "" || len([]rune(in.Name)) > 60:
@@ -446,7 +474,7 @@ func (in *autoIn) validate() error {
 
 func (s *Server) handleSaveAutoReply(w http.ResponseWriter, r *http.Request) {
 	var in autoIn
-	if err := readJSON(w, r, &in, 32<<10); err != nil {
+	if err := readJSON(w, r, &in, 4<<20); err != nil { // Platz für ein Logo
 		httpError(w, http.StatusBadRequest, "ungültige Anfrage")
 		return
 	}
@@ -466,7 +494,7 @@ func (s *Server) handleSaveAutoReply(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rep := &store.AutoReply{ID: in.ID, AccountID: acc.ID, Name: in.Name, Enabled: in.Enabled, Start: in.Start, End: in.End,
-		Weekdays: in.Weekdays, TimeFrom: in.TimeFrom, TimeTo: in.TimeTo, TZ: in.TZ, Subject: in.Subject, Body: in.Body,
+		Weekdays: in.Weekdays, TimeFrom: in.TimeFrom, TimeTo: in.TimeTo, TZ: in.TZ, Subject: in.Subject, Body: in.Body, BodyHTML: in.BodyHTML,
 		IntervalDays: in.IntervalDays}
 	u := userFrom(r)
 	if err := s.st.SaveAutoReply(r.Context(), rep, u.ID); err != nil {

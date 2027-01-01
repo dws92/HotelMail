@@ -200,6 +200,33 @@ func TestAutoReplies(t *testing.T) {
 	if len(list.Replies) != 1 || list.Replies[0].Sent != 1 {
 		t.Fatalf("Liste: %+v", list.Replies)
 	}
+	// Formatierter Text aus dem Editor: Werte des Absenders werden maskiert, Skripte entfernt
+	var fmtd struct{ ID int64 }
+	htmlBody := `{"accountId":%d,"name":"Feierabend","enabled":true,"tz":"Europe/Berlin","body":"","bodyHtml":%q,"intervalDays":1}`
+	if code := anna.json("POST", "/api/autoreplies", fmt.Sprintf(htmlBody, e.accID,
+		`<div>Hallo <b>{{gast}}</b>,</div><div><span style="color:#c00000">wir melden uns morgen.</span></div><script>alert(1)</script>`), &fmtd); code != 200 {
+		t.Fatalf("Speichern mit Editor-Text: %d", code)
+	}
+	testutil.Append(t, e.admin, "INBOX", strings.Replace(strings.Replace(guestMail("auto4", "Frage", "Hallo"),
+		"gerda@example.org", "eva@example.org", 1), "Gerda Gast", `"Eva <b>Boese</b>"`, 1))
+	e.resync(t)
+	e.srv.auto.wg.Wait()
+	if got := len(e.sink.Mail) - before; got != 2 {
+		t.Fatalf("Antwort mit Editor-Text: %d Mails", got)
+	}
+	raw = string(e.sink.Last().Data)
+	for _, want := range []string{"<b>", "color", "wir melden uns morgen", "&lt;b&gt;Boese"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("formatierte Antwort: %q fehlt\n%s", want, raw)
+		}
+	}
+	for _, bad := range []string{"<script", "alert(1)"} {
+		if strings.Contains(raw, bad) {
+			t.Errorf("formatierte Antwort enthält %q\n%s", bad, raw)
+		}
+	}
+	anna.json("DELETE", fmt.Sprintf("/api/autoreplies/%d", fmtd.ID), "", nil)
+
 	if code := anna.json("DELETE", fmt.Sprintf("/api/autoreplies/%d", saved.ID), "", nil); code != 200 {
 		t.Fatalf("Löschen: %d", code)
 	}

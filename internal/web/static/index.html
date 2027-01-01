@@ -367,7 +367,8 @@
         </fieldset>
         <p id="auto-when" class="auto-when"></p>
         <label>Betreff<input name="subject" maxlength="200" placeholder="Automatische Antwort: {{betreff}}"></label>
-        <label>Text<textarea name="body" rows="10" required></textarea></label>
+        <div class="tpl-text">Text</div>
+        <div id="auto-rte-slot"></div>
         <p class="hint">Platzhalter: <code>{{gast}}</code> Name des Absenders, <code>{{betreff}}</code> Betreff seiner Mail,
           <code>{{von}}</code> / <code>{{bis}}</code> Zeitraum (beim „Bis“ um 0:00 Uhr der Vortag).</p>
         <label>Jedem Absender höchstens einmal alle … Tage<input type="number" name="intervalDays" min="1" max="60" required></label>

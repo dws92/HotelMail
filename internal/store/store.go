@@ -419,6 +419,8 @@ CREATE TABLE autoreply_log (
   PRIMARY KEY (reply_id, addr)
 );
 `,
+	// 19: automatische Antworten mit formatiertem Text (Editor)
+	`ALTER TABLE autoreplies ADD COLUMN body_html TEXT NOT NULL DEFAULT '';`,
 }
 
 func (s *Store) migrate() error {

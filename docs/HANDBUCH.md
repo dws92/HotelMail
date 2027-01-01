@@ -604,7 +604,9 @@ Text schon vor.
 - **Wochentage und Uhrzeit:** z. B. Mo–Fr von 18:00 bis 08:00. Über Nacht ist erlaubt – der Morgen gehört
   zum angehakten Vortag (Freitag 18:00 bis Samstag 08:00). Kein Tag angehakt = jeden Tag, keine Uhrzeit =
   ganzer Tag. Zeitraum und Wochenplan lassen sich kombinieren.
-- **Text** mit Platzhaltern: `{{gast}}` (Name des Absenders), `{{betreff}}`, `{{von}}`, `{{bis}}`.
+- **Text** im gleichen Editor wie beim Schreiben von Mails (fett, Farben, Listen, Links, Logo/Bild,
+  Tabellen) mit Platzhaltern über die Auswahl „Platzhalter …“: `{{gast}}` (Name des Absenders),
+  `{{betreff}}`, `{{von}}`, `{{bis}}`.
   Absender ist der Standard-Absender des Postfachs (Absender & Signaturen).
 - **Jeder Absender bekommt die Antwort höchstens einmal in X Tagen** (Standard 4, beim Feierabend 1).
   Wer Zeitraum oder Text ändert, fängt die Zählung neu an.

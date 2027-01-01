@@ -2134,8 +2134,24 @@ const tplRteEl = $("#compose-rte").cloneNode(true);
 for (const el of tplRteEl.querySelectorAll("[id]")) el.removeAttribute("id");
 tplRteEl.removeAttribute("id");
 $("#tpl-rte-slot").append(tplRteEl);
+const autoRteEl = $("#compose-rte").cloneNode(true);
+for (const el of autoRteEl.querySelectorAll("[id]")) el.removeAttribute("id");
+autoRteEl.removeAttribute("id");
+$("#auto-rte-slot").append(autoRteEl);
 const composeEd = makeRichEditor($("#compose-rte"));
 const tplEd = makeRichEditor(tplRteEl);
+const autoEd = makeRichEditor(autoRteEl);
+{ // Platzhalter für automatische Antworten
+  const sel = h("select", { title: "Platzhalter einfügen" }, h("option", { value: "" }, "Platzhalter …"),
+    ...[["gast", "Name des Absenders"], ["betreff", "Betreff seiner Mail"], ["von", "Beginn (Zeitraum)"], ["bis", "Ende (Zeitraum)"]]
+      .map(([k, n]) => h("option", { value: k }, n)));
+  sel.addEventListener("change", () => {
+    if (sel.value) autoEd.insertHTML(escapeHTML(`{{${sel.value}}}`));
+    sel.value = "";
+    autoEd.focus();
+  });
+  autoEd.toolbar.append(h("div", { class: "rte-group" }, sel));
+}
 { // Platzhalter-Auswahl nur im Vorlagen-Editor
   const sel = h("select", { title: "Platzhalter einfügen" }, h("option", { value: "" }, "Platzhalter …"),
     ...["gast", "gast_vorname", "gast_nachname", "gast_email", "name", "position", "telefon", "datum", "betreff",
@@ -3377,14 +3393,14 @@ function editAuto(r) {
   f.timeFrom.value = r.timeFrom || "";
   f.timeTo.value = r.timeTo || "";
   f.subject.value = r.subject || "";
-  f.body.value = r.body || "";
+  autoEd.setHTML(r.bodyHtml || textToHTML(r.body || ""));
   f.intervalDays.value = r.intervalDays || 4;
   $("#auto-days").replaceChildren(...DAY_NAMES.map(([n, b]) => h("label", { class: "check" },
     h("input", { type: "checkbox", value: b, checked: !!(r.weekdays & (1 << b)), onchange: autoWhenPreview }), n)));
   $("#auto-error").hidden = true;
   autoWhenPreview();
   f.scrollIntoView({ behavior: "smooth", block: "start" });
-  (r.name ? f.body : f.name).focus({ preventScroll: true });
+  if (r.name) autoEd.focus(true); else f.name.focus({ preventScroll: true });
 }
 
 function autoFormValue() {
@@ -3395,7 +3411,7 @@ function autoFormValue() {
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* alter Browser */ }
   return { id: +f.dataset.id || 0, accountId: +f.accountId.value, name: f.name.value, enabled: f.enabled.checked,
     start: f.start.value, end: f.end.value, weekdays, timeFrom: f.timeFrom.value, timeTo: f.timeTo.value, tz,
-    subject: f.subject.value, body: f.body.value, intervalDays: +f.intervalDays.value || 4 };
+    subject: f.subject.value, body: autoEd.text(), bodyHtml: autoEd.getHTML(), intervalDays: +f.intervalDays.value || 4 };
 }
 
 function autoWhenPreview() {
@@ -3404,8 +3420,8 @@ function autoWhenPreview() {
 
 // autoFields: nur die Felder, die der Server beim Speichern annimmt
 function autoFields(r) {
-  const { id, accountId, name, enabled, start, end, weekdays, timeFrom, timeTo, tz, subject, body, intervalDays } = r;
-  return { id, accountId, name, enabled, start, end, weekdays, timeFrom, timeTo, tz, subject, body, intervalDays };
+  const { id, accountId, name, enabled, start, end, weekdays, timeFrom, timeTo, tz, subject, body, bodyHtml, intervalDays } = r;
+  return { id, accountId, name, enabled, start, end, weekdays, timeFrom, timeTo, tz, subject, body, bodyHtml, intervalDays };
 }
 
 async function saveAuto(r) {
