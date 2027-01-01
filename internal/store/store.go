@@ -392,6 +392,33 @@ ALTER TABLE users ADD COLUMN avatar_ver INTEGER NOT NULL DEFAULT 0; -- 0 = kein 
 `,
 	// 17: Vorlagen: persönlich oder für alle. Bisherige Vorlagen waren für alle sichtbar und bleiben es.
 	`ALTER TABLE templates ADD COLUMN shared INTEGER NOT NULL DEFAULT 1;`,
+	// 18: Automatische Antworten (Urlaub, Feierabend) je Postfach
+	`
+CREATE TABLE autoreplies (
+  id          INTEGER PRIMARY KEY,
+  account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  enabled     INTEGER NOT NULL DEFAULT 1,
+  start_at    TEXT NOT NULL DEFAULT '',  -- "2027-07-01T00:00" in tz, '' = ab sofort
+  end_at      TEXT NOT NULL DEFAULT '',  -- '' = ohne Ende
+  weekdays    INTEGER NOT NULL DEFAULT 0, -- Bit 0 = Sonntag … Bit 6 = Samstag; 0 = jeden Tag
+  time_from   TEXT NOT NULL DEFAULT '',  -- "18:00", '' = ganzer Tag
+  time_to     TEXT NOT NULL DEFAULT '',  -- "08:00" (kleiner als time_from = über Mitternacht)
+  tz          TEXT NOT NULL DEFAULT '',
+  subject     TEXT NOT NULL DEFAULT '',
+  body        TEXT NOT NULL DEFAULT '',
+  interval_days INTEGER NOT NULL DEFAULT 4,
+  updated_by  INTEGER,
+  updated_at  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX autoreplies_account ON autoreplies(account_id);
+CREATE TABLE autoreply_log (
+  reply_id INTEGER NOT NULL REFERENCES autoreplies(id) ON DELETE CASCADE,
+  addr     TEXT NOT NULL,
+  sent_at  INTEGER NOT NULL,
+  PRIMARY KEY (reply_id, addr)
+);
+`,
 }
 
 func (s *Store) migrate() error {

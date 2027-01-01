@@ -39,6 +39,7 @@ type Draft struct {
 	References    string
 	Attachments   []File // angehängte Dateien
 	IsDraft       bool   // Entwurf: Empfänger dürfen fehlen
+	AutoReply     bool   // automatische Antwort: Auto-Submitted (RFC 3834), keine Abwesenheitsnotizen zurück
 }
 
 // File ist ein Dateianhang.
@@ -104,6 +105,11 @@ func Build(d *Draft) ([]byte, string, error) {
 		h.Set("References", clean(d.References))
 	}
 	h.Set("User-Agent", "HotelMail")
+	if d.AutoReply {
+		h.Set("Auto-Submitted", "auto-replied")
+		h.Set("X-Auto-Response-Suppress", "All")
+		h.Set("Precedence", "auto_reply")
+	}
 
 	text := strings.ReplaceAll(d.Body, "\r\n", "\n")
 	plain := text

@@ -263,7 +263,7 @@ func TestHeaderInfo(t *testing.T) {
 		{"X-Priority: 3\r\nImportance: normal\r\n", "", 0},
 	}
 	for _, c := range cases {
-		refs, imp, _ := headerInfo([]byte(c.raw))
+		refs, imp, _, _ := headerInfo([]byte(c.raw))
 		if refs != c.refs || imp != c.imp {
 			t.Errorf("%q: %q %d", c.raw, refs, imp)
 		}

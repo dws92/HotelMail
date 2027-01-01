@@ -96,6 +96,7 @@
     </aside>
     <div id="side-backdrop" class="side-backdrop"></div>
     <section class="list-pane">
+      <div id="auto-banner" class="auto-banner" hidden></div>
       <div id="list-head" class="list-head"></div>
       <ul id="msg-list" class="msg-list" tabindex="0"></ul>
       <button id="more-btn" class="ghost more" hidden>Weitere laden</button>
@@ -125,6 +126,7 @@
       <button data-tab="vorlagen">Vorlagen</button>
       <button data-tab="regeln">Regeln (Auto-Sortierer)</button>
       <button data-tab="sicher">Sichere Absender</button>
+      <button data-tab="autoantwort">Automatische Antworten</button>
       <div class="set-nav-title admin-only">Verwaltung: Post</div>
       <button data-tab="postfaecher" class="admin-only">Postfächer</button>
       <button data-tab="signaturen" class="admin-only">Absender &amp; Signaturen</button>
@@ -330,6 +332,51 @@
   <p id="safesender-error" class="error" hidden></p>
   <ul id="safesender-list" class="identity-list"></ul>
 
+    </div>
+
+    <div class="set-panel" data-panel="autoantwort" hidden>
+      <h2>Automatische Antworten</h2>
+      <p class="hint">Antwortet automatisch auf neue Mails – z. B. im Urlaub oder nach Feierabend. Jeder Absender bekommt die
+        Antwort nur einmal in einigen Tagen. Newsletter, automatische Mails, Spam und Phishing werden nie beantwortet.
+        Verschickt wird, solange HotelMail läuft; eine Kopie liegt in „Gesendet“.</p>
+      <div id="auto-list"></div>
+      <form id="auto-form" class="set-form" hidden>
+        <h3 id="auto-form-title">Neue automatische Antwort</h3>
+        <div class="grid2">
+          <label>Postfach<select name="accountId" required></select></label>
+          <label>Name (nur für Sie)<input name="name" maxlength="60" required placeholder="z. B. Urlaub, Feierabend"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="enabled"> Eingeschaltet</label>
+        <fieldset>
+          <legend>Zeitraum (optional)</legend>
+          <div class="grid2">
+            <label>Ab<input type="datetime-local" name="start"></label>
+            <label>Bis<input type="datetime-local" name="end"></label>
+          </div>
+          <p class="hint">Leer lassen = ab sofort bzw. ohne Ende. Für den Urlaub „Bis“ auf den ersten Arbeitstag, 0:00 Uhr.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Wochentage und Uhrzeit (optional)</legend>
+          <div id="auto-days" class="auto-days"></div>
+          <div class="grid2">
+            <label>Von (Uhrzeit)<input type="time" name="timeFrom"></label>
+            <label>Bis (Uhrzeit)<input type="time" name="timeTo"></label>
+          </div>
+          <p class="hint">Kein Tag angehakt = jeden Tag. Keine Uhrzeit = ganzer Tag. Über Nacht geht auch: 18:00 bis 08:00 –
+            der Morgen gehört dann zum angehakten Vortag (Freitag 18:00 bis Samstag 08:00).</p>
+        </fieldset>
+        <p id="auto-when" class="auto-when"></p>
+        <label>Betreff<input name="subject" maxlength="200" placeholder="Automatische Antwort: {{betreff}}"></label>
+        <label>Text<textarea name="body" rows="10" required></textarea></label>
+        <p class="hint">Platzhalter: <code>{{gast}}</code> Name des Absenders, <code>{{betreff}}</code> Betreff seiner Mail,
+          <code>{{von}}</code> / <code>{{bis}}</code> Zeitraum (beim „Bis“ um 0:00 Uhr der Vortag).</p>
+        <label>Jedem Absender höchstens einmal alle … Tage<input type="number" name="intervalDays" min="1" max="60" required></label>
+        <p id="auto-error" class="error" hidden></p>
+        <div class="actions">
+          <button type="button" id="auto-cancel" class="ghost">Abbrechen</button>
+          <button type="submit" class="primary">Speichern</button>
+        </div>
+      </form>
     </div>
 
     <div class="set-panel" data-panel="regeln" hidden>

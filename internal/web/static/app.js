@@ -506,6 +506,7 @@ async function loadFolders(selectInbox) {
   const accId = state.accountId;
   await api("GET", `/api/accounts/${accId}/changes`).then((c) => { changeSeen = { acc: accId, gen: c.gen }; }).catch(() => {});
   state.folders = await api("GET", `/api/accounts/${state.accountId}/folders`);
+  refreshAutoBanner();
   if (selectInbox || !state.folders.find((f) => f.id === state.folderId)) {
     const inbox = state.folders.find((f) => f.name.toUpperCase() === "INBOX") || state.folders[0];
     if (inbox) {
@@ -3270,6 +3271,190 @@ $("#template-form").addEventListener("submit", async (e) => {
   }
 });
 
+// --- Automatische Antworten -------------------------------------------------------------------
+const DAY_NAMES = [["Mo", 1], ["Di", 2], ["Mi", 3], ["Do", 4], ["Fr", 5], ["Sa", 6], ["So", 0]];
+let autoData = { accounts: [], replies: [] };
+
+async function openAutoReplies() {
+  autoData = await api("GET", "/api/autoreplies");
+  $("#auto-form").hidden = true;
+  const list = $("#auto-list");
+  if (!autoData.accounts.length) {
+    list.replaceChildren(h("p", { class: "hint" }, "Automatische Antworten für Firmenpostfächer richtet ein Administrator ein. "
+      + "Für eigene Postfächer (Einstellungen → Meine Postfächer) können Sie sie hier selbst einrichten."));
+    return;
+  }
+  list.replaceChildren(...autoData.accounts.map((acc) => {
+    const reps = autoData.replies.filter((r) => r.accountId === acc.id);
+    return h("section", { class: "auto-acc" },
+      h("h3", {}, acc.name, h("small", {}, " " + (acc.email || "")),
+        acc.active ? h("span", { class: "chip auto-on" }, `Gerade aktiv: ${acc.active}`) : null),
+      reps.length ? h("ul", { class: "identity-list auto-reps" }, reps.map((r) => h("li", {},
+        h("label", { class: "check", title: r.enabled ? "Ausschalten" : "Einschalten" },
+          h("input", { type: "checkbox", checked: r.enabled, onchange: (e) => saveAuto({ ...autoFields(r), enabled: e.target.checked }) })),
+        h("span", {}, h("b", {}, r.name), h("br"), h("small", { class: "hint" }, autoWhen(r)
+          + (r.sent ? ` · ${r.sent === 1 ? "1 Absender" : r.sent + " Absender"} beantwortet` : ""))),
+        h("button", { class: "ghost", onclick: () => editAuto(r) }, "Bearbeiten"),
+        h("button", { class: "ghost danger", onclick: async () => {
+          if (!confirm(`Automatische Antwort „${r.name}“ löschen?`)) return;
+          await api("DELETE", `/api/autoreplies/${r.id}`).catch((err) => status(err.message, true));
+          openAutoReplies(); refreshAutoBanner();
+        } }, "Löschen")))) : h("p", { class: "hint" }, "Noch keine automatische Antwort."),
+      h("div", { class: "actions left" }, h("span", { class: "hint" }, "Neu:"),
+        h("button", { class: "ghost", onclick: () => editAuto(autoPreset("urlaub", acc)) }, "Urlaub"),
+        h("button", { class: "ghost", onclick: () => editAuto(autoPreset("feierabend", acc)) }, "Feierabend (Mo–Fr 18–8 Uhr)"),
+        h("button", { class: "ghost", onclick: () => editAuto(autoPreset("wochenende", acc)) }, "Wochenende"),
+        h("button", { class: "ghost", onclick: () => editAuto(autoPreset("", acc)) }, "Leer")));
+  }));
+}
+
+function autoLocal(d) { // Datum → "2027-07-01T00:00" (Ortszeit)
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function autoPreset(kind, acc) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const sign = `\n\nFreundliche Grüße\n${acc.name}`;
+  const base = { id: 0, accountId: acc.id, enabled: true, start: "", end: "", weekdays: 0, timeFrom: "", timeTo: "", subject: "", intervalDays: 4 };
+  if (kind === "urlaub") {
+    const back = new Date(today); back.setDate(back.getDate() + 14);
+    return { ...base, name: "Urlaub", start: autoLocal(today), end: autoLocal(back),
+      body: "Guten Tag {{gast}},\n\nvielen Dank für Ihre Nachricht. Vom {{von}} bis einschließlich {{bis}} sind wir nicht im Haus. "
+        + "Ihre Mail beantworten wir danach so schnell wie möglich.\n\nIn dringenden Fällen erreichen Sie uns telefonisch unter …" + sign };
+  }
+  if (kind === "feierabend") {
+    return { ...base, name: "Feierabend", weekdays: 0b0111110, timeFrom: "18:00", timeTo: "08:00", intervalDays: 1,
+      body: "Guten Tag {{gast}},\n\nvielen Dank für Ihre Nachricht. Unser Büro ist gerade nicht besetzt – "
+        + "wir melden uns am nächsten Werktag ab 8 Uhr bei Ihnen.\n\nFür Reservierungen für heute Abend rufen Sie uns gern an: …" + sign };
+  }
+  if (kind === "wochenende") {
+    return { ...base, name: "Wochenende", weekdays: 1 | (1 << 6), intervalDays: 2,
+      body: "Guten Tag {{gast}},\n\nvielen Dank für Ihre Nachricht. Am Wochenende ist unser Büro nicht besetzt – "
+        + "wir melden uns am Montag bei Ihnen." + sign };
+  }
+  return { ...base, name: "", body: "" };
+}
+
+// autoWhen beschreibt den Zeitplan in Worten.
+function autoWhen(r) {
+  const parts = [];
+  const fmt = (v) => {
+    if (!v) return "";
+    const d = new Date(v);
+    const t = d.getHours() || d.getMinutes() ? `, ${v.slice(11)} Uhr` : "";
+    return d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" }) + t;
+  };
+  if (r.start && r.end) parts.push(`${fmt(r.start)} bis ${fmt(r.end)}`);
+  else if (r.start) parts.push(`ab ${fmt(r.start)}`);
+  else if (r.end) parts.push(`bis ${fmt(r.end)}`);
+  if (r.weekdays) {
+    const days = DAY_NAMES.filter(([, b]) => r.weekdays & (1 << b)).map(([n]) => n);
+    const all = "Mo Di Mi Do Fr Sa So".split(" ");
+    const idx = days.map((d) => all.indexOf(d));
+    const run = idx.length > 2 && idx.every((v, i) => i === 0 || v === idx[i - 1] + 1);
+    parts.push(run ? `${days[0]}–${days[days.length - 1]}` : days.join(", "));
+  }
+  if (r.timeFrom && r.timeTo && r.timeFrom !== r.timeTo) {
+    parts.push(`${r.timeFrom}–${r.timeTo} Uhr${r.timeTo < r.timeFrom ? " (über Nacht)" : ""}`);
+  } else if (r.weekdays) parts.push("ganztägig");
+  if (!parts.length) return r.enabled ? "immer, bis sie ausgeschaltet wird" : "ausgeschaltet";
+  return (r.enabled ? "" : "ausgeschaltet · ") + parts.join(" · ");
+}
+
+function editAuto(r) {
+  const f = $("#auto-form");
+  f.hidden = false;
+  f.dataset.id = r.id || 0;
+  $("#auto-form-title").textContent = r.id ? `„${r.name}“ bearbeiten` : "Neue automatische Antwort";
+  f.accountId.replaceChildren(...autoData.accounts.map((a) => h("option", { value: a.id }, a.name)));
+  f.accountId.value = r.accountId;
+  f.accountId.disabled = !!r.id;
+  f.name.value = r.name || "";
+  f.enabled.checked = r.enabled !== false;
+  f.start.value = r.start || "";
+  f.end.value = r.end || "";
+  f.timeFrom.value = r.timeFrom || "";
+  f.timeTo.value = r.timeTo || "";
+  f.subject.value = r.subject || "";
+  f.body.value = r.body || "";
+  f.intervalDays.value = r.intervalDays || 4;
+  $("#auto-days").replaceChildren(...DAY_NAMES.map(([n, b]) => h("label", { class: "check" },
+    h("input", { type: "checkbox", value: b, checked: !!(r.weekdays & (1 << b)), onchange: autoWhenPreview }), n)));
+  $("#auto-error").hidden = true;
+  autoWhenPreview();
+  f.scrollIntoView({ behavior: "smooth", block: "start" });
+  (r.name ? f.body : f.name).focus({ preventScroll: true });
+}
+
+function autoFormValue() {
+  const f = $("#auto-form");
+  let weekdays = 0;
+  for (const c of $("#auto-days").querySelectorAll("input:checked")) weekdays |= 1 << +c.value;
+  let tz = "";
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* alter Browser */ }
+  return { id: +f.dataset.id || 0, accountId: +f.accountId.value, name: f.name.value, enabled: f.enabled.checked,
+    start: f.start.value, end: f.end.value, weekdays, timeFrom: f.timeFrom.value, timeTo: f.timeTo.value, tz,
+    subject: f.subject.value, body: f.body.value, intervalDays: +f.intervalDays.value || 4 };
+}
+
+function autoWhenPreview() {
+  $("#auto-when").textContent = "Gilt: " + autoWhen(autoFormValue());
+}
+
+// autoFields: nur die Felder, die der Server beim Speichern annimmt
+function autoFields(r) {
+  const { id, accountId, name, enabled, start, end, weekdays, timeFrom, timeTo, tz, subject, body, intervalDays } = r;
+  return { id, accountId, name, enabled, start, end, weekdays, timeFrom, timeTo, tz, subject, body, intervalDays };
+}
+
+async function saveAuto(r) {
+  try {
+    const res = await api("POST", "/api/autoreplies", r);
+    status(r.enabled ? (res.active ? `„${r.name}“ ist jetzt aktiv` : `„${r.name}“ gespeichert – wird zum eingestellten Zeitpunkt aktiv`)
+      : `„${r.name}“ ist ausgeschaltet`);
+    await openAutoReplies();
+    refreshAutoBanner();
+    return true;
+  } catch (err) {
+    status(err.message, true);
+    return false;
+  }
+}
+
+$("#auto-form").addEventListener("input", autoWhenPreview);
+$("#auto-cancel").addEventListener("click", () => { $("#auto-form").hidden = true; });
+$("#auto-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#auto-error").hidden = true;
+  const v = autoFormValue();
+  try {
+    const res = await api("POST", "/api/autoreplies", v);
+    status(v.enabled ? (res.active ? `„${v.name}“ ist jetzt aktiv` : `„${v.name}“ gespeichert – wird zum eingestellten Zeitpunkt aktiv`)
+      : `„${v.name}“ gespeichert (ausgeschaltet)`);
+    await openAutoReplies();
+    refreshAutoBanner();
+  } catch (err) {
+    $("#auto-error").textContent = err.message;
+    $("#auto-error").hidden = false;
+  }
+});
+
+// Hinweis über der Mailliste, solange für das Postfach eine automatische Antwort gilt
+async function refreshAutoBanner() {
+  const el = $("#auto-banner");
+  const accId = state.accountId;
+  if (!accId) { el.hidden = true; return; }
+  const st = await api("GET", `/api/accounts/${accId}/autoreply`).catch(() => null);
+  if (accId !== state.accountId) return;
+  if (!st?.active) { el.hidden = true; return; }
+  const a = st.active;
+  const until = a.end ? " bis " + new Date(a.end).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  el.replaceChildren(h("span", {}, "Automatische Antwort „", h("b", {}, a.name), "“ ist aktiv" + until + "."),
+    st.canEdit ? h("button", { class: "ghost", onclick: () => openSettings("autoantwort") }, "Ändern") : null);
+  el.hidden = false;
+}
+
 // --- Sichere Absender ------------------------------------------------------------------------
 async function openSafeSenders() {
   const list = await api("GET", "/api/safesenders");
@@ -4245,6 +4430,7 @@ const tabLoaders = {
   ki: openAI,
   hotelinfos: openFacts,
   ordner: openFolderAdmin,
+  autoantwort: openAutoReplies,
   ueber: openAbout,
 };
 

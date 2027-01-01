@@ -756,3 +756,18 @@ dialog.compose.with-orig > form { flex: 1 1 0; min-width: 0; }
 .ai-actions .ai-never { margin-left: auto; }
 .tls-connect { border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; margin: 10px 0; background: var(--accent-soft); }
 .tls-link { font-family: ui-monospace, Consolas, monospace; font-size: 1.1em; user-select: all; }
+
+/* Automatische Antworten */
+.auto-acc { margin-bottom: 22px; }
+.auto-acc h3 { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.auto-acc h3 small { color: var(--muted); font-weight: normal; }
+.chip.auto-on { background: #e3f3e6; color: #1d6b32; border-color: #bfe3c8; }
+.dark .chip.auto-on { background: #173a22; color: #b7e6c4; border-color: #2c5a3a; }
+.auto-reps li > .check { flex: 0 0 auto; }
+.auto-days { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.auto-days label.check { gap: 4px; }
+.auto-when { font-weight: 600; margin: 0; }
+.auto-banner { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 6px 12px;
+  background: #fff4d6; color: #6b4e00; border-bottom: 1px solid #ecd9a0; font-size: 13px; }
+.dark .auto-banner { background: #3a3010; color: #f3dc9a; border-color: #5a4a18; }
+.auto-banner button { padding: 2px 10px; }

@@ -59,6 +59,10 @@ type Syncer struct {
 
 	genMu sync.Mutex
 	gens  map[int64]uint64 // Änderungszähler je Postfach – die Oberfläche lädt bei Änderung neu
+
+	// OnNewMail wird mit den neu eingegangenen Mails des Posteingangs aufgerufen
+	// (nicht beim ersten Einlesen), bevor Regeln sie verschieben. Darf nicht blockieren.
+	OnNewMail func(f *store.Folder, msgs []*store.Message)
 }
 
 // Changes liefert den Änderungszähler eines Postfachs. Er steigt, wenn sich im
@@ -370,6 +374,14 @@ func (s *Syncer) syncFolder(ctx context.Context, c *imapclient.Client, f *store.
 		s.log.Warn("Herunterladen ins Archiv fehlgeschlagen", "ordner", f.Name, "fehler", err)
 	}
 
+	if len(fresh) > 0 && s.OnNewMail != nil {
+		cp := make([]*store.Message, len(fresh))
+		for i, m := range fresh {
+			x := *m
+			cp[i] = &x
+		}
+		s.OnNewMail(f, cp)
+	}
 	if len(fresh) > 0 {
 		if err := s.runRules(ctx, c, f, fresh); err != nil {
 			s.log.Warn("Regeln konnten nicht angewendet werden", "fehler", err)
@@ -479,15 +491,42 @@ type textPart struct {
 
 func (t textPart) key() string { return fmt.Sprint(t.path) }
 
+// autoHeaderNames: Kopfzeilen, an denen automatische Mails und Verteiler zu erkennen sind
+// (darauf antwortet die automatische Antwort nie – RFC 3834).
+var autoHeaderNames = []string{"Auto-Submitted", "Precedence", "List-Id", "List-Unsubscribe", "List-Post",
+	"X-Auto-Response-Suppress", "X-Autoreply", "X-Autorespond", "Return-Path", "X-Loop", "Feedback-ID"}
+
 var refsSection = &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader,
-	HeaderFields: append([]string{"References", "X-Priority", "Importance", "Priority"}, risk.HeaderNames...), Peek: true}
+	HeaderFields: append(append([]string{"References", "X-Priority", "Importance", "Priority"}, risk.HeaderNames...), autoHeaderNames...), Peek: true}
+
+// NoAutoReply prüft die Kopfzeilen einer Mail: automatisch erzeugt, Verteiler,
+// Newsletter oder Unzustellbarkeitsmeldung – dann keine automatische Antwort.
+func NoAutoReply(get func(string) string) bool {
+	if as := strings.ToLower(strings.TrimSpace(get("Auto-Submitted"))); as != "" && as != "no" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(get("Precedence"))) {
+	case "bulk", "list", "junk", "auto_reply":
+		return true
+	}
+	for _, k := range []string{"List-Id", "List-Unsubscribe", "List-Post", "X-Autoreply", "X-Autorespond", "X-Loop", "Feedback-ID"} {
+		if strings.TrimSpace(get(k)) != "" {
+			return true
+		}
+	}
+	if sup := strings.ToLower(get("X-Auto-Response-Suppress")); strings.Contains(sup, "all") || strings.Contains(sup, "oof") || strings.Contains(sup, "autoreply") {
+		return true
+	}
+	return strings.TrimSpace(get("Return-Path")) == "<>"
+}
 
 // headerInfo liest References, die vom Absender gesetzte Wichtigkeit und
 // die Kopfzeilen für die Spam-/Phishing-Einschätzung.
-func headerInfo(raw []byte) (refs string, importance int, rh risk.Headers) {
+func headerInfo(raw []byte) (refs string, importance int, rh risk.Headers, noAuto bool) {
 	tp := textproto.NewReader(bufio.NewReader(bytes.NewReader(append(raw, '\r', '\n'))))
 	h, _ := tp.ReadMIMEHeader() // Teilergebnis genügt auch bei Fehlern
 	rh = risk.HeadersFrom(func(k string) []string { return h.Values(k) })
+	noAuto = NoAutoReply(func(k string) string { return strings.Join(h.Values(k), " ") })
 	refs = strings.Join(strings.Fields(h.Get("References")), " ")
 	xp := strings.TrimSpace(h.Get("X-Priority"))
 	imp := strings.ToLower(h.Get("Importance") + " " + h.Get("Priority"))
@@ -612,7 +651,7 @@ func (s *Syncer) fetchBatch(ctx context.Context, c *imapclient.Client, f *store.
 		}
 		var rh risk.Headers
 		if raw := m.FindBodySection(refsSection); raw != nil {
-			sm.References, sm.Importance, rh = headerInfo(raw)
+			sm.References, sm.Importance, rh, sm.NoAutoReply = headerInfo(raw)
 		}
 		var tp *textPart
 		var names []string

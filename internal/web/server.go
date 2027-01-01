@@ -64,6 +64,7 @@ type Server struct {
 	upd       updateState
 	verify    verifyState // Prüfung des Mail-Archivs
 	ai        aiState     // KI-Assistent (Warteschlange, Webseite)
+	auto      autoState   // automatische Antworten
 }
 
 func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer *imapx.Syncer, log *slog.Logger) *Server {
@@ -92,6 +93,9 @@ func New(cfg Config, st *store.Store, box *secret.Box, pool *imapx.Pool, syncer 
 	}
 	s.upd.client = &update.Client{Repo: repo, APIBase: cfg.Update.API}
 	s.loadSenderList(context.Background())
+	if syncer != nil {
+		syncer.OnNewMail = s.queueAutoReplies
+	}
 	return s
 }
 
@@ -206,6 +210,10 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/templates", s.handleSaveTemplate)
 	api("DELETE /api/templates/{id}", s.handleDeleteTemplate)
 	api("POST /api/templates/{id}/used", s.handleTemplateUsed)
+	api("GET /api/autoreplies", s.handleAutoReplies)
+	api("POST /api/autoreplies", s.handleSaveAutoReply)
+	api("DELETE /api/autoreplies/{id}", s.handleDeleteAutoReply)
+	api("GET /api/accounts/{id}/autoreply", s.handleAutoReplyStatus)
 	api("GET /api/safesenders", s.handleSafeSenders)
 	api("POST /api/safesenders", s.handleAddSafeSender)
 	api("DELETE /api/safesenders/{id}", s.handleDeleteSafeSender)

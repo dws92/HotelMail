@@ -33,6 +33,7 @@ type Message struct {
 	Phish       int    `json:"phish"`      // Phishing-Risiko 0–100
 	Spam        int    `json:"spam"`       // Spam-Risiko 0–100
 	ArchiveID   int64  `json:"archiveId"`  // 0 = noch nicht heruntergeladen
+	NoAutoReply bool   `json:"-"`          // nur beim Abruf: Newsletter, automatische Mail o. Ä. – nie automatisch beantworten
 
 	// aus der Team-Funktion (nicht im IMAP)
 	Comments   int    `json:"comments"`

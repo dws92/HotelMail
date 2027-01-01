@@ -131,6 +131,9 @@ Millisekunden antwortet.
   Abruf geprüft, die Warnung steht also in der Liste, ohne dass man die Mail öffnen muss. In der Liste
   erscheint „Phishing?“, „Verdächtig“ oder „Spam?“. Bei starkem Verdacht wird die Mail als Text ohne anklickbare
   Links angezeigt, Bilder bleiben blockiert – auch bei „sicheren Absendern“.
+- **Automatische Antworten** je Postfach für Urlaub, Feierabend oder Wochenende – nach Zeitraum (Datum
+  und Uhrzeit) und/oder Wochentagen mit Uhrzeit. Newsletter, automatische Mails, Spam und Phishing werden
+  nie beantwortet, jeder Absender nur einmal in einigen Tagen (siehe „Automatische Antworten“).
 - **Sichere Absender: nie mehr Spam.** Wird ein Lieferant oder Stammgast fälschlich als Spam markiert:
   im Spam-Hinweis der Mail **„Kein Spam – Absender ist sicher …“** (oder Rechtsklick auf die Mail →
   „Absender als sicher markieren“) und „Nur diese Adresse“ oder „Ganze Domain“ wählen. Danach zeigen
@@ -589,6 +592,35 @@ Die Druckansicht öffnet sich in einem neuen Tab, der Druckdialog erscheint von 
 „Als PDF speichern“). Oben stehen Name des Hauses, Datum und wer gedruckt hat. Interne Notizen werden
 nicht mitgedruckt. Externe Bilder erscheinen nur, wenn sie in der Mail gerade geladen sind (bzw. beim
 Verlauf von sicheren Absendern); bei Phishing-Verdacht wird nur der Text gedruckt.
+
+### Automatische Antworten (Urlaub, Feierabend)
+
+**Einstellungen → Automatische Antworten.** Je Postfach lassen sich beliebig viele automatische Antworten
+anlegen; die Knöpfe **Urlaub**, **Feierabend (Mo–Fr 18–8 Uhr)** und **Wochenende** füllen Zeitplan und
+Text schon vor.
+
+- **Zeitraum:** „Ab“ und „Bis“ mit Datum und Uhrzeit, z. B. Betriebsurlaub vom 01.07. 0:00 bis 15.07. 0:00
+  (= einschließlich 14.07.). Leer lassen heißt ab sofort bzw. ohne Ende.
+- **Wochentage und Uhrzeit:** z. B. Mo–Fr von 18:00 bis 08:00. Über Nacht ist erlaubt – der Morgen gehört
+  zum angehakten Vortag (Freitag 18:00 bis Samstag 08:00). Kein Tag angehakt = jeden Tag, keine Uhrzeit =
+  ganzer Tag. Zeitraum und Wochenplan lassen sich kombinieren.
+- **Text** mit Platzhaltern: `{{gast}}` (Name des Absenders), `{{betreff}}`, `{{von}}`, `{{bis}}`.
+  Absender ist der Standard-Absender des Postfachs (Absender & Signaturen).
+- **Jeder Absender bekommt die Antwort höchstens einmal in X Tagen** (Standard 4, beim Feierabend 1).
+  Wer Zeitraum oder Text ändert, fängt die Zählung neu an.
+- Über der Mailliste steht ein gelber Hinweis, solange eine automatische Antwort gilt – so sieht das ganze
+  Team, dass gerade automatisch geantwortet wird. Ausschalten geht mit dem Haken in der Liste.
+
+**Nie beantwortet** werden: Newsletter und Verteiler, automatische Mails (auch andere
+Abwesenheitsnotizen – keine Endlosschleifen), Unzustellbarkeitsmeldungen, „noreply“-Adressen, eigene
+Postfächer, Spam- und Phishing-Verdacht sowie Mails, in denen das Postfach nicht in An/CC steht. Höchstens
+60 automatische Antworten je Stunde und Postfach. Jede verschickte Antwort liegt in „Gesendet“, im
+Mail-Archiv und im Protokoll.
+
+Verschickt wird, wenn HotelMail neue Mails abruft – der Dienst bzw. Container muss also laufen. Mails, die
+älter als einen Tag sind (z. B. nach einem Ausfall), werden nicht mehr beantwortet. Firmenpostfächer richtet
+ein Administrator ein, eigene Postfächer ihr Besitzer. Wichtig: nicht zusätzlich die Abwesenheitsnotiz in
+Plesk/Outlook einschalten, sonst kommen zwei Antworten.
 
 ### Entwürfe (Mails vorbereiten)
 
