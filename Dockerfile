@@ -2,7 +2,7 @@
 # läuft als unprivilegierter Benutzer.
 # Der Bau läuft immer auf der Plattform des Bau-Rechners; Go übersetzt direkt für
 # das Ziel (amd64, arm64 …) – kein Emulator nötig.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
